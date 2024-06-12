@@ -436,28 +436,31 @@ public class TestQueryRescorer extends LuceneTestCase {
           }
         }.rescore(s, hits, numHits);
 
-    Integer[] expected = new Integer[numHits];
+    ScoreDoc[] expected = new ScoreDoc[numHits];
     for (int i = 0; i < numHits; i++) {
-      expected[i] = hits.scoreDocs[i].doc;
+      expected[i] = hits.scoreDocs[i];
     }
 
     final int reverseInt = reverse ? -1 : 1;
 
     Arrays.sort(
         expected,
-        new Comparator<Integer>() {
+        new Comparator<ScoreDoc>() {
           @Override
-          public int compare(Integer a, Integer b) {
+          public int compare(ScoreDoc a, ScoreDoc b) {
             try {
-              int av = idToNum[Integer.parseInt(r.storedFields().document(a).get("id"))];
-              int bv = idToNum[Integer.parseInt(r.storedFields().document(b).get("id"))];
+              int av = idToNum[Integer.parseInt(r.storedFields().document(a.doc).get("id"))];
+              int bv = idToNum[Integer.parseInt(r.storedFields().document(b.doc).get("id"))];
               if (av < bv) {
                 return -reverseInt;
               } else if (bv < av) {
                 return reverseInt;
+              } else if (a.originalIndex > b.originalIndex) {
+                return 1;
+              } else if (a.originalIndex < b.originalIndex) {
+                return -1;
               } else {
-                // Tie break by docID, ascending
-                return a - b;
+                return a.doc - b.doc;
               }
             } catch (IOException ioe) {
               throw new RuntimeException(ioe);
@@ -467,10 +470,8 @@ public class TestQueryRescorer extends LuceneTestCase {
 
     boolean fail = false;
     for (int i = 0; i < numHits; i++) {
-      // System.out.println("expected=" + expected[i] + " vs " + hits2.scoreDocs[i].doc + " v=" +
-      // idToNum[Integer.parseInt(r.storedFields().document(expected[i]).get("id"))]);
-      if (expected[i].intValue() != hits2.scoreDocs[i].doc) {
-        // System.out.println("  diff!");
+      if (expected[i].doc != hits2.scoreDocs[i].doc) {
+        // System.out.println("expected=" + expected[i] + " vs " + hits2.scoreDocs[i].toString());
         fail = true;
       }
     }
