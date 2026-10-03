@@ -143,6 +143,7 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
   private final ScalarEncoding encoding;
   private final int numMergeWorkers;
   private final TaskExecutor mergeExec;
+  private final boolean quantizeByteVectors;
 
   /** Creates a new instance with UNSIGNED_BYTE encoding. */
   public Lucene104ScalarQuantizedVectorsFormat() {
@@ -151,7 +152,19 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
 
   /** Creates a new instance with the chosen quantization encoding. */
   public Lucene104ScalarQuantizedVectorsFormat(ScalarEncoding encoding) {
-    this(encoding, 1, null);
+    this(encoding, false);
+  }
+
+  /**
+   * Creates a new instance with the chosen quantization encoding.
+   *
+   * @param quantizeByteVectors if true, byte fields get quantized vectors too, computed from their
+   *     bytes widened to float as is. Searches then score the quantized vectors, and the raw bytes
+   *     stay on disk for rescoring. If false, byte fields are stored raw only, as before.
+   */
+  public Lucene104ScalarQuantizedVectorsFormat(
+      ScalarEncoding encoding, boolean quantizeByteVectors) {
+    this(encoding, 1, null, quantizeByteVectors);
   }
 
   /**
@@ -159,11 +172,15 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
    * {@code mergeExec} or, if that is null, by the merge's intra-merge executor.
    */
   Lucene104ScalarQuantizedVectorsFormat(
-      ScalarEncoding encoding, int numMergeWorkers, TaskExecutor mergeExec) {
+      ScalarEncoding encoding,
+      int numMergeWorkers,
+      TaskExecutor mergeExec,
+      boolean quantizeByteVectors) {
     super(NAME);
     this.encoding = encoding;
     this.numMergeWorkers = numMergeWorkers;
     this.mergeExec = mergeExec;
+    this.quantizeByteVectors = quantizeByteVectors;
   }
 
   @Override
@@ -174,7 +191,8 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
         rawVectorFormat.fieldsWriter(rescoreOnly(state)),
         scorer,
         numMergeWorkers,
-        mergeExec);
+        mergeExec,
+        quantizeByteVectors);
   }
 
   @Override

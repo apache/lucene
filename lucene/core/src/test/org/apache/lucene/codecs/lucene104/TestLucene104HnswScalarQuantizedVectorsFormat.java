@@ -105,13 +105,17 @@ public class TestLucene104HnswScalarQuantizedVectorsFormat extends BaseKnnVector
       mergeExec =
           Executors.newFixedThreadPool(numMergeWorkers, new NamedThreadFactory("merge-workers"));
     }
+    // byte fields get quantized vectors only if the format opts in
+    boolean quantizeByteVectors = random().nextBoolean();
     format =
         new Lucene104HnswScalarQuantizedVectorsFormat(
             encoding,
             Lucene99HnswVectorsFormat.DEFAULT_MAX_CONN,
             Lucene99HnswVectorsFormat.DEFAULT_BEAM_WIDTH,
             numMergeWorkers,
-            mergeExec);
+            mergeExec,
+            Lucene99HnswVectorsFormat.HNSW_GRAPH_THRESHOLD,
+            quantizeByteVectors);
     super.setUp();
   }
 
