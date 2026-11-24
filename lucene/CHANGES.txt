@@ -299,6 +299,8 @@ Improvements
   through the new VectorColumn#values cursor and KnnFieldVectorsWriter#addDenseValues, instead of
   adding vectors one document at a time. (Mayya Sharipova)
 
+* GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
+
 Optimizations
 ---------------------
 * GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand
