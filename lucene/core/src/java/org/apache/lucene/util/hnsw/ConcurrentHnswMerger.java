@@ -81,13 +81,14 @@ public class ConcurrentHnswMerger extends IncrementalHnswGraphMerger {
     InitializedHnswGraphBuilder.PrunedGraph prunedGraph =
         InitializedHnswGraphBuilder.pruneGraph(
             scorerSupplier, beamWidth, graphs[0], ordMaps[0], maxOrd, abortCheck);
-    // the remaining graphs have no deletions; join them into the base graph rather than inserting
-    // their nodes from scratch. Each call to getGraph returns a new instance, which is how every
-    // worker gets its own.
+    // join the remaining graphs into the base graph rather than inserting their nodes from scratch.
+    // Each call to getGraph returns a new instance, which is how every worker gets its own.
     List<IOSupplier<HnswGraph>> otherGraphs = new ArrayList<>(graphs.length - 1);
     for (int i = 1; i < graphReaders.size(); i++) {
       HnswGraphProvider provider = (HnswGraphProvider) graphReaders.get(i).reader();
-      otherGraphs.add(() -> provider.getGraph(fieldInfo.name));
+      int index = i;
+      int[] ordMap = ordMaps[i];
+      otherGraphs.add(() -> withoutDeletions(index, provider.getGraph(fieldInfo.name), ordMap));
     }
     return new HnswConcurrentMergeBuilder(
         taskExecutor,

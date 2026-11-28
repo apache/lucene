@@ -120,10 +120,10 @@ public class HnswConcurrentMergeBuilder implements HnswBuilder {
    *     because they are already in it or because they belong to one of {@code graphs}; must not be
    *     null if {@code graphs} is not empty
    * @param prunedGraph the deferred repair state, or null when the reused graph had no deletes
-   * @param graphs graphs without deletions whose nodes are not in {@code hnsw} yet; they are joined
-   *     into it with the join set approach of {@link MergingHnswGraphBuilder} before the nodes that
-   *     are not in {@code initializedNodes} are added. Each supplier must return a new instance on
-   *     every call, since every worker reads a graph through its own instance.
+   * @param graphs graphs whose live nodes are not in {@code hnsw} yet; they are joined into it with
+   *     the join set approach of {@link MergingHnswGraphBuilder} before the nodes that are not in
+   *     {@code initializedNodes} are added. Each supplier must return a new instance on every call,
+   *     since every worker reads a graph through its own instance.
    * @param ordMaps for each of {@code graphs}, the mapping from its ordinals to ordinals of {@code
    *     hnsw}
    */
@@ -305,7 +305,7 @@ public class HnswConcurrentMergeBuilder implements HnswBuilder {
           cumulativeWorkTimeNs,
           (worker, start, end) -> {
             for (int u = start; u < end; u++) {
-              if (joinSet.get(u) == false) {
+              if (joinSet.get(u) == false && plan.ordMap[u] != -1) {
                 worker.addJoinedNode(plan.ordMap, u, inserted);
               }
             }
@@ -319,7 +319,7 @@ public class HnswConcurrentMergeBuilder implements HnswBuilder {
   /** Whether none of the workers before {@code upTo} reads {@code graph} already. */
   private boolean isNewInstance(HnswGraph graph, int upTo) {
     for (int w = 0; w < upTo; w++) {
-      if (workers[w].joinedGraph == graph) {
+      if (LiveHnswGraph.unwrap(workers[w].joinedGraph) == LiveHnswGraph.unwrap(graph)) {
         return false;
       }
     }
@@ -335,7 +335,7 @@ public class HnswConcurrentMergeBuilder implements HnswBuilder {
   private record JoinPlan(int[] ordMap, FixedBitSet joinSet) {
 
     static JoinPlan create(HnswGraph graph, int[] ordMap) throws IOException {
-      FixedBitSet joinSet = new FixedBitSet(graph.size());
+      FixedBitSet joinSet = new FixedBitSet(graph.maxNodeId() + 1);
       for (IntCursor node : UpdateGraphsUtils.computeJoinSet(graph)) {
         joinSet.set(node.value);
       }
