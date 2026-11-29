@@ -328,8 +328,6 @@ Improvements
 
 * GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
 
-* GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
-
 Optimizations
 ---------------------
 * GITHUB#16145: Bound the prefetch backoff in MemorySegmentIndexInput. The gap between page-cache probes used to
@@ -416,6 +414,8 @@ Optimizations
 * GITHUB#17045: LSBRadixSorter sorts values that are clustered in a small part of their range with
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
+
+* GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
 
 Bug Fixes
 ---------------------
