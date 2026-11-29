@@ -171,7 +171,8 @@ public final class DocValuesRewriteMethod extends MultiTermQuery.RewriteMethod {
                   : new ConstantScoreScorer(
                       score(),
                       scoreMode,
-                      DocValuesRangeIterator.forOrdinalSet(singleton, skipper, termsEnum));
+                      DocValuesRangeIterator.forOrdinalSet(
+                          singleton, skipper, termsEnum, context.reader().maxDoc()));
             }
 
             @Override

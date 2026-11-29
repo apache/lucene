@@ -643,13 +643,13 @@ public class TestDocValuesQueries extends LuceneTestCaseJupiter {
     final long hi = NumericUtils.doubleToSortableLong(2.0801416404385346E-41);
 
     Query query = SortedNumericDocValuesField.newSlowRangeQuery("dv", lo, hi);
-    // TODO: assert expected matches
-    searcher.search(query, searcher.reader.maxDoc(), Sort.INDEXORDER);
+    assertEquals(
+        2, searcher.search(query, searcher.reader.maxDoc(), Sort.INDEXORDER).totalHits.value());
 
     // swap order, should still work
     query = SortedNumericDocValuesField.newSlowRangeQuery("dv", hi, lo);
-    // TODO: assert expected matches
-    searcher.search(query, searcher.reader.maxDoc(), Sort.INDEXORDER);
+    assertEquals(
+        0, searcher.search(query, searcher.reader.maxDoc(), Sort.INDEXORDER).totalHits.value());
 
     reader.close();
     dir.close();

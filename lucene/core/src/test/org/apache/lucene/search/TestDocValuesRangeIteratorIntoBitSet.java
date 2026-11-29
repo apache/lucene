@@ -160,20 +160,20 @@ public class TestDocValuesRangeIteratorIntoBitSet extends BaseDocValuesSkipperTe
         NumericDocValues numericValues = context.reader().getNumericDocValues("numeric");
         FixedBitSet actual =
             assertNoSkipperRangeIntoBitSet(
-                DocValuesRangeIterator.forRange(numericValues, null, 20, 40), maxDoc);
+                DocValuesRangeIterator.forRange(numericValues, null, 20, 40, maxDoc), maxDoc);
         assertEquals(21, actual.cardinality());
 
         SortedNumericDocValues sortedNumericValues =
             context.reader().getSortedNumericDocValues("sorted_numeric");
         actual =
             assertNoSkipperRangeIntoBitSet(
-                DocValuesRangeIterator.forRange(sortedNumericValues, null, 20, 40), maxDoc);
+                DocValuesRangeIterator.forRange(sortedNumericValues, null, 20, 40, maxDoc), maxDoc);
         assertEquals(21, actual.cardinality());
 
         SortedDocValues sortedValues = context.reader().getSortedDocValues("sorted");
         actual =
             assertNoSkipperRangeIntoBitSet(
-                DocValuesRangeIterator.forOrdinalRange(sortedValues, null, 20, 40), maxDoc);
+                DocValuesRangeIterator.forOrdinalRange(sortedValues, null, 20, 40, maxDoc), maxDoc);
         assertEquals(21, actual.cardinality());
       }
     }
@@ -187,8 +187,9 @@ public class TestDocValuesRangeIteratorIntoBitSet extends BaseDocValuesSkipperTe
     int firstWindowEnd = maxDoc / 2;
     iterator.intoBitSet(firstWindowEnd, bitSet, 0);
     assertTrue(approximation.docID() >= firstWindowEnd);
-    iterator.intoBitSet(maxDoc, bitSet, 0);
+    iterator.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 0);
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, approximation.docID());
+    iterator.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 0);
     return bitSet;
   }
 

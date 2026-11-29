@@ -151,14 +151,15 @@ final class SortedNumericDocValuesRangeQuery extends NumericDocValuesRangeQuery 
           // ranges. The bulk scorer unwraps it and picks the right strategy from there.
           return ConstantScoreScorerSupplier.fromIterator(
               TwoPhaseIterator.asDocIdSetIterator(
-                  DocValuesRangeIterator.forRange(singleton, skipper, lowerValue, upperValue)),
+                  DocValuesRangeIterator.forRange(
+                      singleton, skipper, lowerValue, upperValue, maxDoc)),
               score(),
               scoreMode,
               maxDoc);
         }
         return ConstantScoreScorerSupplier.fromIterator(
             TwoPhaseIterator.asDocIdSetIterator(
-                DocValuesRangeIterator.forRange(values, skipper, lowerValue, upperValue)),
+                DocValuesRangeIterator.forRange(values, skipper, lowerValue, upperValue, maxDoc)),
             score(),
             scoreMode,
             maxDoc);
