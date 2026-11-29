@@ -648,7 +648,7 @@ Optimizations
 Bug Fixes
 ---------------------
 
-* GITHUB#XXXXX: ReplicaNode now rejects file names from the primary node that are not plain file
+* GITHUB#16838: ReplicaNode now rejects file names from the primary node that are not plain file
   names, so they can never resolve outside the replica's index directory. (Soma Aishwarya)
 
 * GITHUB#16764: Fix Lucene104ScalarQuantizedVectorsWriter to exclude deleted docs when recomputing the
