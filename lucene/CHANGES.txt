@@ -499,9 +499,6 @@ Bug Fixes
 
 * GITHUB#16687: Use quantized vectors for fp16 HNSW graph construction during merges. (Kaival Parikh)
 
-* GITHUB#16931: Fix MMapDirectory losing shared arena grouping when an old arena closes and removes
-  the newer live arena of the same group from the arenas map. (Chris Hegarty)
-
 * GITHUB#16926: RescoreTopNQuery no longer throws when its inner query matches no documents.
   (Greg Miller)
 
@@ -516,10 +513,6 @@ Bug Fixes
 
 * GITHUB#16892: Escape '=', '<', '>' and '@' in the flexible query parser's QueryParserUtil.escape.
   (Soma Aishwarya)
-
-* GITHUB#17018: Fix NPE when a span query searches over masked fields that don't have any indexed docs in them (Simon Cooper)
-
-* GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
 
 * GITHUB#17067: Fix PrefetchableUpdatableRandomVectorScorer to delegate bulkScore. (Shubham Chaudhary)
 
@@ -627,6 +620,17 @@ Other
 * GITHUB#16279: Add JMH benchmarks comparing read I/O strategies under memory pressure. (neoremind)
 
 * GITHUB#17080: Add delegate constructors to all Asserting*Format classes. (Simon Cooper)
+
+======================= Lucene 10.6.1 =======================
+
+Bug Fixes
+---------------------
+* GITHUB#16931: Fix MMapDirectory losing shared arena grouping when an old arena closes and removes
+  the newer live arena of the same group from the arenas map. (Chris Hegarty)
+
+* GITHUB#17018: Fix NPE when a span query searches over masked fields that don't have any indexed docs in them (Simon Cooper)
+
+* GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
 
 ======================= Lucene 10.6.0 =======================
 
