@@ -61,9 +61,6 @@ final class ReqExclBulkScorer extends BulkScorer {
     if (excl == null) {
       return true;
     }
-    if (excl.isBulkOptimized() == true) {
-      return true;
-    }
     return shouldUseWindow(req.cost(), excl.approximation().cost(), excl.matchCost(), maxDoc);
   }
 
@@ -121,7 +118,7 @@ final class ReqExclBulkScorer extends BulkScorer {
 
     while (upTo < max) {
       int windowMin = upTo;
-      int windowMax = (int) Math.min(max, (long) windowMin + WINDOW_SIZE);
+      int windowMax = (int) Math.min((long) max, (long) windowMin + WINDOW_SIZE);
 
       if (exclApproximation.docID() < windowMin) {
         exclApproximation.advance(windowMin);
