@@ -18,6 +18,7 @@
 package org.apache.lucene.benchmark.jmh;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
@@ -72,10 +73,12 @@ public class PhraseScorerBenchmark {
   private IndexSearcher searcher;
   private PhraseQuery exactQuery;
   private PhraseQuery sloppyQuery;
+  private Query sparseTermMinusPhrase;
+  private Query denseTermMinusPhrase;
 
   @Setup(Level.Trial)
   public void setUp() throws IOException {
-    dir = new MMapDirectory(java.nio.file.Files.createTempDirectory("benchmark"));
+    dir = new MMapDirectory(Files.createTempDirectory("benchmark"));
     IndexWriterConfig config = new IndexWriterConfig();
     try (IndexWriter writer = new IndexWriter(dir, config)) {
       // Create a corpus where most docs contain the individual query terms but only a small
@@ -110,6 +113,27 @@ public class PhraseScorerBenchmark {
     searcher = new IndexSearcher(reader);
     exactQuery = new PhraseQuery("text", "quick", "brown", "fox");
     sloppyQuery = new PhraseQuery(10, "text", "quick", "fox");
+    sparseTermMinusPhrase =
+        new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("text", "lazy")), Occur.FILTER)
+            .add(exactQuery, Occur.MUST_NOT)
+            .build();
+    denseTermMinusPhrase =
+        new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("all", "1")), Occur.FILTER)
+            .add(exactQuery, Occur.MUST_NOT)
+            .build();
+
+    checkCount("sparseTermMinusPhrase", sparseTermMinusPhrase, 9_000);
+    checkCount("denseTermMinusPhrase", denseTermMinusPhrase, 999_000);
+  }
+
+  private void checkCount(String name, Query q, long expected) throws IOException {
+    long actual = searcher.count(q);
+    if (actual != expected) {
+      throw new IllegalStateException(
+          "sanity check failed for " + name + ": expected " + expected + " hits but got " + actual);
+    }
   }
 
   @TearDown(Level.Trial)
@@ -166,6 +190,16 @@ public class PhraseScorerBenchmark {
             .add(SortedNumericDocValuesField.newSlowRangeQuery("num", 0, 500_000), Occur.FILTER)
             .build();
     return searcher.count(q);
+  }
+
+  @Benchmark
+  public int benchmarkSparseTermMinusPhrase() throws IOException {
+    return searcher.count(sparseTermMinusPhrase);
+  }
+
+  @Benchmark
+  public int benchmarkDenseTermMinusPhrase() throws IOException {
+    return searcher.count(denseTermMinusPhrase);
   }
 
   @Benchmark
