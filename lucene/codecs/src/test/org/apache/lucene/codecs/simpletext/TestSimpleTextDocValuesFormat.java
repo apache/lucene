@@ -42,6 +42,12 @@ public class TestSimpleTextDocValuesFormat extends BaseDocValuesFormatTestCase {
     return codec;
   }
 
+  @Override
+  public void testRandomBinaryBulkFuzz() throws IOException {
+    assumeFalse("SimpleText runs out of heap at nightly sizes", TEST_NIGHTLY);
+    super.testRandomBinaryBulkFuzz();
+  }
+
   public void testFileIsUTF8() throws IOException {
     try (Directory dir = newDirectory()) {
       IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
