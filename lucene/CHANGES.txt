@@ -274,6 +274,10 @@ Optimizations
 Bug Fixes
 ---------------------
 
+* GITHUB#16988: Clamp the delete generation of carried-over doc-values updates on merge so that, with
+  overlays enabled, an update that completed before the merge cannot be overwritten by an older one
+  (and a generation tie no longer closes the writer). (Jim Ferenczi)
+
 * GITHUB#16764: Fix Lucene104ScalarQuantizedVectorsWriter to exclude deleted docs when recomputing the
   merge centroid and correct the vector count so that it reflects the live docs after deletions, preventing
   query-side data from being prepared for merged fields that are too small to build a graph. (Pranshu Shukla)
