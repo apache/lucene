@@ -58,11 +58,10 @@ public class TestMergeDocValuesCarryOverRace extends LuceneTestCase {
                   @Override
                   public void close() {}
                 })
-            .setMergedSegmentWarmer(
-                _ -> {
-                  mergeWarming.countDown();
-                  await(releaseMerge);
-                })
+            .setMergedSegmentWarmer(_ -> {
+              mergeWarming.countDown();
+              await(releaseMerge);
+            })
             .setInfoStream(
                 new InfoStream() {
                   @Override
