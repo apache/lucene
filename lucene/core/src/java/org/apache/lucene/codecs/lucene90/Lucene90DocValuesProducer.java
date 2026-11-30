@@ -571,6 +571,22 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     return lowerSafe && upperSafe;
   }
 
+  private static long[] transformTableBounds(long[] table, long minValue, long maxValue) {
+    int minOrd = Arrays.binarySearch(table, minValue);
+    if (minOrd < 0) {
+      // lower bound: (-1 - minOrd) gives back insertionPoint, the index of the first value ≥
+      // minValue.
+      minOrd = -1 - minOrd;
+    }
+    int maxOrd = Arrays.binarySearch(table, maxValue);
+    if (maxOrd < 0) {
+      // upper bound: (-2 - maxOrd) gives insertionPoint - 1, the index of the last value ≤
+      // maxValue.
+      maxOrd = -2 - maxOrd;
+    }
+    return minOrd > maxOrd ? null : new long[] {minOrd, maxOrd};
+  }
+
   /**
    * Maps the raw query bounds {@code [minValue, maxValue]} into the encoded domain and runs the
    * SIMD range scan directly on packed values.
@@ -939,6 +955,21 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
               }
 
               @Override
+              public void rangeIntoBitSet(
+                  int fromDoc,
+                  int toDoc,
+                  long minValue,
+                  long maxValue,
+                  FixedBitSet bitSet,
+                  int offset) {
+                long[] bounds = transformTableBounds(table, minValue, maxValue);
+                if (bounds != null) {
+                  Lucene90DocValuesProducer.rangeIntoBitSet(
+                      values, fromDoc, toDoc, bounds[0], bounds[1], bitSet, offset);
+                }
+              }
+
+              @Override
               public void longValues(
                   int size,
                   int[] docs,
@@ -1123,6 +1154,37 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
               @Override
               public long longValue() throws IOException {
                 return table[(int) values.get(disi.index())];
+              }
+
+              @Override
+              public void rangeIntoBitSet(
+                  int fromDoc,
+                  int toDoc,
+                  long minValue,
+                  long maxValue,
+                  FixedBitSet bitSet,
+                  int offset)
+                  throws IOException {
+                int endDoc = Math.min(toDoc, maxDoc);
+                if (fromDoc >= endDoc) {
+                  return;
+                }
+                long[] bounds = transformTableBounds(table, minValue, maxValue);
+                if (bounds == null || fromDoc >= endDoc) {
+                  return;
+                }
+                int currentDoc = disi.docID();
+                if (currentDoc < fromDoc) {
+                  currentDoc = disi.advance(fromDoc);
+                } else if (currentDoc < endDoc && disi.advanceExact(currentDoc) == false) {
+                  currentDoc = disi.nextDoc();
+                }
+                for (; currentDoc < endDoc; currentDoc = disi.nextDoc()) {
+                  long ord = values.get(disi.index());
+                  if (ord >= bounds[0] && ord <= bounds[1]) {
+                    bitSet.set(currentDoc - offset);
+                  }
+                }
               }
             };
           } else if (entry.gcd == 1 && entry.minValue == 0) {
@@ -2093,11 +2155,15 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           }
           LongValues v;
           long lo, hi;
-          if (hasGcdEncoding
-              && canTransformGcdBounds(minValue, maxValue, entry.minValue, entry.bitsPerValue)) {
+          if (entry.table != null
+              || (hasGcdEncoding
+                  && canTransformGcdBounds(
+                      minValue, maxValue, entry.minValue, entry.bitsPerValue))) {
             long[] bounds =
-                transformGcdBounds(
-                    minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
+                entry.table != null
+                    ? transformTableBounds(entry.table, minValue, maxValue)
+                    : transformGcdBounds(
+                        minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
             if (bounds == null) {
               return;
             }
@@ -2214,6 +2280,10 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           int currentDoc = disi.docID();
           if (currentDoc < fromDoc) {
             currentDoc = disi.advance(fromDoc);
+          } else if (entry.table != null
+              && currentDoc < endDoc
+              && disi.advanceExact(currentDoc) == false) {
+            currentDoc = disi.nextDoc();
           }
           if (currentDoc >= endDoc) {
             return;
@@ -2227,11 +2297,15 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           }
           LongValues v;
           long lo, hi;
-          if (hasGcdEncoding
-              && canTransformGcdBounds(minValue, maxValue, entry.minValue, entry.bitsPerValue)) {
+          if (entry.table != null
+              || (hasGcdEncoding
+                  && canTransformGcdBounds(
+                      minValue, maxValue, entry.minValue, entry.bitsPerValue))) {
             long[] bounds =
-                transformGcdBounds(
-                    minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
+                entry.table != null
+                    ? transformTableBounds(entry.table, minValue, maxValue)
+                    : transformGcdBounds(
+                        minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
             if (bounds == null) {
               set = false;
               return;
