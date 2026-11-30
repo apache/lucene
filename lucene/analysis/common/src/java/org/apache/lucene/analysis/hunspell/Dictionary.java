@@ -336,6 +336,7 @@ public class Dictionary {
     CharHashSet prefixContFlags = new CharHashSet();
     CharHashSet suffixContFlags = new CharHashSet();
     Map<String, Integer> seenPatterns = new HashMap<>();
+    Map<String, AffixCondition> regexpConditions = new HashMap<>();
 
     // zero condition -> 0 ord
     seenPatterns.put(AffixCondition.ALWAYS_TRUE_KEY, 0);
@@ -361,10 +362,26 @@ public class Dictionary {
         case "AM" -> parseMorphAlias(line);
         case "PFX" ->
             parseAffix(
-                prefixes, prefixContFlags, line, reader, PREFIX, seenPatterns, seenStrips, flags);
+                prefixes,
+                prefixContFlags,
+                line,
+                reader,
+                PREFIX,
+                seenPatterns,
+                regexpConditions,
+                seenStrips,
+                flags);
         case "SFX" ->
             parseAffix(
-                suffixes, suffixContFlags, line, reader, SUFFIX, seenPatterns, seenStrips, flags);
+                suffixes,
+                suffixContFlags,
+                line,
+                reader,
+                SUFFIX,
+                seenPatterns,
+                regexpConditions,
+                seenStrips,
+                flags);
         case "COMPLEXPREFIXES" ->
             complexPrefixes =
                 true; // 2-stage prefix+1-stage suffix instead of 2-stage suffix+1-stage prefix
@@ -666,6 +683,7 @@ public class Dictionary {
    * @param header Header line of the affix rule
    * @param reader BufferedReader to read the content of the rule from
    * @param seenPatterns map from condition -&gt; index of patterns, for deduplication.
+   * @param regexpConditions map from regexp condition -&gt; compiled condition, for deduplication.
    * @throws IOException Can be thrown while reading the rule
    */
   private void parseAffix(
@@ -675,6 +693,7 @@ public class Dictionary {
       LineNumberReader reader,
       AffixKind kind,
       Map<String, Integer> seenPatterns,
+      Map<String, AffixCondition> regexpConditions,
       Map<String, Integer> seenStrips,
       FlagEnumerator flags)
       throws IOException, ParseException {
@@ -757,7 +776,7 @@ public class Dictionary {
               "Too many patterns, please report this to dev@lucene.apache.org");
         }
         seenPatterns.put(key, patternIndex);
-        patterns.add(AffixCondition.compile(kind, strip, condition, line));
+        patterns.add(AffixCondition.compile(kind, strip, condition, line, regexpConditions));
       }
 
       Integer stripOrd = seenStrips.get(strip);
@@ -944,8 +963,8 @@ public class Dictionary {
   private static final char MORPH_SEPARATOR =
       0x1e; // separator for boundary of entry (may be followed by morph data)
 
-  private String unescapeEntry(String entry) {
-    StringBuilder sb = new StringBuilder();
+  private static String unescapeEntry(String entry, StringBuilder sb) {
+    sb.setLength(0);
     int end = morphBoundary(entry);
     for (int i = 0; i < end; i++) {
       char ch = entry.charAt(i);
@@ -1021,7 +1040,7 @@ public class Dictionary {
         if (line.isEmpty() || line.charAt(0) == '#' || line.charAt(0) == '\t') {
           continue;
         }
-        line = unescapeEntry(line);
+        line = unescapeEntry(line, sb);
         // if we haven't seen any custom morphological data, try to parse one
         if (!hasCustomMorphData) {
           int morphStart = line.indexOf(MORPH_SEPARATOR);
@@ -1516,7 +1535,7 @@ public class Dictionary {
         char ch = input.charAt(i);
         if (ignore != null && Arrays.binarySearch(ignore, ch) >= 0
             || ignoreCase && caseFold(ch) != ch
-            || iconv != null && iconv.mightReplaceChar(ch)) {
+            || iconv != null && iconv.mightEndKey(ch)) {
           return true;
         }
       }

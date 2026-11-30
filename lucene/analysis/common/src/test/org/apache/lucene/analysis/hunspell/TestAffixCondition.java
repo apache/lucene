@@ -21,6 +21,8 @@ import static org.apache.lucene.analysis.hunspell.AffixCondition.ALWAYS_TRUE_KEY
 import static org.apache.lucene.analysis.hunspell.AffixKind.PREFIX;
 import static org.apache.lucene.analysis.hunspell.AffixKind.SUFFIX;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.lucene.tests.util.LuceneTestCase;
 
 public class TestAffixCondition extends LuceneTestCase {
@@ -61,6 +63,16 @@ public class TestAffixCondition extends LuceneTestCase {
   public void testConditionHasBracketsIntersectingWithStrip() {
     assertTrue(AffixCondition.compile(SUFFIX, "oj", "[io]j", "").acceptsStem("whatever"));
     assertTrue(AffixCondition.compile(SUFFIX, "oj", "o[ioj", "").acceptsStem("whatever"));
+  }
+
+  public void testSameStemConditionSharesRegexpCondition() {
+    Map<String, AffixCondition> regexpConditions = new HashMap<>();
+    AffixCondition afterA = AffixCondition.compile(SUFFIX, "a", "[^x]a", "", regexpConditions);
+    AffixCondition afterB = AffixCondition.compile(SUFFIX, "b", "[^x]b", "", regexpConditions);
+    assertSame(afterA, afterB);
+    assertTrue(afterA.acceptsStem("y"));
+    assertFalse(afterA.acceptsStem("x"));
+    assertNotSame(afterA, AffixCondition.compile(PREFIX, "a", "a[^x]", "", regexpConditions));
   }
 
   public void testImpossibleCondition() {
