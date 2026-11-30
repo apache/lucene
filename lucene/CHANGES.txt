@@ -423,6 +423,10 @@ Optimizations
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, WordCase#caseOf does fewer Character
+  calls, and affix conditions with the same stem condition share one automaton. (Ilia Permiashkin)
+
 Bug Fixes
 ---------------------
 * GITHUB#17020: Reduce CachingTokenFilter memory use by not copying stale term bytes in
