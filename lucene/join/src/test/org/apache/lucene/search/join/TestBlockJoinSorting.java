@@ -601,6 +601,99 @@ public class TestBlockJoinSorting extends LuceneTestCase {
     dir.close();
   }
 
+  public void testChildMissingValueWithFilteredSiblingsAndMissingSelected() throws Exception {
+    final Directory dir = newDirectory();
+    final RandomIndexWriter w =
+        new RandomIndexWriter(
+            random(),
+            dir,
+            newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(newLogMergePolicy()));
+
+    // Parent doc 2: one child with a value and one sibling that does not match the child filter
+    w.addDocuments(List.of(child(30), doc("child", "false"), doc("__type", "parent")));
+    // Parent doc 5: all children have values
+    w.addDocuments(List.of(child(20), child(40), doc("__type", "parent")));
+    // Parent doc 8: one child with a value and one child without
+    w.addDocuments(List.of(child(35), doc("child", "true"), doc("__type", "parent")));
+
+    IndexSearcher searcher = newSearcher(w.getReader());
+    w.close();
+    BitSetProducer parentFilter =
+        new QueryBitSetProducer(new TermQuery(new Term("__type", "parent")));
+    CheckJoinIndex.check(searcher.getIndexReader(), parentFilter);
+    BitSetProducer childFilter = new QueryBitSetProducer(new TermQuery(new Term("child", "true")));
+    ToParentBlockJoinQuery query =
+        new ToParentBlockJoinQuery(
+            new TermQuery(new Term("child", "true")), parentFilter, ScoreMode.None);
+
+    // The filtered-out sibling of parent 2 must not be treated as a child with a missing value
+    ToParentBlockJoinSortField sortField =
+        new ToParentBlockJoinSortField(
+            "sort_numeric_val", SortField.Type.INT, false, null, 5, parentFilter, childFilter);
+    assertSorted(searcher.search(query, 10, new Sort(sortField)), 8, 5, 5, 20, 2, 30);
+
+    sortField =
+        new ToParentBlockJoinSortField(
+            "sort_string_val", SortField.Type.STRING, false, null, null, parentFilter, childFilter);
+    assertSorted(searcher.search(query, 10, new Sort(sortField)), 8, null, 5, "20", 2, "30");
+
+    // A missing child value selected by MAX: parent 8 has no value and uses the parent missing
+    // value
+    sortField =
+        new ToParentBlockJoinSortField(
+            "sort_string_val",
+            SortField.Type.STRING,
+            true,
+            SortField.STRING_LAST,
+            SortField.STRING_LAST,
+            parentFilter,
+            childFilter);
+    assertSorted(searcher.search(query, 10, new Sort(sortField)), 8, null, 5, "40", 2, "30");
+
+    // A missing child value not selected by MAX
+    sortField =
+        new ToParentBlockJoinSortField(
+            "sort_string_val",
+            SortField.Type.STRING,
+            true,
+            SortField.STRING_LAST,
+            SortField.STRING_FIRST,
+            parentFilter,
+            childFilter);
+    assertSorted(searcher.search(query, 10, new Sort(sortField)), 5, "40", 8, "35", 2, "30");
+
+    searcher.getIndexReader().close();
+    dir.close();
+  }
+
+  private static Document child(int value) {
+    Document document = doc("child", "true");
+    document.add(new NumericDocValuesField("sort_numeric_val", value));
+    document.add(
+        new SortedDocValuesField("sort_string_val", new BytesRef(Integer.toString(value))));
+    return document;
+  }
+
+  private static Document doc(String field, String value) {
+    Document document = new Document();
+    document.add(new StringField(field, value, Field.Store.NO));
+    return document;
+  }
+
+  /** Asserts hits as alternating (doc, sort value) pairs. */
+  private static void assertSorted(TopFieldDocs topDocs, Object... expected) {
+    assertEquals(expected.length / 2, topDocs.scoreDocs.length);
+    for (int i = 0; i < topDocs.scoreDocs.length; i++) {
+      FieldDoc hit = (FieldDoc) topDocs.scoreDocs[i];
+      assertEquals(expected[2 * i], hit.doc);
+      Object value = hit.fields[0];
+      if (value instanceof BytesRef bytes) {
+        value = bytes.utf8ToString();
+      }
+      assertEquals(expected[2 * i + 1], value);
+    }
+  }
+
   private ToParentBlockJoinSortField notEqual(
       ToParentBlockJoinSortField old, Supplier<ToParentBlockJoinSortField> create) {
     final ToParentBlockJoinSortField newObj = create.get();
