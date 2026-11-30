@@ -7,7 +7,7 @@ http://s.apache.org/luceneversions
 
 API Changes
 ---------------------
-* GITHUB#XXXXX: Add an optional lower bound to KnnSearchStrategy.Hnsw's filtered search threshold
+* GITHUB#17097: Add an optional lower bound to KnnSearchStrategy.Hnsw's filtered search threshold
   via a new Hnsw(int filteredSearchThreshold, int minFilteredSearchThreshold) constructor. Filtered
   HNSW search is now only used when the percentage of vectors passing the filter is in
   [minFilteredSearchThreshold, filteredSearchThreshold). The existing constructor and
