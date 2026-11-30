@@ -336,7 +336,6 @@ public class Dictionary {
     CharHashSet prefixContFlags = new CharHashSet();
     CharHashSet suffixContFlags = new CharHashSet();
     Map<String, Integer> seenPatterns = new HashMap<>();
-    Map<String, AffixCondition> regexpConditions = new HashMap<>();
 
     // zero condition -> 0 ord
     seenPatterns.put(AffixCondition.ALWAYS_TRUE_KEY, 0);
@@ -362,26 +361,10 @@ public class Dictionary {
         case "AM" -> parseMorphAlias(line);
         case "PFX" ->
             parseAffix(
-                prefixes,
-                prefixContFlags,
-                line,
-                reader,
-                PREFIX,
-                seenPatterns,
-                regexpConditions,
-                seenStrips,
-                flags);
+                prefixes, prefixContFlags, line, reader, PREFIX, seenPatterns, seenStrips, flags);
         case "SFX" ->
             parseAffix(
-                suffixes,
-                suffixContFlags,
-                line,
-                reader,
-                SUFFIX,
-                seenPatterns,
-                regexpConditions,
-                seenStrips,
-                flags);
+                suffixes, suffixContFlags, line, reader, SUFFIX, seenPatterns, seenStrips, flags);
         case "COMPLEXPREFIXES" ->
             complexPrefixes =
                 true; // 2-stage prefix+1-stage suffix instead of 2-stage suffix+1-stage prefix
@@ -683,7 +666,6 @@ public class Dictionary {
    * @param header Header line of the affix rule
    * @param reader BufferedReader to read the content of the rule from
    * @param seenPatterns map from condition -&gt; index of patterns, for deduplication.
-   * @param regexpConditions map from regexp condition -&gt; compiled condition, for deduplication.
    * @throws IOException Can be thrown while reading the rule
    */
   private void parseAffix(
@@ -693,7 +675,6 @@ public class Dictionary {
       LineNumberReader reader,
       AffixKind kind,
       Map<String, Integer> seenPatterns,
-      Map<String, AffixCondition> regexpConditions,
       Map<String, Integer> seenStrips,
       FlagEnumerator flags)
       throws IOException, ParseException {
@@ -776,7 +757,7 @@ public class Dictionary {
               "Too many patterns, please report this to dev@lucene.apache.org");
         }
         seenPatterns.put(key, patternIndex);
-        patterns.add(AffixCondition.compile(kind, strip, condition, line, regexpConditions));
+        patterns.add(AffixCondition.compile(kind, strip, condition, line));
       }
 
       Integer stripOrd = seenStrips.get(strip);

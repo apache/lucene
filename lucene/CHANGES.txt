@@ -424,8 +424,8 @@ Optimizations
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
 * GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
-  has fewer false positives, unescaping an entry allocates less, WordCase#caseOf does fewer Character
-  calls, and affix conditions with the same stem condition share one automaton. (Ilia Permiashkin)
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
 
 Bug Fixes
 ---------------------

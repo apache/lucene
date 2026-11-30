@@ -19,8 +19,6 @@ package org.apache.lucene.analysis.hunspell;
 import static org.apache.lucene.analysis.hunspell.AffixKind.PREFIX;
 import static org.apache.lucene.analysis.hunspell.AffixKind.SUFFIX;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.regex.PatternSyntaxException;
 import org.apache.lucene.util.automaton.CharacterRunAutomaton;
 import org.apache.lucene.util.automaton.Operations;
@@ -86,19 +84,6 @@ interface AffixCondition {
    * check that condition.
    */
   static AffixCondition compile(AffixKind kind, String strip, String condition, String line) {
-    return compile(kind, strip, condition, line, new HashMap<>());
-  }
-
-  /**
-   * Same as {@link #compile(AffixKind, String, String, String)}, but takes the regexp conditions
-   * from {@code regexpConditions} and adds the new ones to it.
-   */
-  static AffixCondition compile(
-      AffixKind kind,
-      String strip,
-      String condition,
-      String line,
-      Map<String, AffixCondition> regexpConditions) {
     if (!isRegexp(condition)) {
       if (kind == SUFFIX && condition.endsWith(strip)) {
         return substringCondition(
@@ -128,16 +113,14 @@ interface AffixCondition {
         if (!strip.matches(condition.substring(0, split))) {
           return ALWAYS_FALSE;
         }
-        return regexpCondition(
-            kind, condition.substring(split), conditionChars - strip.length(), regexpConditions);
+        return regexpCondition(kind, condition.substring(split), conditionChars - strip.length());
       }
 
       int split = skipCharPatterns(condition, conditionChars - strip.length());
       if (!strip.matches(condition.substring(split))) {
         return ALWAYS_FALSE;
       }
-      return regexpCondition(
-          kind, condition.substring(0, split), conditionChars - strip.length(), regexpConditions);
+      return regexpCondition(kind, condition.substring(0, split), conditionChars - strip.length());
     } catch (PatternSyntaxException _) {
       return ALWAYS_FALSE;
     } catch (RuntimeException e) {
@@ -186,15 +169,6 @@ interface AffixCondition {
       }
       return true;
     };
-  }
-
-  private static AffixCondition regexpCondition(
-      AffixKind kind,
-      String condition,
-      int charCount,
-      Map<String, AffixCondition> regexpConditions) {
-    return regexpConditions.computeIfAbsent(
-        kind + " " + condition, _ -> regexpCondition(kind, condition, charCount));
   }
 
   private static AffixCondition regexpCondition(AffixKind kind, String condition, int charCount) {
