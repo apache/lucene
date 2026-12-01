@@ -376,6 +376,10 @@ Optimizations
 * GITHUB#17021: Skip computing the cardinality of a window in DenseConjunctionBulkScorer when
   no clause is left to apply. (Asharam)
 
+* GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
+  instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
+  (Mayya Sharipova)
+
 Bug Fixes
 ---------------------
 * GITHUB#17020: Reduce CachingTokenFilter memory use by not copying stale term bytes in
