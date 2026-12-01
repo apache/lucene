@@ -29,6 +29,7 @@ import org.apache.lucene.index.DocValuesType;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -216,6 +217,19 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
 
       assert seenOrds.cardinality() == valueCount;
       in.addSortedSetField(field, valuesProducer);
+    }
+
+    @Override
+    public void merge(MergeState mergeState) throws IOException {
+      DocValuesProducer[] producers = mergeState.docValuesProducers;
+      for (int i = 0; i < producers.length; i++) {
+        if (producers[i] != null && producers[i] instanceof AssertingDocValuesProducer == false) {
+          producers[i] =
+              new AssertingDocValuesProducer(
+                  producers[i], mergeState.fieldInfos[i], mergeState.maxDocs[i], true);
+        }
+      }
+      in.merge(mergeState);
     }
 
     @Override

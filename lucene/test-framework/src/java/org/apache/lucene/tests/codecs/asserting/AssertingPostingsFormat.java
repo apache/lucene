@@ -27,6 +27,7 @@ import org.apache.lucene.index.Fields;
 import org.apache.lucene.index.IndexOptions;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -38,7 +39,7 @@ import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefBuilder;
 
 /** Just like the default postings format but with additional asserts. */
-public final class AssertingPostingsFormat extends PostingsFormat {
+public class AssertingPostingsFormat extends PostingsFormat {
   private final PostingsFormat delegate;
 
   public AssertingPostingsFormat() {
@@ -232,6 +233,17 @@ public final class AssertingPostingsFormat extends PostingsFormat {
           }
         }
       }
+    }
+
+    @Override
+    public void merge(MergeState mergeState, NormsProducer norms) throws IOException {
+      FieldsProducer[] producers = mergeState.fieldsProducers;
+      for (int i = 0; i < producers.length; i++) {
+        if (producers[i] != null && producers[i] instanceof AssertingFieldsProducer == false) {
+          producers[i] = new AssertingFieldsProducer(producers[i]);
+        }
+      }
+      in.merge(mergeState, norms);
     }
 
     @Override

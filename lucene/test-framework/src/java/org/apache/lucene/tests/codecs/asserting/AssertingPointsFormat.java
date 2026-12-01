@@ -31,7 +31,7 @@ import org.apache.lucene.tests.index.AssertingLeafReader;
 import org.apache.lucene.tests.util.TestUtil;
 
 /** Just like the default point format but with additional asserts. */
-public final class AssertingPointsFormat extends PointsFormat {
+public class AssertingPointsFormat extends PointsFormat {
   private final PointsFormat delegate;
 
   /** Create a new AssertingPointsFormat */
@@ -131,6 +131,14 @@ public final class AssertingPointsFormat extends PointsFormat {
 
     @Override
     public void merge(MergeState mergeState) throws IOException {
+      PointsReader[] readers = mergeState.pointsReaders;
+      for (int i = 0; i < readers.length; i++) {
+        if (readers[i] != null && readers[i] instanceof AssertingPointsReader == false) {
+          readers[i] =
+              new AssertingPointsReader(
+                  mergeState.maxDocs[i], readers[i], mergeState.fieldInfos[i], true);
+        }
+      }
       in.merge(mergeState);
     }
 
