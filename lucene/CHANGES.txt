@@ -434,6 +434,10 @@ Optimizations
   has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
   Character calls. (Ilia Permiashkin)
 
+* GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
+  instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
+  (Mayya Sharipova)
+
 Bug Fixes
 ---------------------
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
