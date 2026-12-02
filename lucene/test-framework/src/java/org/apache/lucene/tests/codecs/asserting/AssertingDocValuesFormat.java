@@ -221,15 +221,35 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
 
     @Override
     public void merge(MergeState mergeState) throws IOException {
-      DocValuesProducer[] producers = mergeState.docValuesProducers;
-      for (int i = 0; i < producers.length; i++) {
-        if (producers[i] != null && producers[i] instanceof AssertingDocValuesProducer == false) {
-          producers[i] =
+      // doc values is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      DocValuesProducer[] assertingProducers = mergeState.docValuesProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingDocValuesProducer == false) {
+          assertingProducers[i] =
               new AssertingDocValuesProducer(
-                  producers[i], mergeState.fieldInfos[i], mergeState.maxDocs[i], true);
+                  assertingProducers[i], mergeState.fieldInfos[i], mergeState.maxDocs[i], true);
         }
       }
-      in.merge(mergeState);
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              assertingProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              mergeState.fieldsProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge));
     }
 
     @Override

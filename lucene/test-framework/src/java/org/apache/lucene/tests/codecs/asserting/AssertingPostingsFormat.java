@@ -237,13 +237,34 @@ public class AssertingPostingsFormat extends PostingsFormat {
 
     @Override
     public void merge(MergeState mergeState, NormsProducer norms) throws IOException {
-      FieldsProducer[] producers = mergeState.fieldsProducers;
-      for (int i = 0; i < producers.length; i++) {
-        if (producers[i] != null && producers[i] instanceof AssertingFieldsProducer == false) {
-          producers[i] = new AssertingFieldsProducer(producers[i]);
+      // postings is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      FieldsProducer[] assertingProducers = mergeState.fieldsProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingFieldsProducer == false) {
+          assertingProducers[i] = new AssertingFieldsProducer(assertingProducers[i]);
         }
       }
-      in.merge(mergeState, norms);
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              mergeState.docValuesProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              assertingProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge),
+          norms);
     }
 
     @Override
