@@ -16,14 +16,19 @@
  */
 package org.apache.lucene.search;
 
+import java.io.IOException;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.SortedSetDocValuesField;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.SortedDocValues;
+import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.LuceneTestCase.SuppressCodecs;
+import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Tests for SortedSetSortField selectors other than MIN, these require optional codec support
@@ -528,5 +533,107 @@ public class TestSortedSetSelector extends LuceneTestCase {
 
     ir.close();
     dir.close();
+  }
+
+  public void testIntoBitSetRepeatedlyOnSameDocument() throws Exception {
+    final int numDocs = 10;
+    for (SortedSetSelector.Type type : SortedSetSelector.Type.values()) {
+      try (Directory dir = newDirectory()) {
+        try (RandomIndexWriter writer = new RandomIndexWriter(random(), dir)) {
+          for (int i = 0; i < numDocs; i++) {
+            Document doc = new Document();
+            doc.add(new SortedSetDocValuesField("value", newBytesRef("bar")));
+            doc.add(new SortedSetDocValuesField("value", newBytesRef("foo")));
+            writer.addDocument(doc);
+          }
+          writer.forceMerge(1);
+          try (IndexReader ir = writer.getReader()) {
+            SortedSetDocValues strict =
+                new StrictOrdsSortedSetDocValues(
+                    getOnlyLeafReader(ir).getSortedSetDocValues("value"));
+            SortedDocValues selected = SortedSetSelector.wrap(strict, type);
+
+            assertEquals(0, selected.nextDoc());
+            int upTo = numDocs / 2;
+            FixedBitSet bits = new FixedBitSet(numDocs);
+            selected.intoBitSet(upTo, bits, 0);
+            // a second call finds the iterator already past upTo and must not consume more ords
+            selected.intoBitSet(upTo, bits, 0);
+
+            assertEquals(upTo, selected.docID());
+            int expectedOrd =
+                switch (type) {
+                  case MIN, MIDDLE_MIN -> 0;
+                  case MAX, MIDDLE_MAX -> 1;
+                };
+            assertEquals(type.name(), expectedOrd, selected.ordValue());
+          }
+        }
+      }
+    }
+  }
+
+  /** Fails if {@link #nextOrd()} is called more often than the contract allows for a document. */
+  private static class StrictOrdsSortedSetDocValues extends SortedSetDocValues {
+    private final SortedSetDocValues in;
+    private int doc = -1;
+    private int ordsRead;
+
+    StrictOrdsSortedSetDocValues(SortedSetDocValues in) {
+      this.in = in;
+    }
+
+    @Override
+    public long nextOrd() throws IOException {
+      if (++ordsRead > in.docValueCount()) {
+        throw new IllegalStateException("nextOrd called too many times for doc " + doc);
+      }
+      return in.nextOrd();
+    }
+
+    @Override
+    public int docValueCount() {
+      return in.docValueCount();
+    }
+
+    @Override
+    public BytesRef lookupOrd(long ord) throws IOException {
+      return in.lookupOrd(ord);
+    }
+
+    @Override
+    public long getValueCount() {
+      return in.getValueCount();
+    }
+
+    @Override
+    public boolean advanceExact(int target) throws IOException {
+      ordsRead = 0;
+      boolean found = in.advanceExact(target);
+      doc = target;
+      return found;
+    }
+
+    @Override
+    public int docID() {
+      return in.docID();
+    }
+
+    @Override
+    public int nextDoc() throws IOException {
+      ordsRead = 0;
+      return doc = in.nextDoc();
+    }
+
+    @Override
+    public int advance(int target) throws IOException {
+      ordsRead = 0;
+      return doc = in.advance(target);
+    }
+
+    @Override
+    public long cost() {
+      return in.cost();
+    }
   }
 }

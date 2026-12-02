@@ -93,6 +93,7 @@ public class SortedSetSelector {
   static class MinValue extends SortedDocValues {
     final SortedSetDocValues in;
     private int ord;
+    private int ordDoc = -1;
 
     MinValue(SortedSetDocValues in) {
       this.in = in;
@@ -163,7 +164,9 @@ public class SortedSetSelector {
     }
 
     private void setOrd() throws IOException {
-      if (docID() != NO_MORE_DOCS) {
+      int doc = docID();
+      if (doc != NO_MORE_DOCS && doc != ordDoc) {
+        ordDoc = doc;
         ord = (int) in.nextOrd();
       }
     }
@@ -173,6 +176,7 @@ public class SortedSetSelector {
   static class MaxValue extends SortedDocValues {
     final SortedSetDocValues in;
     private int ord;
+    private int ordDoc = -1;
 
     MaxValue(SortedSetDocValues in) {
       this.in = in;
@@ -243,7 +247,9 @@ public class SortedSetSelector {
     }
 
     private void setOrd() throws IOException {
-      if (docID() != NO_MORE_DOCS) {
+      int doc = docID();
+      if (doc != NO_MORE_DOCS && doc != ordDoc) {
+        ordDoc = doc;
         int docValueCount = in.docValueCount();
         for (int i = 0; i < docValueCount - 1; i++) {
           in.nextOrd();
@@ -257,6 +263,7 @@ public class SortedSetSelector {
   static class MiddleMinValue extends SortedDocValues {
     final SortedSetDocValues in;
     private int ord;
+    private int ordDoc = -1;
 
     MiddleMinValue(SortedSetDocValues in) {
       this.in = in;
@@ -327,7 +334,9 @@ public class SortedSetSelector {
     }
 
     private void setOrd() throws IOException {
-      if (docID() != NO_MORE_DOCS) {
+      int doc = docID();
+      if (doc != NO_MORE_DOCS && doc != ordDoc) {
+        ordDoc = doc;
         int docValueCount = in.docValueCount();
         int targetIdx = (docValueCount - 1) >>> 1;
         for (int i = 0; i < targetIdx; i++) {
@@ -342,6 +351,7 @@ public class SortedSetSelector {
   static class MiddleMaxValue extends SortedDocValues {
     final SortedSetDocValues in;
     private int ord;
+    private int ordDoc = -1;
 
     MiddleMaxValue(SortedSetDocValues in) {
       this.in = in;
@@ -412,7 +422,9 @@ public class SortedSetSelector {
     }
 
     private void setOrd() throws IOException {
-      if (docID() != NO_MORE_DOCS) {
+      int doc = docID();
+      if (doc != NO_MORE_DOCS && doc != ordDoc) {
+        ordDoc = doc;
         int docValueCount = in.docValueCount();
         int targetIdx = docValueCount >>> 1;
         for (int i = 0; i < targetIdx; i++) {
