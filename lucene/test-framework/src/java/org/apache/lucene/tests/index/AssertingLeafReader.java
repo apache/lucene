@@ -1512,10 +1512,11 @@ public class AssertingLeafReader extends FilterLeafReader {
   public static class AssertingPointValues extends PointValues {
     private final Thread creationThread = Thread.currentThread();
     private final PointValues in;
+    private final boolean merging;
 
-    /** Sole constructor. */
-    public AssertingPointValues(PointValues in, int maxDoc) {
+    public AssertingPointValues(PointValues in, int maxDoc, boolean merging) {
       this.in = in;
+      this.merging = merging;
       assertStats(maxDoc);
     }
 
@@ -1533,7 +1534,7 @@ public class AssertingLeafReader extends FilterLeafReader {
     @Override
     public PointTree getPointTree() throws IOException {
       assertThread("Points", creationThread);
-      return new AssertingPointTree(in, in.getPointTree());
+      return new AssertingPointTree(in, in.getPointTree(), merging);
     }
 
     @Override
@@ -1583,15 +1584,17 @@ public class AssertingLeafReader extends FilterLeafReader {
 
     final PointValues pointValues;
     final PointValues.PointTree in;
+    private final boolean merging;
 
-    AssertingPointTree(PointValues pointValues, PointValues.PointTree in) {
+    AssertingPointTree(PointValues pointValues, PointValues.PointTree in, boolean merging) {
       this.pointValues = pointValues;
       this.in = in;
+      this.merging = merging;
     }
 
     @Override
     public PointValues.PointTree clone() {
-      return new AssertingPointTree(pointValues, in.clone());
+      return new AssertingPointTree(pointValues, in.clone(), merging);
     }
 
     @Override
@@ -1633,6 +1636,7 @@ public class AssertingLeafReader extends FilterLeafReader {
               pointValues.getNumDimensions(),
               pointValues.getNumIndexDimensions(),
               pointValues.getBytesPerDimension(),
+              merging,
               visitor));
     }
 
@@ -1643,6 +1647,7 @@ public class AssertingLeafReader extends FilterLeafReader {
               pointValues.getNumDimensions(),
               pointValues.getNumIndexDimensions(),
               pointValues.getBytesPerDimension(),
+              merging,
               visitor));
     }
   }
@@ -1659,13 +1664,15 @@ public class AssertingLeafReader extends FilterLeafReader {
     final byte[] lastDocValue;
     final byte[] lastMinPackedValue;
     final byte[] lastMaxPackedValue;
+    private final boolean merging;
     private Relation lastCompareResult;
     private int lastDocID = -1;
     private int docBudget;
 
     AssertingIntersectVisitor(
-        int numDataDims, int numIndexDims, int bytesPerDim, IntersectVisitor in) {
+        int numDataDims, int numIndexDims, int bytesPerDim, boolean merging, IntersectVisitor in) {
       this.in = in;
+      this.merging = merging;
       this.numDataDims = numDataDims;
       this.numIndexDims = numIndexDims;
       this.bytesPerDim = bytesPerDim;
@@ -1725,7 +1732,8 @@ public class AssertingLeafReader extends FilterLeafReader {
       // TODO: we should assert that this "matches" whatever relation the last call to compare had
       // returned
       assert packedValue.length == numDataDims * bytesPerDim;
-      if (numDataDims == 1) {
+      // while merging, docs can be out of order
+      if (numDataDims == 1 && !merging) {
         int cmp = Arrays.compareUnsigned(lastDocValue, 0, bytesPerDim, packedValue, 0, bytesPerDim);
         if (cmp < 0) {
           // ok
@@ -1869,7 +1877,7 @@ public class AssertingLeafReader extends FilterLeafReader {
     if (values == null) {
       return null;
     }
-    return new AssertingPointValues(values, maxDoc());
+    return new AssertingPointValues(values, maxDoc(), false);
   }
 
   /** Wraps a Bits but with additional asserts */

@@ -596,6 +596,8 @@ Other
 
 * GITHUB#17080: Add delegate constructors to all Asserting*Format classes. (Simon Cooper)
 
+* GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
