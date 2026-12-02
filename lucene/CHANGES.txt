@@ -441,6 +441,8 @@ Optimizations
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
 
+* GITHUB#15683: Reuse reader's fieldinfos. (Vliam Durina)
+
 Bug Fixes
 ---------------------
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
