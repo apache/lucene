@@ -33,6 +33,10 @@ Bug Fixes
 ---------------------
 * GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
 
+* GITHUB#17107: Fix intoBitSet in SortedSetSelector wrappers, which consumed the current document's
+  ordinals a second time when the iterator was already at or past upTo, selecting the wrong value
+  or reading past the document's last ordinal. (Jianliang Qi)
+
 Other
 ---------------------
 (No changes)
