@@ -94,7 +94,7 @@ public class AssertingPointsFormat extends PointsFormat {
       if (values == null) {
         return null;
       }
-      return new AssertingLeafReader.AssertingPointValues(values, maxDoc);
+      return new AssertingLeafReader.AssertingPointValues(values, maxDoc, merging);
     }
 
     @Override
