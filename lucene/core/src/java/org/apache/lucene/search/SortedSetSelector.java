@@ -133,8 +133,12 @@ public class SortedSetSelector {
 
     @Override
     public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      in.intoBitSet(upTo, bitSet, offset);
-      setOrd();
+      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
+      // consumed a second time
+      if (docID() < upTo) {
+        in.intoBitSet(upTo, bitSet, offset);
+        setOrd();
+      }
     }
 
     @Override
@@ -213,8 +217,12 @@ public class SortedSetSelector {
 
     @Override
     public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      in.intoBitSet(upTo, bitSet, offset);
-      setOrd();
+      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
+      // consumed a second time
+      if (docID() < upTo) {
+        in.intoBitSet(upTo, bitSet, offset);
+        setOrd();
+      }
     }
 
     @Override
@@ -297,8 +305,12 @@ public class SortedSetSelector {
 
     @Override
     public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      in.intoBitSet(upTo, bitSet, offset);
-      setOrd();
+      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
+      // consumed a second time
+      if (docID() < upTo) {
+        in.intoBitSet(upTo, bitSet, offset);
+        setOrd();
+      }
     }
 
     @Override
@@ -382,8 +394,12 @@ public class SortedSetSelector {
 
     @Override
     public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      in.intoBitSet(upTo, bitSet, offset);
-      setOrd();
+      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
+      // consumed a second time
+      if (docID() < upTo) {
+        in.intoBitSet(upTo, bitSet, offset);
+        setOrd();
+      }
     }
 
     @Override
