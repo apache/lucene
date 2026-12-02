@@ -79,6 +79,10 @@ API Changes
 * GITHUB#16741: Lower the minimum supported major version from 10 to 9. Indexes created with 9.x
   remain fully supported in Lucene 11, no reindexing required. (Luca Cavanna)
 
+* GITHUB#17084: IntervalsSource has a new abstract method maxExtent(), the counterpart of
+  minExtent(). Custom IntervalsSource implementations must implement it; return Integer.MAX_VALUE
+  if the width of the intervals is not bounded. (Alan Woodward)
+
 * GITHUB#14399: Sort pruning decisions are now entirely made through the Pruning
   enum.  The various different locations that made these decisions are consolidated
   into FieldValueHitQueue, and early termination through examining index sorts is
@@ -180,6 +184,13 @@ API Changes
   To force a classic DFA execution, use Operations.determinize() and AutomatonQuery.
   Also removed QueryParserBase.setDeterminizeWorkLimit/getDeterminizeWorkLimit, which are
   no longer needed. (Dimitris Rempapis)
+
+* GITHUB#16999: SimplePatternTokenizer and SimplePatternSplitTokenizer no longer require a
+  deterministic automaton, and no longer determinize implicitly. Determinization is now done only
+  as-needed. This fixes the String constructors of SimplePatternTokenizer rejecting patterns such
+  as "ab|ac". The constructor overloads taking determinizeWorkLimit, and the determinizeWorkLimit
+  argument of their factories, have been removed. To force a classic DFA execution, pass
+  Operations.determinize() of the automaton. (John Wagster)
 
 * GITHUB#15605: Remove unused getCollectors() and internal collector tracking from
   TopFieldCollectorManager. Clarify thread-safety documentation. (Prudhvi Godithi)
@@ -326,8 +337,14 @@ Improvements
   through the new VectorColumn#values cursor and KnnFieldVectorsWriter#addDenseValues, instead of
   adding vectors one document at a time. (Mayya Sharipova)
 
+* GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
+
 Optimizations
 ---------------------
+* GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand
+  alternatives that always match the same fixed width (such as single terms, wildcards and
+  phrases of equal length) into a cross product of separate sources. (Alan Woodward)
+
 * GITHUB#16145: Bound the prefetch backoff in MemorySegmentIndexInput. The gap between page-cache probes used to
   grow without limit, so under memory pressure prefetch effectively stopped working. A file now probes on every
   prefetch call until 1024 consecutive hits, then every 256th call; a miss goes back to probing on every call.
@@ -413,12 +430,29 @@ Optimizations
   frequencies when frequencies are not needed, reducing allocations for low-frequency terms.
   (Asharam)
 
+* GITHUB#17059: Building overlapping numeric range facets skips tree branches outside each requested
+  range, reducing setup time for large numbers of overlapping ranges. (Asharam)
+
 * GITHUB#17045: LSBRadixSorter sorts values that are clustered in a small part of their range with
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
+
+* GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
+  instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
+  (Mayya Sharipova)
+
 Bug Fixes
 ---------------------
+* GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
+  were off by one, so the noun was treated as a state-change noun and particles after it were
+  chosen as if the presence of a final consonant was reversed. Since this can change the tokens
+  produced around user dictionary nouns, existing indices that use a Nori user dictionary may
+  need to be reindexed. (David Choi)
+
 * GITHUB#17020: Reduce CachingTokenFilter memory use by not copying stale term bytes in
   CharTermAttributeImpl#clone. (Eugene Rizhkov)
 
@@ -493,9 +527,6 @@ Bug Fixes
 
 * GITHUB#16687: Use quantized vectors for fp16 HNSW graph construction during merges. (Kaival Parikh)
 
-* GITHUB#16931: Fix MMapDirectory losing shared arena grouping when an old arena closes and removes
-  the newer live arena of the same group from the arenas map. (Chris Hegarty)
-
 * GITHUB#16926: RescoreTopNQuery no longer throws when its inner query matches no documents.
   (Greg Miller)
 
@@ -511,9 +542,11 @@ Bug Fixes
 * GITHUB#16892: Escape '=', '<', '>' and '@' in the flexible query parser's QueryParserUtil.escape.
   (Soma Aishwarya)
 
-* GITHUB#17018: Fix NPE when a span query searches over masked fields that don't have any indexed docs in them (Simon Cooper)
+* GITHUB#17067: Fix PrefetchableUpdatableRandomVectorScorer to delegate bulkScore. (Shubham Chaudhary)
 
-* GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
+* GITHUB#17019: Fix int overflow bugs when sizing FuzzySet. (Greg Miller)
+
+* GITHUB#17053: Avoid flushing pending DocValues updates to disk for merging segments. (Ke Wei)
 
 Changes in Runtime Behavior
 ---------------------
@@ -557,6 +590,9 @@ Build
 
 Other
 ---------------------
+
+* GITHUB#16901: Add direct unit tests for NeighborArray#addAndEnsureDiversity
+  in TestNeighborArray. (Luis Negrin)
 
 * GITHUB#16513: Add docIDRunEnd contract tests for DV formats to BaseDocValuesFormatTestCase. (Tim Allison)
 
@@ -610,6 +646,19 @@ Other
   incremental updates with NRT reopen. (Mikhail Khludnev)
 
 * GITHUB#16279: Add JMH benchmarks comparing read I/O strategies under memory pressure. (neoremind)
+
+* GITHUB#17080: Add delegate constructors to all Asserting*Format classes. (Simon Cooper)
+
+======================= Lucene 10.6.1 =======================
+
+Bug Fixes
+---------------------
+* GITHUB#16931: Fix MMapDirectory losing shared arena grouping when an old arena closes and removes
+  the newer live arena of the same group from the arenas map. (Chris Hegarty)
+
+* GITHUB#17018: Fix NPE when a span query searches over masked fields that don't have any indexed docs in them (Simon Cooper)
+
+* GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
 
 ======================= Lucene 10.6.0 =======================
 
