@@ -1324,6 +1324,85 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     }
   }
 
+  public void testMergeJoinsGraphsWithFewDeletions() throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 1000, 1500),
+      TestUtil.nextInt(random(), 500, 1000),
+      TestUtil.nextInt(random(), 200, 500),
+      TestUtil.nextInt(random(), 200, 500)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    Set<Integer> deleted = new HashSet<>();
+    int start = 0;
+    for (int s = 0; s < segmentSizes.length; s++) {
+      int pct = s == segmentSizes.length - 1 ? 60 : TestUtil.nextInt(random(), 1, 30);
+      for (int i = 0; i < segmentSizes[s]; i++) {
+        if (random().nextInt(100) < pct) {
+          deleted.add(start + i);
+        }
+      }
+      start += segmentSizes[s];
+    }
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, deleted);
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        FieldInfo fieldInfo =
+            reader.leaves().get(0).reader().getFieldInfos().fieldInfo(MERGE_FIELD);
+        IncrementalHnswGraphMerger merger =
+            new IncrementalHnswGraphMerger(
+                fieldInfo, buildScorerSupplier(vectorValues(vectors)), MERGE_M, MERGE_BEAM_WIDTH);
+        for (LeafReaderContext ctx : reader.leaves()) {
+          CodecReader segment = (CodecReader) ctx.reader();
+          merger.addReader(segment.getVectorReader(), doc -> doc, segment.getLiveDocs());
+        }
+        assertEquals(segmentSizes.length - 1, merger.graphReaders.size());
+
+        MergeResult<T> merged = merge(reader, vectors, TestUtil.nextInt(random(), 0, 4));
+        assertEquals(vectors.size() - deleted.size(), merged.graph.size());
+        assertNoIsolatedNodes(merged.graph);
+        LongAdder rebuildScoreCount = new LongAdder();
+        OnHeapHnswGraph rebuilt =
+            HnswGraphBuilder.create(
+                    new CountingScorerSupplier(
+                        buildScorerSupplier(vectorValues(merged.vectors)), rebuildScoreCount),
+                    MERGE_M,
+                    MERGE_BEAM_WIDTH,
+                    random().nextLong())
+                .build(merged.vectors.size());
+        assertRecallComparable(
+            new MergeResult<>(rebuilt, merged.vectors, rebuildScoreCount.sum()), merged);
+      }
+    }
+  }
+
+  public void testConcurrentMergeWithOneWorkerJoinsGraphsWithDeletionsLikeSerialMerge()
+      throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 500, 1000),
+      TestUtil.nextInt(random(), 200, 500),
+      TestUtil.nextInt(random(), 50, 200)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    Set<Integer> deleted = new HashSet<>();
+    for (int i = segmentSizes[0]; i < vectors.size(); i++) {
+      if (random().nextInt(100) < 20) {
+        deleted.add(i);
+      }
+    }
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, deleted);
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        OnHeapHnswGraph serial = merge(reader, vectors, 0).graph;
+        OnHeapHnswGraph concurrent = merge(reader, vectors, 1).graph;
+        assertEquals(serial.numLevels(), concurrent.numLevels());
+        assertEquals(serial.entryNode(), concurrent.entryNode());
+        for (int level = 0; level < serial.numLevels(); level++) {
+          assertEquals(neighborsByNode(serial, level), neighborsByNode(concurrent, level));
+        }
+      }
+    }
+  }
+
   private void assertRecallComparable(MergeResult<T> serial, MergeResult<T> concurrent)
       throws IOException {
     List<T> queries = randomVectors(100);
