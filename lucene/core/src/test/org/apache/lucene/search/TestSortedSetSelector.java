@@ -19,11 +19,15 @@ package org.apache.lucene.search;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.SortedSetDocValuesField;
+import org.apache.lucene.index.DocValues;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.LuceneTestCase.SuppressCodecs;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Tests for SortedSetSortField selectors other than MIN, these require optional codec support
@@ -525,6 +529,61 @@ public class TestSortedSetSelector extends LuceneTestCase {
     // 'bar' comes before 'baz'
     assertEquals("1", searcher.storedFields().document(td.scoreDocs[0].doc).get("id"));
     assertEquals("2", searcher.storedFields().document(td.scoreDocs[1].doc).get("id"));
+
+    ir.close();
+    dir.close();
+  }
+
+  public void testMinIntoBitSetAtOrPastUpTo() throws Exception {
+    doTestIntoBitSetAtOrPastUpTo(SortedSetSelector.Type.MIN, "a", "e");
+  }
+
+  public void testMaxIntoBitSetAtOrPastUpTo() throws Exception {
+    doTestIntoBitSetAtOrPastUpTo(SortedSetSelector.Type.MAX, "d", "f");
+  }
+
+  public void testMiddleMinIntoBitSetAtOrPastUpTo() throws Exception {
+    doTestIntoBitSetAtOrPastUpTo(SortedSetSelector.Type.MIDDLE_MIN, "b", "e");
+  }
+
+  public void testMiddleMaxIntoBitSetAtOrPastUpTo() throws Exception {
+    doTestIntoBitSetAtOrPastUpTo(SortedSetSelector.Type.MIDDLE_MAX, "c", "f");
+  }
+
+  private void doTestIntoBitSetAtOrPastUpTo(
+      SortedSetSelector.Type type, String expected0, String expected1) throws Exception {
+    Directory dir = newDirectory();
+    RandomIndexWriter writer = new RandomIndexWriter(random(), dir);
+    Document doc = new Document();
+    for (String value : new String[] {"a", "b", "c", "d"}) {
+      doc.add(new SortedSetDocValuesField("value", newBytesRef(value)));
+    }
+    writer.addDocument(doc);
+    doc = new Document();
+    for (String value : new String[] {"e", "f"}) {
+      doc.add(new SortedSetDocValuesField("value", newBytesRef(value)));
+    }
+    writer.addDocument(doc);
+    writer.forceMerge(1);
+    IndexReader ir = writer.getReader();
+    writer.close();
+    LeafReader leaf = getOnlyLeafReader(ir);
+
+    SortedDocValues values = SortedSetSelector.wrap(DocValues.getSortedSet(leaf, "value"), type);
+    assertEquals(0, values.nextDoc());
+    assertEquals(newBytesRef(expected0), values.lookupOrd(values.ordValue()));
+
+    // Already at upTo: this must be a no-op and keep the current value
+    FixedBitSet bitSet = new FixedBitSet(leaf.maxDoc());
+    values.intoBitSet(0, bitSet, 0);
+    assertEquals(0, values.docID());
+    assertEquals(0, bitSet.cardinality());
+    assertEquals(newBytesRef(expected0), values.lookupOrd(values.ordValue()));
+
+    values.intoBitSet(1, bitSet, 0);
+    assertEquals(1, values.docID());
+    assertTrue(bitSet.get(0));
+    assertEquals(newBytesRef(expected1), values.lookupOrd(values.ordValue()));
 
     ir.close();
     dir.close();

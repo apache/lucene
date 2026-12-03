@@ -609,6 +609,10 @@ Bug Fixes
 
 * GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
 
+* GITHUB#17107: Fix intoBitSet in SortedSetSelector wrappers, which consumed the current document's
+  ordinals a second time when the iterator was already at or past upTo, selecting the wrong value
+  or reading past the document's last ordinal. (Jianliang Qi)
+
 ======================= Lucene 10.6.0 =======================
 
 API Changes
