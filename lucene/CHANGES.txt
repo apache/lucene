@@ -613,6 +613,11 @@ Bug Fixes
   ordinals a second time when the iterator was already at or past upTo, selecting the wrong value
   or reading past the document's last ordinal. (Jianliang Qi)
 
+* GITHUB#17096: Fix ToParentBlockJoinSortField child missing values: siblings excluded by the child
+  filter no longer count as children with a missing value, STRING sorts no longer fail when a
+  missing child value is selected, and a null STRING child missing value now skips children without
+  a value, as documented. (Houston Putman, Nick Shanin)
+
 ======================= Lucene 10.6.0 =======================
 
 API Changes
