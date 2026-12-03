@@ -441,6 +441,8 @@ Optimizations
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
 
+* GITHUB#17112: Enable batched scoring for SynonymQuery. (Ke Wei)
+
 Bug Fixes
 ---------------------
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
