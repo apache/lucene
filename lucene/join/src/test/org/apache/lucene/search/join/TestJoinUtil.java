@@ -780,6 +780,55 @@ public class TestJoinUtil extends LuceneTestCase {
     dir.close();
   }
 
+  /**
+   * ScoreMode.None with min/max filtering scores a match as 1, same as the unfiltered None join.
+   */
+  public void testScoreModeNoneWithMinMaxScoresConstant() throws Exception {
+    Directory dir = newDirectory();
+    IndexWriter w =
+        new IndexWriter(
+            dir,
+            newIndexWriterConfig(new MockAnalyzer(random()))
+                .setMergePolicy(NoMergePolicy.INSTANCE));
+    // Parent "a" is referred to by two children, parent "b" by one. Two segments, so the join
+    // goes through the ordinal map.
+    addJoinDoc(w, "a", "to");
+    addJoinDoc(w, "a", "from");
+    w.commit();
+    addJoinDoc(w, "a", "from");
+    addJoinDoc(w, "b", "to");
+    addJoinDoc(w, "b", "from");
+    w.commit();
+
+    DirectoryReader reader = DirectoryReader.open(w);
+    w.close();
+    IndexSearcher searcher = newSearcher(reader);
+    SortedDocValues[] values = new SortedDocValues[reader.leaves().size()];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = DocValues.getSorted(reader.leaves().get(i).reader(), "join");
+    }
+    OrdinalMap ordinalMap = OrdinalMap.build(null, values, PackedInts.DEFAULT);
+    Query fromQuery = new TermQuery(new Term("type", "from"));
+    Query toQuery = new TermQuery(new Term("type", "to"));
+    Query joinQuery =
+        JoinUtil.createJoinQuery(
+            "join", fromQuery, toQuery, searcher, ScoreMode.None, ordinalMap, 2, Integer.MAX_VALUE);
+    TopDocs result = searcher.search(joinQuery, 10);
+    assertEquals(1, result.totalHits.value());
+    assertEquals(1f, result.scoreDocs[0].score, 0f);
+    checkBoost(joinQuery, searcher);
+
+    reader.close();
+    dir.close();
+  }
+
+  private static void addJoinDoc(IndexWriter w, String joinValue, String type) throws IOException {
+    Document doc = new Document();
+    doc.add(new StringField("type", type, Field.Store.NO));
+    doc.add(new SortedDocValuesField("join", new BytesRef(joinValue)));
+    w.addDocument(doc);
+  }
+
   // TermsWithScoreCollector.MV.Avg forgets to grow beyond
   // TermsWithScoreCollector.INITIAL_ARRAY_SIZE
   public void testOverflowTermsWithScoreCollector() throws Exception {
