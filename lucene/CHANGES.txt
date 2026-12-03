@@ -7,6 +7,9 @@ http://s.apache.org/luceneversions
 
 API Changes
 ---------------------
+* GITHUB#17111: Remove the deprecated IndexSearcher#search(Query, Collector) overload in favor of
+  IndexSearcher#search(Query, CollectorManager). (Michael Sokolov)
+
 * GITHUB#16997: Monitor's QueryTree subclasses now implement collectTerms(TermCollector), and
   collectTerms(BiConsumer) is final. (Luke Kot-Zaniewski)
 

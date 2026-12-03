@@ -19,6 +19,11 @@
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### `IndexSearcher.search(Query, Collector)` has been removed (GITHUB#17111)
+
+Collectors must now be provided through a `CollectorManager`. The manager should create collectors
+through `newCollector()` and generally merge their results in `reduce()`.
+
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
 
 `IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
