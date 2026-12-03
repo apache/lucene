@@ -117,8 +117,13 @@ public class TestNegativeDisjunctsRandomized extends LuceneTestCase {
   private static Query randomLeaf(Random r, TestConfig config) {
     String field = config.field(r);
     return switch (r.nextInt(12)) {
-      case 0, 1, 2, 3 -> new TermQuery(new Term(field, config.value(r)));
-      case 4 -> new PhraseQuery(field, config.value(r), config.value(r));
+      case 0, 1, 2 -> new TermQuery(new Term(field, config.value(r)));
+      // A phrase on a field without positions throws, but only if its scorer is built, which
+      // depends on clause order and the query cache. Monitor reports the error as a missing match.
+      case 3, 4 ->
+          config.textFields().contains(field)
+              ? new PhraseQuery(field, config.value(r), config.value(r))
+              : new TermQuery(new Term(field, config.value(r)));
       case 5 -> new PrefixQuery(new Term(field, "v" + r.nextInt(10)));
       case 6 -> TermRangeQuery.newStringRange(field, "v1", "v5", r.nextBoolean(), r.nextBoolean());
       case 7 -> MatchAllDocsQuery.INSTANCE;
