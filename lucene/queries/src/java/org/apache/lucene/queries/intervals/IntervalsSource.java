@@ -80,6 +80,15 @@ public abstract class IntervalsSource {
    */
   public abstract Collection<IntervalsSource> pullUpDisjunctions();
 
+  /**
+   * Returns the set of disjunctions that make up this IntervalsSource, grouped as far as the
+   * enclosing source allows. Sources whose disjunctions combine sub-sources override this; the
+   * default ignores the grouping.
+   */
+  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+    return pullUpDisjunctions();
+  }
+
   @Override
   public abstract int hashCode();
 

@@ -56,9 +56,19 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
         for (int i = 0; i < iters; i++) {
           boolean ordered = random().nextBoolean();
           int clauseCount = org.apache.lucene.tests.util.TestUtil.nextInt(random(), 2, 3);
+          // optionally make one clause variable width: under maxgaps, its inner gaps then count
+          // as width, so the grouped alternatives next to it must be split
+          int variableClause = random().nextBoolean() ? random().nextInt(clauseCount) : -1;
           List<List<IntervalsSource>> alternatives = new ArrayList<>();
           for (int c = 0; c < clauseCount; c++) {
-            alternatives.add(randomAlternatives(c));
+            if (c == variableClause) {
+              List<IntervalsSource> alts = randomAlternatives(c, 1);
+              alts.add(randomVariableWidthAlternative(c));
+              alternatives.add(alts);
+            } else {
+              // with a variable-width clause, make sure there is something to group
+              alternatives.add(randomAlternatives(c, variableClause >= 0 ? 2 : 1));
+            }
           }
           // -1 means no gap limit
           int maxGaps = random().nextInt(7) - 1;
@@ -75,6 +85,90 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
                 minimalMatches(actual, ctx));
           }
         }
+      }
+    }
+  }
+
+  // Grouping single-term alternatives next to a variable-width clause under maxgaps hides the only
+  // match: the grouped form minimizes to b[2] + "e f"[6,7] + c[8], which has 3 gaps, while the
+  // expanded a-branch keeps a[0] + "e x x f"[1,5] + c[8], which has 2
+  public void testGroupedTermsNextToVariableWidthClauseUnderMaxGaps() throws IOException {
+    IntervalsSource ef = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+    assertSameMatchesAsExpanded(
+        "a e b x x f e f c",
+        false,
+        2,
+        List.of(
+            List.of(Intervals.term("a"), Intervals.term("b")),
+            List.of(Intervals.term("c")),
+            List.of(ef)));
+  }
+
+  // As above, with phrases of the same length as the grouped alternatives
+  public void testGroupedPhrasesNextToVariableWidthClauseUnderMaxGaps() throws IOException {
+    IntervalsSource ef = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+    assertSameMatchesAsExpanded(
+        "a a e b b x x f e f c",
+        false,
+        2,
+        List.of(
+            List.of(Intervals.phrase("a", "a"), Intervals.phrase("b", "b")),
+            List.of(Intervals.term("c")),
+            List.of(ef)));
+  }
+
+  // The grouped alternatives sit inside a variable-width clause: minimizing that clause keeps
+  // only b[5] + c[6], which leaves 2 gaps to "e f"[1,2], while the expanded a-branch
+  // a[0] + c[6] encloses "e f" and leaves none
+  public void testGroupedTermsNestedInVariableWidthClauseUnderMaxGaps() throws IOException {
+    IntervalsSource ef = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+    IntervalsSource grouped =
+        Intervals.maxgaps(
+            1,
+            Intervals.unordered(
+                Intervals.ordered(
+                    Intervals.or(Intervals.term("a"), Intervals.term("b")), Intervals.term("c")),
+                ef));
+    IntervalsSource expanded =
+        Intervals.or(
+            false,
+            Intervals.maxgaps(
+                1,
+                Intervals.unordered(
+                    Intervals.ordered(Intervals.term("a"), Intervals.term("c")), ef)),
+            Intervals.maxgaps(
+                1,
+                Intervals.unordered(
+                    Intervals.ordered(Intervals.term("b"), Intervals.term("c")), ef)));
+    assertSameMatches("a e f x x b c", grouped, expanded);
+  }
+
+  private static void assertSameMatchesAsExpanded(
+      String text, boolean ordered, int maxGaps, List<List<IntervalsSource>> alternatives)
+      throws IOException {
+    assertSameMatches(
+        text,
+        combine(ordered, maxGaps, toDisjunctions(alternatives)),
+        expand(ordered, maxGaps, alternatives));
+  }
+
+  private static void assertSameMatches(
+      String text, IntervalsSource actual, IntervalsSource expected) throws IOException {
+    try (Directory dir = newDirectory()) {
+      try (RandomIndexWriter writer =
+          new RandomIndexWriter(
+              random(),
+              dir,
+              newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false)))) {
+        Document doc = new Document();
+        doc.add(new TextField(FIELD, text, Field.Store.NO));
+        writer.addDocument(doc);
+      }
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        LeafReaderContext ctx = reader.leaves().get(0);
+        Set<String> expectedMatches = minimalMatches(expected, ctx);
+        assertFalse("expected a match for " + expected, expectedMatches.isEmpty());
+        assertEquals(actual.toString(), expectedMatches, minimalMatches(actual, ctx));
       }
     }
   }
@@ -117,13 +211,22 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
     return Intervals.or(false, sources);
   }
 
-  private static List<IntervalsSource> randomAlternatives(int clause) {
-    int count = org.apache.lucene.tests.util.TestUtil.nextInt(random(), 1, 3);
+  private static List<IntervalsSource> randomAlternatives(int clause, int minCount) {
+    int count = org.apache.lucene.tests.util.TestUtil.nextInt(random(), minCount, 3);
     List<IntervalsSource> alts = new ArrayList<>();
     for (int i = 0; i < count; i++) {
       alts.add(randomAlternative(clause));
     }
     return alts;
+  }
+
+  // Two distinct terms of the clause, with gaps allowed between them
+  private static IntervalsSource randomVariableWidthAlternative(int clause) {
+    int first = random().nextInt(TERMS_PER_CLAUSE);
+    int second = (first + 1 + random().nextInt(TERMS_PER_CLAUSE - 1)) % TERMS_PER_CLAUSE;
+    IntervalsSource a = Intervals.term(VOCAB[clause * TERMS_PER_CLAUSE + first]);
+    IntervalsSource b = Intervals.term(VOCAB[clause * TERMS_PER_CLAUSE + second]);
+    return random().nextBoolean() ? Intervals.ordered(a, b) : Intervals.unordered(a, b);
   }
 
   private static IntervalsSource randomAlternative(int clause) {

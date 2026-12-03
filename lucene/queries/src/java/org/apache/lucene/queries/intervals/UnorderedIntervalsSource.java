@@ -81,7 +81,12 @@ class UnorderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
 
   @Override
   public Collection<IntervalsSource> pullUpDisjunctions() {
-    return Disjunctions.pullUp(subSources, UnorderedIntervalsSource::new);
+    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
+  }
+
+  @Override
+  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+    return Disjunctions.pullUp(subSources, grouping, UnorderedIntervalsSource::new);
   }
 
   @Override

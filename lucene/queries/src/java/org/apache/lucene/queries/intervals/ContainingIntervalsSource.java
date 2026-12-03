@@ -77,7 +77,12 @@ class ContainingIntervalsSource extends ConjunctionIntervalsSource {
 
   @Override
   public Collection<IntervalsSource> pullUpDisjunctions() {
-    return Disjunctions.pullUp(big, s -> new ContainingIntervalsSource(s, small));
+    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
+  }
+
+  @Override
+  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+    return Disjunctions.pullUp(big, grouping, s -> new ContainingIntervalsSource(s, small));
   }
 
   @Override

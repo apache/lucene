@@ -30,6 +30,7 @@ import static org.apache.lucene.queries.intervals.Intervals.phrase;
 import static org.apache.lucene.queries.intervals.Intervals.prefix;
 import static org.apache.lucene.queries.intervals.Intervals.term;
 
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.tests.util.LuceneTestCase;
 
 public class TestDisjunctionRewrites extends LuceneTestCase {
@@ -288,5 +289,39 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
         or(Intervals.extend(term("court"), 1, 0), phrase("court", "order"));
     IntervalsSource source = Intervals.unordered(disjunction, term("ruling"));
     assertEquals(2, source.pullUpDisjunctions().size());
+  }
+
+  public void testMaxGapsSplitsGroupsNextToVariableWidthClause() {
+    IntervalsSource source =
+        Intervals.unordered(or(term("a"), term("b")), term("c"), ordered(term("e"), term("f")));
+    // only maxgaps counts gaps, so the group stays together without it
+    assertEquals(1, source.pullUpDisjunctions().size());
+    assertEquals(2, maxgaps(2, source).pullUpDisjunctions().size());
+    assertEquals(2, maxgaps(2, containing(source, term("x"))).pullUpDisjunctions().size());
+  }
+
+  public void testMaxGapsSplitsOnlyCombinationsWithVariableWidthClause() {
+    // the variable-width alternative of the second clause sits only in some combinations
+    IntervalsSource source =
+        Intervals.unordered(
+            or(term("a"), term("b")), or(term("c"), term("d"), ordered(term("e"), term("f"))));
+    // [or(a,b), or(c,d)] stays grouped; [or(a,b), ORDERED(e,f)] is split in two
+    assertEquals(3, maxgaps(2, source).pullUpDisjunctions().size());
+  }
+
+  public void testMaxGapsFallsBackToGroupingWhenSplitIsTooLarge() {
+    IntervalsSource source =
+        Intervals.unordered(
+            or(term("a"), term("b"), term("c")),
+            or(term("d"), term("e"), term("f")),
+            ordered(term("x"), term("y")));
+    assertEquals(9, maxgaps(2, source).pullUpDisjunctions().size());
+    int maxClauseCount = IndexSearcher.getMaxClauseCount();
+    try {
+      IndexSearcher.setMaxClauseCount(4);
+      assertEquals(1, maxgaps(2, source).pullUpDisjunctions().size());
+    } finally {
+      IndexSearcher.setMaxClauseCount(maxClauseCount);
+    }
   }
 }
