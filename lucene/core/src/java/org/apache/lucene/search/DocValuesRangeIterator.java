@@ -16,6 +16,8 @@
  */
 package org.apache.lucene.search;
 
+import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
+
 import java.io.IOException;
 import java.util.function.LongPredicate;
 import org.apache.lucene.index.DocValuesSkipper;
@@ -48,13 +50,33 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
    */
   public static DocValuesRangeIterator forRange(
       NumericDocValues values, DocValuesSkipper skipper, long min, long max) {
+    return forRange(values, skipper, min, max, NO_MORE_DOCS);
+  }
+
+  /**
+   * Creates a range iterator with a segment bound for bulk evaluation.
+   *
+   * @param values the doc values
+   * @param skipper an optional skipper to exclude non-matching blocks
+   * @param min skip documents with values lower than this
+   * @param max skip documents with values higher than this
+   * @param maxDoc the segment's maximum document ID plus one
+   */
+  public static DocValuesRangeIterator forRange(
+      NumericDocValues values, DocValuesSkipper skipper, long min, long max, int maxDoc) {
     IOBooleanSupplier check =
         () -> {
           long v = values.longValue();
           return v >= min && v <= max;
         };
     return skipper == null
-        ? new DocValuesValueRangeIterator(values, check, 2)
+        ? new DocValuesValueRangeIterator(
+            values,
+            check,
+            2,
+            maxDoc,
+            (from, to, bitSet, offset) ->
+                values.rangeIntoBitSet(from, to, min, max, bitSet, offset))
         : new BulkNumericRangeIterator(
             values, new SkipBlockRangeIterator(skipper, min, max), check, 2, min, max);
   }
@@ -69,6 +91,20 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
    */
   public static DocValuesRangeIterator forRange(
       SortedNumericDocValues values, DocValuesSkipper skipper, long min, long max) {
+    return forRange(values, skipper, min, max, NO_MORE_DOCS);
+  }
+
+  /**
+   * Creates a range iterator with a segment bound for bulk evaluation.
+   *
+   * @param values the doc values
+   * @param skipper an optional skipper to exclude non-matching blocks
+   * @param min skip documents with all values lower than this
+   * @param max skip documents with all values higher than this
+   * @param maxDoc the segment's maximum document ID plus one
+   */
+  public static DocValuesRangeIterator forRange(
+      SortedNumericDocValues values, DocValuesSkipper skipper, long min, long max, int maxDoc) {
     IOBooleanSupplier check =
         () -> {
           for (int i = 0; i < values.docValueCount(); i++) {
@@ -80,7 +116,13 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
           return false;
         };
     return skipper == null
-        ? new DocValuesValueRangeIterator(values, check, 5)
+        ? new DocValuesValueRangeIterator(
+            values,
+            check,
+            5,
+            maxDoc,
+            (from, to, bitSet, offset) ->
+                values.rangeIntoBitSet(from, to, min, max, bitSet, offset))
         : new BulkSortedNumericRangeIterator(
             values, new SkipBlockRangeIterator(skipper, min, max), check, 2, min, max);
   }
@@ -95,13 +137,33 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
    */
   public static DocValuesRangeIterator forOrdinalRange(
       SortedDocValues values, DocValuesSkipper skipper, long min, long max) {
+    return forOrdinalRange(values, skipper, min, max, NO_MORE_DOCS);
+  }
+
+  /**
+   * Creates an ordinal range iterator with a segment bound for bulk evaluation.
+   *
+   * @param values the doc values
+   * @param skipper an optional skipper to exclude non-matching blocks
+   * @param min skip documents with ordinal values lower than this
+   * @param max skip documents with ordinal values higher than this
+   * @param maxDoc the segment's maximum document ID plus one
+   */
+  public static DocValuesRangeIterator forOrdinalRange(
+      SortedDocValues values, DocValuesSkipper skipper, long min, long max, int maxDoc) {
     IOBooleanSupplier check =
         () -> {
           long ord = values.ordValue();
           return ord >= min && ord <= max;
         };
     return skipper == null
-        ? new DocValuesValueRangeIterator(values, check, 2)
+        ? new DocValuesValueRangeIterator(
+            values,
+            check,
+            2,
+            maxDoc,
+            (from, to, bitSet, offset) ->
+                values.ordinalRangeIntoBitSet(from, to, min, max, bitSet, offset))
         : new BulkSortedRangeIterator(
             values, new SkipBlockRangeIterator(skipper, min, max), check, 2, min, max);
   }
@@ -191,12 +253,27 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
    */
   public static DocValuesRangeIterator forOrdinalSet(
       SortedDocValues values, DocValuesSkipper skipper, TermsEnum terms) throws IOException {
+    return forOrdinalSet(values, skipper, terms, NO_MORE_DOCS);
+  }
+
+  /**
+   * Creates an ordinal set iterator with a segment bound for bulk evaluation of contiguous
+   * ordinals.
+   *
+   * @param values the doc values
+   * @param skipper an optional skipper to exclude non-matching blocks
+   * @param terms a TermsEnum containing the ordinal values to match
+   * @param maxDoc the segment's maximum document ID plus one
+   */
+  public static DocValuesRangeIterator forOrdinalSet(
+      SortedDocValues values, DocValuesSkipper skipper, TermsEnum terms, int maxDoc)
+      throws IOException {
     OrdinalSet ordinalSet = buildOrdinalSet(terms);
     if (ordinalSet == null || ordinalSet.disjoint(skipper)) {
       return new EmptyRangeIterator();
     }
     if (ordinalSet.contiguous) {
-      return forOrdinalRange(values, skipper, ordinalSet.min, ordinalSet.max);
+      return forOrdinalRange(values, skipper, ordinalSet.min, ordinalSet.max, maxDoc);
     }
     IOBooleanSupplier check = () -> ordinalSet.ords.test(values.ordValue());
     return skipper == null
@@ -395,8 +472,7 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
         int blockEnd = blockEnd(upTo);
 
         if (match != SkipBlockRangeIterator.Match.YES
-            && bitSet.nextSetBit(blockStart - offset, blockEnd - offset)
-                != DocIdSetIterator.NO_MORE_DOCS) {
+            && bitSet.nextSetBit(blockStart - offset, blockEnd - offset) != NO_MORE_DOCS) {
           int blockLength = blockEnd - blockStart;
           if (scratch == null || scratch.length() < blockLength) {
             scratch = new FixedBitSet(blockLength);
@@ -548,16 +624,35 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
     }
   }
 
+  @FunctionalInterface
+  private interface RangeIntoBitSet {
+
+    void intoBitSet(int from, int to, FixedBitSet bitSet, int offset) throws IOException;
+  }
+
   private static final class DocValuesValueRangeIterator extends DocValuesRangeIterator {
 
     private final IOBooleanSupplier predicate;
     private final float matchCost;
+    private final int maxDoc;
+    private final RangeIntoBitSet rangeIntoBitSet;
 
     private DocValuesValueRangeIterator(
         DocIdSetIterator disi, IOBooleanSupplier predicate, float matchCost) {
+      this(disi, predicate, matchCost, NO_MORE_DOCS, null);
+    }
+
+    private DocValuesValueRangeIterator(
+        DocIdSetIterator disi,
+        IOBooleanSupplier predicate,
+        float matchCost,
+        int maxDoc,
+        RangeIntoBitSet rangeIntoBitSet) {
       super(disi);
       this.predicate = predicate;
       this.matchCost = matchCost;
+      this.maxDoc = maxDoc;
+      this.rangeIntoBitSet = maxDoc == NO_MORE_DOCS ? null : rangeIntoBitSet;
     }
 
     @Override
@@ -568,6 +663,23 @@ public abstract sealed class DocValuesRangeIterator extends TwoPhaseIterator {
     @Override
     public float matchCost() {
       return matchCost;
+    }
+
+    @Override
+    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+      if (rangeIntoBitSet == null) {
+        super.intoBitSet(upTo, bitSet, offset);
+        return;
+      }
+      DocIdSetIterator approximation = approximation();
+      int from = Math.max(approximation.docID(), offset);
+      int to = Math.min(upTo, maxDoc);
+      if (from < to) {
+        rangeIntoBitSet.intoBitSet(from, to, bitSet, offset);
+      }
+      if (approximation.docID() < upTo) {
+        approximation.advance(upTo);
+      }
     }
   }
 
