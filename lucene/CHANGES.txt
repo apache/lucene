@@ -426,6 +426,9 @@ Optimizations
 
 * GITHUB#16757: Speed up building cached bit sets in LRUQueryCache. (Ke Wei)
 
+* GITHUB#17057: HTMLStripCharFilter starts with a 2,048-char scanner buffer instead of 16,384
+  chars, so each instance allocates about 28 KB less; the buffer still grows for long tokens. (Asharam)
+
 * GITHUB#17059: Building overlapping numeric range facets skips tree branches outside each requested
   range, reducing setup time for large numbers of overlapping ranges. (Asharam)
 
