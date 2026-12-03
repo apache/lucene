@@ -21,7 +21,6 @@ import org.apache.lucene.index.DocValues;
 import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.util.BytesRef;
-import org.apache.lucene.util.FixedBitSet;
 
 /** Selects a value from the document's set to use as the representative value */
 public class SortedSetSelector {
@@ -132,16 +131,6 @@ public class SortedSetSelector {
     }
 
     @Override
-    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
-      // consumed a second time
-      if (docID() < upTo) {
-        in.intoBitSet(upTo, bitSet, offset);
-        setOrd();
-      }
-    }
-
-    @Override
     public int docIDRunEnd() throws IOException {
       return in.docIDRunEnd();
     }
@@ -213,16 +202,6 @@ public class SortedSetSelector {
     @Override
     public long cost() {
       return in.cost();
-    }
-
-    @Override
-    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
-      // consumed a second time
-      if (docID() < upTo) {
-        in.intoBitSet(upTo, bitSet, offset);
-        setOrd();
-      }
     }
 
     @Override
@@ -304,16 +283,6 @@ public class SortedSetSelector {
     }
 
     @Override
-    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
-      // consumed a second time
-      if (docID() < upTo) {
-        in.intoBitSet(upTo, bitSet, offset);
-        setOrd();
-      }
-    }
-
-    @Override
     public int docIDRunEnd() throws IOException {
       return in.docIDRunEnd();
     }
@@ -390,16 +359,6 @@ public class SortedSetSelector {
     @Override
     public long cost() {
       return in.cost();
-    }
-
-    @Override
-    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
-      // Nothing to do if we are already at or past upTo, and the current doc's ords must not be
-      // consumed a second time
-      if (docID() < upTo) {
-        in.intoBitSet(upTo, bitSet, offset);
-        setOrd();
-      }
     }
 
     @Override
