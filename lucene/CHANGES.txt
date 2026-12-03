@@ -443,6 +443,11 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#16810: IndexWriter now rejects doc values updates on fields that existing segments are
+  sorted by, even if its config has no index sort or the segments came from
+  addIndexes(Directory). Such updates were previously accepted and silently broke the segment
+  sort. (Harshvardhan Rajpurohit)
+
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
   were off by one, so the noun was treated as a state-change noun and particles after it were
   chosen as if the presence of a final consonant was reversed. Since this can change the tokens
