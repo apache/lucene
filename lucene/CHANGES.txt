@@ -443,7 +443,7 @@ Optimizations
 
 Bug Fixes
 ---------------------
-* GITHUB#XXXXX: Fix maxgaps intervals missing matches when a disjunction of equal-width
+* GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
   alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
   interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
   clauses are still grouped. Follow-up to GITHUB#17084. (Mayya Sharipova)
