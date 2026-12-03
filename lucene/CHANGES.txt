@@ -650,8 +650,9 @@ Bug Fixes
 * GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
 
 * GITHUB#17096: Fix ToParentBlockJoinSortField child missing values: siblings excluded by the child
-  filter no longer count as children with a missing value, and STRING sorts no longer fail when a
-  missing child value is selected. (Houston Putman, Nick Shanin)
+  filter no longer count as children with a missing value, STRING sorts no longer fail when a
+  missing child value is selected, and a null STRING child missing value now skips children without
+  a value, as documented. (Houston Putman, Nick Shanin)
 
 ======================= Lucene 10.6.0 =======================
 

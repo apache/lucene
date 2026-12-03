@@ -548,10 +548,28 @@ public class TestBlockJoinSorting extends LuceneTestCase {
     assertEquals(5, topDocs.scoreDocs[1].doc);
     assertEquals(40, (int) ((FieldDoc) topDocs.scoreDocs[1]).fields[0]);
 
-    // Sort by ascending with missing values first
+    // Sort by ascending with a null child missing value, which skips children without a value
     sortField =
         new ToParentBlockJoinSortField(
             "sort_string_val", SortField.Type.STRING, false, null, null, parentFilter, childFilter);
+    topDocs = searcher.search(query, 10, new Sort(sortField));
+    assertEquals(2, topDocs.totalHits.value());
+    assertEquals(2, topDocs.scoreDocs.length);
+    assertEquals(5, topDocs.scoreDocs[0].doc);
+    assertEquals("20", ((BytesRef) ((FieldDoc) topDocs.scoreDocs[0]).fields[0]).utf8ToString());
+    assertEquals(2, topDocs.scoreDocs[1].doc);
+    assertEquals("30", ((BytesRef) ((FieldDoc) topDocs.scoreDocs[1]).fields[0]).utf8ToString());
+
+    // Sort by ascending with missing values first in child level
+    sortField =
+        new ToParentBlockJoinSortField(
+            "sort_string_val",
+            SortField.Type.STRING,
+            false,
+            null,
+            SortField.STRING_FIRST,
+            parentFilter,
+            childFilter);
     topDocs = searcher.search(query, 10, new Sort(sortField));
     assertEquals(2, topDocs.totalHits.value());
     assertEquals(2, topDocs.scoreDocs.length);
@@ -626,7 +644,8 @@ public class TestBlockJoinSorting extends LuceneTestCase {
         new ToParentBlockJoinQuery(
             new TermQuery(new Term("child", "true")), parentFilter, ScoreMode.None);
 
-    // The filtered-out sibling of parent 2 must not be treated as a child with a missing value
+    // The filtered-out sibling of parent 2 must not be treated as a child with a missing value. A
+    // null STRING child missing value skips children without a value, like for numerics.
     ToParentBlockJoinSortField sortField =
         new ToParentBlockJoinSortField(
             "sort_numeric_val", SortField.Type.INT, false, null, 5, parentFilter, childFilter);
@@ -635,7 +654,7 @@ public class TestBlockJoinSorting extends LuceneTestCase {
     sortField =
         new ToParentBlockJoinSortField(
             "sort_string_val", SortField.Type.STRING, false, null, null, parentFilter, childFilter);
-    assertSorted(searcher.search(query, 10, new Sort(sortField)), 8, null, 5, "20", 2, "30");
+    assertSorted(searcher.search(query, 10, new Sort(sortField)), 5, "20", 2, "30", 8, "35");
 
     // A missing child value selected by MAX: parent 8 has no value and uses the parent missing
     // value
