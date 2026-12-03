@@ -443,6 +443,11 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#XXXXX: Fix maxgaps intervals missing matches when a disjunction of equal-width
+  alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
+  interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
+  clauses are still grouped. Follow-up to GITHUB#17084. (Mayya Sharipova)
+
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
   were off by one, so the noun was treated as a state-change noun and particles after it were
   chosen as if the presence of a final consonant was reversed. Since this can change the tokens

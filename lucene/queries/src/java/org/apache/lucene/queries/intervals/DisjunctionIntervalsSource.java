@@ -160,6 +160,19 @@ class DisjunctionIntervalsSource extends IntervalsSource {
     return Collections.singletonList(this);
   }
 
+  @Override
+  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+    if (pullUpDisjunctions == false || grouping == Disjunctions.Grouping.BY_WIDTH) {
+      return pullUpDisjunctions();
+    }
+    // the sub-sources may themselves group disjunctions in a way the caller cannot accept
+    List<IntervalsSource> disjuncts = new ArrayList<>();
+    for (IntervalsSource subSource : subSources) {
+      disjuncts.addAll(Disjunctions.pullUpDisjunctions(subSource, grouping));
+    }
+    return disjuncts;
+  }
+
   static class DisjunctionIntervalIterator extends IntervalIterator {
 
     final DocIdSetIterator approximation;
