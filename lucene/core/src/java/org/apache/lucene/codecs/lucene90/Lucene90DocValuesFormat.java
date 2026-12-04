@@ -84,6 +84,9 @@ import org.apache.lucene.util.packed.DirectWriter;
  *       written as blocks of bitpacked integers, encoding the deviation from the expected delta.
  *   <li>Const-compressed: when there is only one possible value, no per-document data is needed and
  *       this value is encoded alone.
+ *   <li>Skip-index-encoded: when the field has a skip index, every document has exactly one value
+ *       and every interval of the skip index holds a single value, no per-document data is needed
+ *       as values are read from the skip index (since version 4).
  * </ul>
  *
  * <p>Depending on calculated gains, the numbers might be split into blocks of 16384 values. In that
@@ -200,7 +203,10 @@ public final class Lucene90DocValuesFormat extends DocValuesFormat {
   static final int VERSION_SKIPPER_MAX_VALUE_COUNT = 2;
   // Moves the sparse-field IndexedDISI from .dvd into a dedicated .dvp file.
   static final int VERSION_DISI_SEPARATE_FILE = 3;
-  static final int VERSION_CURRENT = VERSION_DISI_SEPARATE_FILE;
+  // Dense single-valued fields whose skip index intervals each hold a single value don't write
+  // values, they are read from the skip index instead.
+  static final int VERSION_VALUES_FROM_SKIPPER = 4;
+  static final int VERSION_CURRENT = VERSION_VALUES_FROM_SKIPPER;
 
   // indicates docvalues type
   static final byte NUMERIC = 0;
