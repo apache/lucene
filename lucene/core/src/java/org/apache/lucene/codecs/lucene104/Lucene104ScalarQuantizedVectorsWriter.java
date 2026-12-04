@@ -16,6 +16,7 @@
  */
 package org.apache.lucene.codecs.lucene104;
 
+import static org.apache.lucene.codecs.KnnVectorsWriter.MergedVectorValues.hasVectorValues;
 import static org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.DIRECT_MONOTONIC_BLOCK_SHIFT;
 import static org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.QUANTIZED_VECTOR_COMPONENT;
 import static org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.writeCorrections;
@@ -596,7 +597,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     int totalVectorCount = 0;
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
       KnnVectorsReader knnVectorsReader = mergeState.knnVectorsReaders[i];
-      if (knnVectorsReader == null) {
+      if (knnVectorsReader == null || !hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name)) {
         continue;
       }
       KnnVectorValues values = floatingPointVectorValues(knnVectorsReader, fieldInfo);
@@ -642,7 +643,9 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     int count = 0;
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
       KnnVectorsReader knnVectorsReader = mergeState.knnVectorsReaders[i];
-      if (knnVectorsReader == null) continue;
+      if (knnVectorsReader == null || !hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name)) {
+        continue;
+      }
       count += accumulateCentroid(knnVectorsReader, fieldInfo, mergeState.liveDocs[i], centroid);
     }
     if (count == 0) {
