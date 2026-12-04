@@ -106,6 +106,9 @@ public class PhraseScorerBenchmark {
         // MatchAllDocsQuery (which BooleanQuery#rewrite strips from multi-clause FILTERs), a real
         // TermQuery survives rewrite, so the conjunction path is actually exercised.
         doc.add(new StringField("all", "1", Field.Store.NO));
+        if (i % 100 == 0) {
+          doc.add(new StringField("sparse", "1", Field.Store.NO));
+        }
         writer.addDocument(doc);
       }
     }
@@ -115,7 +118,7 @@ public class PhraseScorerBenchmark {
     sloppyQuery = new PhraseQuery(10, "text", "quick", "fox");
     sparseTermMinusPhrase =
         new BooleanQuery.Builder()
-            .add(new TermQuery(new Term("text", "lazy")), Occur.FILTER)
+            .add(new TermQuery(new Term("sparse", "1")), Occur.FILTER)
             .add(exactQuery, Occur.MUST_NOT)
             .build();
     denseTermMinusPhrase =
