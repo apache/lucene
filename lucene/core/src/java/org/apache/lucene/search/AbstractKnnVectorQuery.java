@@ -35,7 +35,9 @@ import org.apache.lucene.index.QueryTimeout;
 import org.apache.lucene.search.knn.KnnCollectorManager;
 import org.apache.lucene.search.knn.KnnSearchStrategy;
 import org.apache.lucene.search.knn.TopKnnCollectorManager;
+import org.apache.lucene.util.BitSetIterator;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Uses {@link KnnVectorsReader#search} to perform nearest neighbour search.
@@ -84,17 +86,14 @@ abstract class AbstractKnnVectorQuery extends Query {
         // If the filter is a match no docs query, we can also skip it
         return rewrittenFilter;
       }
-      if (rewrittenFilter.getClass() != MatchAllDocsQuery.class) {
-        BooleanQuery booleanQuery =
-            new BooleanQuery.Builder()
-                .add(filter, BooleanClause.Occur.FILTER)
-                .add(new FieldExistsQuery(field), BooleanClause.Occur.FILTER)
-                .build();
-        Query rewritten = indexSearcher.rewrite(booleanQuery);
-        if (rewritten.getClass() == MatchNoDocsQuery.class) {
-          return rewritten;
-        }
-        filterWeight = rewritten.createWeight(indexSearcher, ScoreMode.COMPLETE_NO_SCORES, 1f);
+      Query rewritten = indexSearcher.rewrite(rewrittenFilter);
+      if (rewritten.getClass() == MatchNoDocsQuery.class) {
+        return rewritten;
+      }
+      if (rewritten.getClass() != MatchAllDocsQuery.class) {
+        // Documents without a vector are removed per leaf in getLeafResults, so the filter itself
+        // can be served from the query cache.
+        filterWeight = indexSearcher.createWeight(rewritten, ScoreMode.COMPLETE_NO_SCORES, 1f);
       } else {
         // If the filter is a match all docs query, we can skip it
         filterWeight = null;
@@ -254,15 +253,35 @@ abstract class AbstractKnnVectorQuery extends Query {
       return approximateSearch(ctx, acceptDocs, Integer.MAX_VALUE, timeLimitingKnnCollectorManager);
     }
 
+    FieldInfo fi = reader.getFieldInfos().fieldInfo(field);
+    if (fi == null || fi.getVectorDimension() == 0) {
+      return NO_RESULTS;
+    }
+    KnnVectorValues vectorValues =
+        switch (fi.getVectorEncoding()) {
+          case BYTE -> reader.getByteVectorValues(field);
+          case FLOAT16 -> reader.getFloat16VectorValues(field);
+          case FLOAT32 -> reader.getFloatVectorValues(field);
+        };
+    if (vectorValues == null || vectorValues.size() == 0) {
+      return NO_RESULTS;
+    }
+    // Accepted documents must have a vector: the costs computed below drive the choice between
+    // exact and approximate search, and exactSearch overrides may assume every accepted doc has a
+    // vector.
+    final boolean everyDocHasVector = vectorValues.size() == reader.maxDoc();
     AcceptDocs acceptDocs =
         AcceptDocs.fromIteratorSupplier(
             () -> {
               Scorer scorer = filterWeight.scorer(ctx);
               if (scorer == null) {
                 return DocIdSetIterator.empty();
-              } else {
-                return scorer.iterator();
               }
+              DocIdSetIterator filterIterator = scorer.iterator();
+              if (everyDocHasVector) {
+                return filterIterator;
+              }
+              return docsWithVector(filterIterator, vectorValues.iterator(), reader.maxDoc());
             },
             liveDocs,
             reader.maxDoc());
@@ -300,6 +319,24 @@ abstract class AbstractKnnVectorQuery extends Query {
       // We stopped the kNN search because it visited too many nodes, so fall back to exact search
       return exactSearch(ctx, acceptDocs.iterator(), queryTimeout);
     }
+  }
+
+  /**
+   * Intersects the filter with the documents that have a vector. A dense filter is combined with
+   * bit set operations rather than a conjunction that advances both iterators one doc at a time.
+   */
+  private static DocIdSetIterator docsWithVector(
+      DocIdSetIterator filterIterator, DocIdSetIterator vectorIterator, int maxDoc)
+      throws IOException {
+    if (filterIterator.cost() < (maxDoc >> 7)) { // same threshold as AcceptDocs
+      return ConjunctionUtils.intersectIterators(List.of(filterIterator, vectorIterator));
+    }
+    FixedBitSet accepted = new FixedBitSet(maxDoc);
+    accepted.or(filterIterator);
+    FixedBitSet withVector = new FixedBitSet(maxDoc);
+    withVector.or(vectorIterator);
+    accepted.and(withVector);
+    return new BitSetIterator(accepted, accepted.cardinality());
   }
 
   protected KnnCollectorManager getKnnCollectorManager(int k, IndexSearcher searcher) {
