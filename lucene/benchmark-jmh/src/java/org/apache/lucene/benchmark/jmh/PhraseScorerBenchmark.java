@@ -93,7 +93,7 @@ public class PhraseScorerBenchmark {
                   "text", "the quick brown fox jumped over the lazy dog", Field.Store.NO));
         } else if (i % 2 == 0) {
           // 50% of docs: terms present but not as a phrase (high freq, no match)
-          StringBuilder sb = new StringBuilder("quick ");
+          StringBuilder sb = new StringBuilder("quick brown ");
           for (int j = 0; j < 100; j++) sb.append("padding ");
           sb.append("fox");
           doc.add(new TextField("text", sb.toString(), Field.Store.NO));
@@ -114,6 +114,7 @@ public class PhraseScorerBenchmark {
     }
     reader = DirectoryReader.open(dir);
     searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(null);
     exactQuery = new PhraseQuery("text", "quick", "brown", "fox");
     sloppyQuery = new PhraseQuery(10, "text", "quick", "fox");
     sparseTermMinusPhrase =
