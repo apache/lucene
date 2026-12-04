@@ -647,6 +647,8 @@ Other
 
 * GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
 
+* GITHUB#17120: Ensure QuantizedVectorWriters check for vector field existence before loading values (Simon Cooper)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
