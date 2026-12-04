@@ -341,6 +341,10 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#17118: Speed up filtered kNN on fields with missing vectors. Documents without a
+  vector are removed per segment instead of ANDing FieldExistsQuery into the filter, so the
+  filter can be used as is or intersected in bulk. (Munkyu)
+
 * GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)
