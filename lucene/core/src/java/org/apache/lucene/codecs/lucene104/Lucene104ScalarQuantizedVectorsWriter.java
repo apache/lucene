@@ -361,14 +361,9 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     if (fieldInfo.getVectorEncoding().isFloatingPoint() == false) {
       return null;
     }
-    // the merge workers, resolved once for the centroid and the records; without any, both run
-    // on the merging thread
+    // the merge workers, resolved once for the centroid and the records
     TaskExecutor executor = mergeExecutor(mergeState);
     int numWorkers = numMergeWorkers;
-    if (executor == null) {
-      executor = new TaskExecutor(Runnable::run);
-      numWorkers = 1;
-    }
     final float[] mergedCentroid = new float[fieldInfo.getVectorDimension()];
     int vectorCount =
         mergeAndRecalculateCentroids(mergeState, fieldInfo, mergedCentroid, executor, numWorkers);
@@ -429,10 +424,6 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
    * Writes merged index-side records and, if {@code withQueries}, query-side records, in one pass.
    * Index-side records go to the quantized vector data file, while query-side records go to a
    * temporary file owned by the returned handle. Without query-side records, returns null.
-   *
-   * <p>A {@link MergedRecordWriter} replaces both serial paths: the per-vector loop that was here,
-   * and {@code QuantizedFloatVectorValues} with {@code writeVectorData} for merges without
-   * query-side records.
    *
    * @param docsWithField filled with the documents that were written
    */
@@ -552,27 +543,26 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   static final int QUANTIZE_BLOCK_SIZE = 8192;
 
   /**
-   * The executor that computes the centroid and quantizes a merged field in parallel, or null to do
-   * both on the merging thread. As for the HNSW graph merge, this is the format's executor if it
-   * has one and the merge's own otherwise, and only with more than one merge worker.
+   * The executor that computes the centroid and quantizes a merged field. As for the HNSW graph
+   * merge, with more than one merge worker this is the format's executor if it has one and the
+   * merge's own otherwise; with one worker, or without either executor, tasks run on the merging
+   * thread.
    */
   private TaskExecutor mergeExecutor(MergeState mergeState) {
-    if (numMergeWorkers <= 1) {
-      return null;
+    if (numMergeWorkers > 1) {
+      if (mergeExec != null) {
+        return mergeExec;
+      }
+      if (mergeState.intraMergeTaskExecutor != null) {
+        return new TaskExecutor(mergeState.intraMergeTaskExecutor);
+      }
     }
-    if (mergeExec != null) {
-      return mergeExec;
-    }
-    return mergeState.intraMergeTaskExecutor == null
-        ? null
-        : new TaskExecutor(mergeState.intraMergeTaskExecutor);
+    return new TaskExecutor(Runnable::run);
   }
 
   /**
    * The source segments of a merged field, each read as the quantizer reads it: inflated from fp16
-   * and normalized for COSINE. These are the segments that {@code MergedVectorValues} merges; this
-   * replaces the merged view that the serial merge used to quantize from ({@code
-   * mergedFloatVectorValues}). Segments without vectors are skipped, as their values cannot be
+   * and normalized for COSINE. Segments without vectors are skipped, as their values cannot be
    * copied.
    */
   private static List<SourceIterator> sourceSegments(FieldInfo fieldInfo, MergeState mergeState)
@@ -620,10 +610,8 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   private static final int CORRECTIONS_LENGTH = 3 * Float.BYTES + Integer.BYTES;
 
   /**
-   * Writes the quantized records of a merged field in merged order, on one or more tasks. It
-   * replaces the merged view ({@code MergedVectorValues}) that the serial merge read: that view can
-   * only be read forward by one thread, so here a {@link DocIDMerger} over the source segments
-   * gives the merged order, as it does inside the merged view, and each task reads the source
+   * Writes the quantized records of a merged field in merged order, on one or more tasks. A {@link
+   * DocIDMerger} over the source segments gives the merged order, and each task reads the source
    * segments through its own copies of their values.
    *
    * <p>For each block of up to {@code blockSize} merged documents:
@@ -730,9 +718,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
 
     /**
      * Quantizes vectors {@code from} to {@code to} of {@code block}, read through {@code segments},
-     * and writes their records at their final offsets in the block. This replaces the per-vector
-     * work of the serial merge ({@code QuantizedFloatVectorValues} and the old loop of {@link
-     * #writeVectorAndQueryData}).
+     * and writes their records at their final offsets in the block.
      */
     private void encodeVectorAndQueryData(
         Block block, FloatVectorValues[] segments, int from, int to) throws IOException {
@@ -990,23 +976,42 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       int workers)
       throws IOException {
     assert fieldInfo.getVectorEncoding().isFloatingPoint();
+    // clear out the centroid
+    Arrays.fill(centroid, 0);
     double[] sums = new double[centroid.length];
     int count = 0;
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
-      KnnVectorsReader reader = mergeState.knnVectorsReaders[i];
-      FloatVectorValues values =
-          reader == null ? null : floatingPointVectorValues(reader, fieldInfo);
-      if (values != null) {
-        count += sumVectors(values, mergeState.liveDocs[i], sums, executor, workers);
-      }
+      KnnVectorsReader knnVectorsReader = mergeState.knnVectorsReaders[i];
+      if (knnVectorsReader == null) continue;
+      count +=
+          accumulateCentroid(
+              knnVectorsReader, fieldInfo, mergeState.liveDocs[i], sums, executor, workers);
+    }
+    if (count == 0) {
+      return count;
     }
     for (int i = 0; i < centroid.length; i++) {
-      centroid[i] = count == 0 ? 0 : (float) (sums[i] / count);
+      centroid[i] = (float) (sums[i] / count);
     }
-    if (count > 0 && fieldInfo.getVectorSimilarityFunction() == COSINE) {
+    if (fieldInfo.getVectorSimilarityFunction() == COSINE) {
       VectorUtil.l2normalize(centroid);
     }
     return count;
+  }
+
+  private static int accumulateCentroid(
+      KnnVectorsReader reader,
+      FieldInfo fieldInfo,
+      Bits liveDocs,
+      double[] sums,
+      TaskExecutor executor,
+      int workers)
+      throws IOException {
+    FloatVectorValues vectorValues = floatingPointVectorValues(reader, fieldInfo);
+    if (vectorValues == null) {
+      return 0;
+    }
+    return sumVectors(vectorValues, liveDocs, sums, executor, workers);
   }
 
   /**
@@ -1034,6 +1039,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       live = nextLiveOrds(iterator, liveDocs, ords);
       IORangeConsumer sumChunk =
           (task, from, to) -> {
+            assert from % CENTROID_CHUNK_SIZE == 0 && to - from <= CENTROID_CHUNK_SIZE;
             double[] chunkSum = chunkSums[from / CENTROID_CHUNK_SIZE];
             Arrays.fill(chunkSum, 0);
             for (int i = from; i < to; i++) {

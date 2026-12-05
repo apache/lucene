@@ -60,7 +60,9 @@ import org.apache.lucene.util.quantization.OptimizedScalarQuantizer;
 import org.apache.lucene.util.quantization.QuantizedByteVectorValues;
 import org.apache.lucene.util.quantization.QuantizedByteVectorValues.ScalarEncoding;
 
-/** Quantizing merged vectors on several workers writes exactly the records of the serial path. */
+/**
+ * Quantizing merged vectors on any number of workers writes the records of a one-at-a-time loop.
+ */
 public class TestParallelMergeQuantization extends LuceneTestCase {
 
   private ExecutorService executor;
@@ -78,7 +80,9 @@ public class TestParallelMergeQuantization extends LuceneTestCase {
     super.tearDown();
   }
 
-  /** Same records as the serial path, for any encoding and merge order, one write per block. */
+  /**
+   * Same records as a one-at-a-time loop, for any encoding and merge order, one write per block.
+   */
   public void testSameBytesAsSerial() throws Exception {
     int dim = 1 + random().nextInt(200);
     VectorSimilarityFunction sim = randomSimilarity();
@@ -291,7 +295,7 @@ public class TestParallelMergeQuantization extends LuceneTestCase {
     return dir;
   }
 
-  /** Writes the records of one vector, as the serial merge did, quantizing it in place. */
+  /** Writes the records of one vector, quantizing it in place. */
   private static void encodeOne(
       OptimizedScalarQuantizer quantizer,
       ScalarEncoding encoding,
