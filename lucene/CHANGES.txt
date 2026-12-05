@@ -587,6 +587,9 @@ Build
 Other
 ---------------------
 
+* GITHUB#17049: Document that iterators from one KnnVectorValues instance may share a position
+  (sparse fields do), and that iterator() on a copy() gives an independent one. (Chang Yong Lik)
+
 * GITHUB#16901: Add direct unit tests for NeighborArray#addAndEnsureDiversity
   in TestNeighborArray. (Luis Negrin)
 
