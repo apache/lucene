@@ -26,6 +26,13 @@ Optimizations
 * GITHUB#16806: HNSW searches track the visited nodes of a large graph in a hash set instead of a
   bit set sized to the graph, which makes merges into large segments faster. (Ankur Goel)
 
+* GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
+  and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
+  merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
+  it is the same for any number of workers. With more than one merge worker, merges read the vectors
+  of the merged segments through KnnVectorValues#copy(), so readers that wrap vector values must
+  support it. (Ankur Goel)
+
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
 
