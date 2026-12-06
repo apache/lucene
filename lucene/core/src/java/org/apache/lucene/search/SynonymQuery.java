@@ -36,9 +36,13 @@ import org.apache.lucene.index.TermStates;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.search.similarities.Similarity;
+import org.apache.lucene.search.similarities.Similarity.BulkSimScorer;
 import org.apache.lucene.search.similarities.Similarity.SimScorer;
+import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOSupplier;
+import org.apache.lucene.util.LongsRef;
 import org.apache.lucene.util.PriorityQueue;
 
 /**
@@ -391,6 +395,16 @@ public final class SynonymQuery extends Query {
           init();
           return cost;
         }
+
+        @Override
+        public BulkScorer bulkScorer() throws IOException {
+          init();
+          if (iterators.size() > 1
+              || (iterators.size() == 1 && termBoosts.get(0).floatValue() == 1f)) {
+            return new BatchScoreBulkScorer(get(Long.MAX_VALUE));
+          }
+          return super.bulkScorer();
+        }
       };
     }
 
@@ -584,7 +598,9 @@ public final class SynonymQuery extends Query {
     private final MaxScoreCache maxScoreCache;
     private final ImpactsDISI impactsDisi;
     private final SimScorer scorer;
+    private final BulkSimScorer bulkScorer;
     private final NumericDocValues norms;
+    private long[] normValues = LongsRef.EMPTY_LONGS;
 
     SynonymScorer(
         DocIdSetIterator iterator,
@@ -597,6 +613,7 @@ public final class SynonymQuery extends Query {
       this.maxScoreCache = impactsDisi.getMaxScoreCache();
       this.impactsDisi = impactsDisi;
       this.scorer = scorer;
+      this.bulkScorer = scorer.asBulkSimScorer();
       this.norms = norms;
     }
 
@@ -621,6 +638,34 @@ public final class SynonymQuery extends Query {
         norm = norms.longValue();
       }
       return scorer.score(freq(), norm);
+    }
+
+    @Override
+    public void nextDocsAndScores(int upTo, Bits liveDocs, DocAndFloatFeatureBuffer buffer)
+        throws IOException {
+      int batchSize = 64;
+      buffer.growNoCopy(batchSize);
+      int size = 0;
+      for (int doc = docID(); doc < upTo && size < batchSize; doc = iterator.nextDoc()) {
+        if (liveDocs == null || liveDocs.get(doc)) {
+          buffer.docs[size] = doc;
+          buffer.features[size] = freq();
+          ++size;
+        }
+      }
+      buffer.size = size;
+
+      if (normValues.length < size) {
+        normValues = new long[ArrayUtil.oversize(size, Long.BYTES)];
+        if (norms == null) {
+          Arrays.fill(normValues, 1L);
+        }
+      }
+      if (norms != null) {
+        norms.longValues(size, buffer.docs, normValues, 1L);
+      }
+
+      bulkScorer.score(size, buffer.features, normValues, buffer.features);
     }
 
     @Override

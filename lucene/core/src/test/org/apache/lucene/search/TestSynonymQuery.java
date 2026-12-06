@@ -19,6 +19,7 @@ package org.apache.lucene.search;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import org.apache.lucene.codecs.Impact;
 import org.apache.lucene.document.Document;
@@ -40,6 +41,7 @@ import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.CheckHits;
+import org.apache.lucene.tests.search.DisablingBulkScorerQuery;
 import org.apache.lucene.tests.search.QueryUtils;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
@@ -178,6 +180,54 @@ public class TestSynonymQuery extends LuceneTestCase {
   public void testScores() throws IOException {
     doTestScores(1);
     doTestScores(Integer.MAX_VALUE);
+  }
+
+  public void testNextDocsAndScores() throws IOException {
+    int numValues = random().nextInt(2, 11);
+    int numDocs = atLeast(200);
+    BitSet[] docsByValue = new BitSet[numValues];
+    for (int i = 0; i < numValues; ++i) {
+      docsByValue[i] = new BitSet();
+    }
+    try (Directory dir = newDirectory()) {
+      try (IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig())) {
+        for (int i = 0; i < numDocs; ++i) {
+          int value = random().nextInt(numValues);
+          docsByValue[value].set(i);
+          Document doc = new Document();
+          doc.add(new TextField("field", String.valueOf(value), Store.NO));
+          writer.addDocument(doc);
+        }
+        writer.forceMerge(1);
+      }
+
+      try (IndexReader reader = DirectoryReader.open(dir)) {
+        IndexSearcher searcher = new IndexSearcher(reader);
+        for (int iter = 0; iter < 10; ++iter) {
+          int numQueryTerms = random().nextInt(1, 6);
+          BitSet expectedDocs = new BitSet();
+          SynonymQuery.Builder builder = new SynonymQuery.Builder("field");
+          for (int i = 0; i < numQueryTerms; ++i) {
+            int value = random().nextInt(numValues);
+            expectedDocs.or(docsByValue[value]);
+            builder.addTerm(new Term("field", String.valueOf(value)), 1f - random().nextFloat());
+          }
+          Query query = builder.build();
+          Query query1 = new DisablingBulkScorerQuery(query);
+          TopDocs expected =
+              searcher.search(query1, new TopScoreDocCollectorManager(numDocs, Integer.MAX_VALUE));
+          TopDocs actual =
+              searcher.search(query, new TopScoreDocCollectorManager(numDocs, Integer.MAX_VALUE));
+          CheckHits.checkEqual(query, expected.scoreDocs, actual.scoreDocs);
+          BitSet actualDocs = new BitSet();
+          for (ScoreDoc hit : actual.scoreDocs) {
+            actualDocs.set(hit.doc);
+          }
+          assertEquals(expectedDocs, actualDocs);
+          assertEquals(expectedDocs.cardinality(), actual.totalHits.value());
+        }
+      }
+    }
   }
 
   private void doTestScores(int totalHitsThreshold) throws IOException {
