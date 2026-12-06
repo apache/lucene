@@ -31,7 +31,7 @@ Optimizations
 
 Bug Fixes
 ---------------------
-* GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
+(No changes)
 
 Other
 ---------------------
@@ -41,6 +41,9 @@ Other
 
 API Changes
 ---------------------
+* GITHUB#17111: Remove the deprecated IndexSearcher#search(Query, Collector) overload in favor of
+  IndexSearcher#search(Query, CollectorManager). (Michael Sokolov)
+
 * GITHUB#16997: Monitor's QueryTree subclasses now implement collectTerms(TermCollector), and
   collectTerms(BiConsumer) is final. (Luke Kot-Zaniewski)
 
@@ -547,6 +550,8 @@ Bug Fixes
 * GITHUB#17019: Fix int overflow bugs when sizing FuzzySet. (Greg Miller)
 
 * GITHUB#17053: Avoid flushing pending DocValues updates to disk for merging segments. (Ke Wei)
+
+* GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
 
 Changes in Runtime Behavior
 ---------------------
