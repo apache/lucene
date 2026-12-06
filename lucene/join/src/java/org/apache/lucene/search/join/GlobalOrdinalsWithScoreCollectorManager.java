@@ -189,12 +189,20 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
       public void collect(int doc) throws IOException {
         if (docTermOrds.advanceExact(doc)) {
           int segmentOrd = docTermOrds.ordValue();
-          collectedOrds.set(segmentOrd);
-          double existingScore = scores.getScore(segmentOrd);
-          double newScore = scorer.score();
-          doScore(segmentOrd, existingScore, newScore);
-          if (occurrences != null) {
-            occurrences.increment(segmentOrd);
+          // A single segment may still be searched concurrently (intra-segment partitions), so
+          // the shared state needs the same locking as in the ordinal map case.
+          Lock lock = locks[segmentOrd / arraySize];
+          lock.lock();
+          try {
+            collectedOrds.set(segmentOrd);
+            double existingScore = scores.getScore(segmentOrd);
+            double newScore = scorer.score();
+            doScore(segmentOrd, existingScore, newScore);
+            if (occurrences != null) {
+              occurrences.increment(segmentOrd);
+            }
+          } finally {
+            lock.unlock();
           }
         }
       }
@@ -269,8 +277,14 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
           public void collect(int doc) throws IOException {
             if (docTermOrds.advanceExact(doc)) {
               int segmentOrd = docTermOrds.ordValue();
-              collectedOrds.set(segmentOrd);
-              occurrences.increment(segmentOrd);
+              Lock lock = locks[segmentOrd / arraySize];
+              lock.lock();
+              try {
+                collectedOrds.set(segmentOrd);
+                occurrences.increment(segmentOrd);
+              } finally {
+                lock.unlock();
+              }
             }
           }
         };
