@@ -400,6 +400,10 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
+  computing matches (used in highlighting), not just to terms present in the document.
+  (Andrea Cosentino)
+
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
   were off by one, so the noun was treated as a state-change noun and particles after it were
   chosen as if the presence of a final consonant was reversed. Since this can change the tokens
