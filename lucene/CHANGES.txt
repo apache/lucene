@@ -443,7 +443,7 @@ Optimizations
 
 Bug Fixes
 ---------------------
-* GITHUB#XXXXX: Multi-term intervals sources now apply maxExpansions to all expanded terms when
+* GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
   computing matches (used in highlighting), not just to terms present in the document.
   (Andrea Cosentino)
 
