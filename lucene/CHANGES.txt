@@ -548,7 +548,7 @@ Bug Fixes
 
 * GITHUB#17053: Avoid flushing pending DocValues updates to disk for merging segments. (Ke Wei)
 
-* GITHUB#XXXXX: Fix a data race in global ordinals joins with scores (or min/max occurrences) on
+* GITHUB#17125: Fix a data race in global ordinals joins with scores (or min/max occurrences) on
   single-segment indexes searched with intra-segment concurrency. (Dawid Weiss)
 
 Changes in Runtime Behavior
