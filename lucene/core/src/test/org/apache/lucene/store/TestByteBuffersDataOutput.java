@@ -18,6 +18,7 @@ package org.apache.lucene.store;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -215,6 +216,46 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         o.toArrayCopy(), ArrayUtil.copyOfSubArray(bytes, offset, offset + len));
   }
 
+  @Monster("Needs large heap")
+  public void testCopyBytesOnHeapOver2GB() throws IOException {
+    int blockSize = 1 << ByteBuffersDataOutput.DEFAULT_MAX_BITS_PER_BLOCK;
+    byte[] bytes = new byte[blockSize];
+    random().nextBytes(bytes);
+
+    // Create buffers
+    int repetitions = (int) (((long) Integer.MAX_VALUE + 1 + blockSize - 1) / blockSize);
+    List<ByteBuffer> buffers = new ArrayList<>(repetitions);
+    for (int i = 0; i < repetitions; i++) {
+      buffers.add(ByteBuffer.wrap(bytes));
+    }
+
+    ByteBuffersDataInput in = new ByteBuffersDataInput(buffers);
+    long len = in.length();
+
+    ByteBuffersDataOutput o =
+        new ByteBuffersDataOutput(
+            ByteBuffersDataOutput.DEFAULT_MIN_BITS_PER_BLOCK,
+            ByteBuffersDataOutput.DEFAULT_MAX_BITS_PER_BLOCK,
+            ByteBuffersDataOutput.ALLOCATE_BB_ON_HEAP,
+            ByteBuffersDataOutput.NO_REUSE);
+
+    // Execute Copy
+    o.copyBytes(in, len);
+    Assert.assertEquals(len, o.size());
+
+    ByteBuffersDataInput copied = o.toDataInput();
+    byte[] actual = new byte[8192];
+    long verified = 0;
+    while (verified < len) {
+      int chunk = (int) Math.min(actual.length, len - verified);
+      copied.readBytes(actual, 0, chunk);
+      for (int i = 0; i < chunk; i++) {
+        Assert.assertEquals(bytes[(int) ((verified + i) % blockSize)], actual[i]);
+      }
+      verified += chunk;
+    }
+  }
+
   public void testCopyBytesOnDirectByteBuffer() throws IOException {
     byte[] bytes = new byte[1024 * 8 + 10];
     random().nextBytes(bytes);
@@ -230,6 +271,46 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     o.copyBytes(in, len);
     Assert.assertArrayEquals(
         o.toArrayCopy(), ArrayUtil.copyOfSubArray(bytes, offset, offset + len));
+  }
+
+  @Monster("Needs large heap")
+  public void testCopyBytesDirectOver2GB() throws IOException {
+    int blockSize = 1 << ByteBuffersDataOutput.DEFAULT_MAX_BITS_PER_BLOCK;
+    byte[] bytes = new byte[blockSize];
+    random().nextBytes(bytes);
+
+    // Create buffers
+    int repetitions = (int) (((long) Integer.MAX_VALUE + 1 + blockSize - 1) / blockSize);
+    List<ByteBuffer> buffers = new ArrayList<>(repetitions);
+    for (int i = 0; i < repetitions; i++) {
+      buffers.add(ByteBuffer.wrap(bytes));
+    }
+
+    ByteBuffersDataInput in = new ByteBuffersDataInput(buffers);
+    long len = in.length();
+
+    ByteBuffersDataOutput o =
+        new ByteBuffersDataOutput(
+            ByteBuffersDataOutput.DEFAULT_MIN_BITS_PER_BLOCK,
+            ByteBuffersDataOutput.DEFAULT_MAX_BITS_PER_BLOCK,
+            ByteBuffer::allocateDirect,
+            ByteBuffersDataOutput.NO_REUSE);
+
+    // Execute copy
+    o.copyBytes(in, len);
+    Assert.assertEquals(len, o.size());
+
+    ByteBuffersDataInput copied = o.toDataInput();
+    byte[] actual = new byte[8192];
+    long verified = 0;
+    while (verified < len) {
+      int chunk = (int) Math.min(actual.length, len - verified);
+      copied.readBytes(actual, 0, chunk);
+      for (int i = 0; i < chunk; i++) {
+        Assert.assertEquals(bytes[(int) ((verified + i) % blockSize)], actual[i]);
+      }
+      verified += chunk;
+    }
   }
 
   public void testToBufferListReturnsReadOnlyBuffers() throws Exception {
