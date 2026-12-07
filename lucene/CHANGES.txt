@@ -563,6 +563,9 @@ Bug Fixes
 * GITHUB#17072: Fix tessellator failure when a hole's leftmost vertex rounds onto an edge of the
   outer ring. (Ignacio Vera)
 
+* GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
+  updates. (Alan Woodward)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
