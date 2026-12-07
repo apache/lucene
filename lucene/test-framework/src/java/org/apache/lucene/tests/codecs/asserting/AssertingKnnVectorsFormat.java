@@ -48,10 +48,15 @@ import org.apache.lucene.util.hnsw.HnswGraph;
 /** Wraps the default KnnVectorsFormat and provides additional assertions. */
 public class AssertingKnnVectorsFormat extends KnnVectorsFormat {
 
-  private final KnnVectorsFormat delegate = TestUtil.getDefaultKnnVectorsFormat();
+  private final KnnVectorsFormat delegate;
 
   public AssertingKnnVectorsFormat() {
+    this(TestUtil.getDefaultKnnVectorsFormat());
+  }
+
+  public AssertingKnnVectorsFormat(KnnVectorsFormat delegate) {
     super("Asserting");
+    this.delegate = delegate;
   }
 
   @Override
@@ -66,12 +71,12 @@ public class AssertingKnnVectorsFormat extends KnnVectorsFormat {
 
   @Override
   public int getMaxDimensions(String fieldName) {
-    return KnnVectorsFormat.DEFAULT_MAX_DIMENSIONS;
+    return delegate.getMaxDimensions(fieldName);
   }
 
   @Override
   public String toString() {
-    return "AssertingKnnVectorsFormat{" + "delegate=" + delegate + '}';
+    return "AssertingKnnVectorsFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingKnnVectorsWriter extends KnnVectorsWriter {
