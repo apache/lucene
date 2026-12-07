@@ -118,18 +118,16 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
   }
 
   public float score(int globalOrdinal) {
-    if (scoreMode == ScoreMode.Avg) {
-      return (float) (scores.getScore(globalOrdinal) / occurrences.getOccurrence(globalOrdinal));
-    }
-    return (float) scores.getScore(globalOrdinal);
+    return switch (scoreMode) {
+      case None -> 1f;
+      case Avg ->
+          (float) (scores.getScore(globalOrdinal) / occurrences.getOccurrence(globalOrdinal));
+      case Min, Max, Total -> (float) scores.getScore(globalOrdinal);
+    };
   }
 
   abstract class GlobalOrdinalsWithScoreCollector implements Collector {
     protected abstract void doScore(int globalOrd, double existingScore, double newScore);
-
-    public float score(int globalOrdinal) {
-      return GlobalOrdinalsWithScoreCollectorManager.this.score(globalOrdinal);
-    }
 
     @Override
     public LeafCollector getLeafCollector(LeafReaderContext context) throws IOException {
@@ -246,11 +244,6 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
 
     @Override
     protected void doScore(int globalOrd, double existingScore, double newScore) {}
-
-    @Override
-    public float score(int globalOrdinal) {
-      return 1f;
-    }
 
     @Override
     public org.apache.lucene.search.ScoreMode scoreMode() {
