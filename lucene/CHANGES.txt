@@ -337,6 +337,10 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
+  splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
+  two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
+
 * GITHUB#16867: Apply buffered soft-update/delete terms before the global delete buffer reaches the 2GB
   addressing limit of its ByteBlockPool, and stall indexing if the limit is hit during a full flush.
   (Alan Woodward)
