@@ -748,7 +748,6 @@ class DrillSidewaysScorer extends BulkScorer {
   }
 
   /** Per-window state of the DRILL_DOWN_ADVANCE and UNION strategies, reused across calls. */
-  // TODO: maybe a class like BS, instead of parallel arrays
   private static final class Window {
     final int[] filledSlots = new int[CHUNK];
     final int[] docIDs = new int[CHUNK];
