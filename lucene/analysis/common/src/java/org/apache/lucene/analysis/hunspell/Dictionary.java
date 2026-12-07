@@ -944,8 +944,8 @@ public class Dictionary {
   private static final char MORPH_SEPARATOR =
       0x1e; // separator for boundary of entry (may be followed by morph data)
 
-  private String unescapeEntry(String entry) {
-    StringBuilder sb = new StringBuilder();
+  private static String unescapeEntry(String entry, StringBuilder sb) {
+    sb.setLength(0);
     int end = morphBoundary(entry);
     for (int i = 0; i < end; i++) {
       char ch = entry.charAt(i);
@@ -1021,7 +1021,7 @@ public class Dictionary {
         if (line.isEmpty() || line.charAt(0) == '#' || line.charAt(0) == '\t') {
           continue;
         }
-        line = unescapeEntry(line);
+        line = unescapeEntry(line, sb);
         // if we haven't seen any custom morphological data, try to parse one
         if (!hasCustomMorphData) {
           int morphStart = line.indexOf(MORPH_SEPARATOR);
@@ -1516,7 +1516,7 @@ public class Dictionary {
         char ch = input.charAt(i);
         if (ignore != null && Arrays.binarySearch(ignore, ch) >= 0
             || ignoreCase && caseFold(ch) != ch
-            || iconv != null && iconv.mightReplaceChar(ch)) {
+            || iconv != null && iconv.mightEndKey(ch)) {
           return true;
         }
       }

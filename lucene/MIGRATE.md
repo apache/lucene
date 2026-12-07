@@ -28,6 +28,25 @@ with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
+
+`IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
+returns the largest width of any interval the source can return. Disjunctions use it to combine
+alternatives that always have the same width, which avoids expanding them into a cross product
+when they sit under an unordered, ordered or `maxgaps` source.
+
+Custom `IntervalsSource` subclasses must implement it. If the width of your intervals is not
+bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. Only return a
+value equal to `minExtent()` if every interval your source returns has exactly that width in
+every document, including at the start and end of a field.
+
+### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
+
+`QueryTree#collectTerms(TermCollector)` is now the abstract method, and
+`collectTerms(BiConsumer)` is final. Subclasses, such as trees returned by a `CustomQueryHandler`,
+must override `collectTerms(TermCollector)` instead; `TermCollector` extends
+`BiConsumer<String, BytesRef>`, so the body usually stays the same.
+
 ### Deprecated TokenSources methods have been removed (GITHUB#16985)
 
 The highlighter's `TokenSources` class now only has `getTokenStream(String field, Fields tvFields,
@@ -451,6 +470,23 @@ To force the previous behavior, use:
 String pattern = "foo*bar";
 Automaton dfa = Operations.determinize(WildcardQuery.toAutomaton(new Term("myfield", pattern)), 10000);
 Query query = new AutomatonQuery(new Term("myfield", pattern), dfa);
+```
+
+### Implicit determinization removed from SimplePatternTokenizer and SimplePatternSplitTokenizer (GITHUB#16999)
+
+`SimplePatternTokenizer` and `SimplePatternSplitTokenizer` now accept non-deterministic automata, and
+only determinize as-needed while matching. The `(AttributeFactory, String, int determinizeWorkLimit)`
+constructors have been removed; use `(AttributeFactory, new RegExp(regexp).toAutomaton())` instead.
+The `determinizeWorkLimit` argument of `SimplePatternTokenizerFactory` and
+`SimplePatternSplitTokenizerFactory` has also been removed.
+
+If you'd like to force the previous behavior, determinize the automaton yourself and pass it to the
+tokenizer:
+
+```java
+String re = "ab|ac";
+Automaton dfa = Operations.determinize(new RegExp(re).toAutomaton(), 10000);
+Tokenizer tokenizer = new SimplePatternTokenizer(dfa);
 ```
 
 ### `QueryVisitor.consumeTermsMatching` takes `Supplier<ByteRunnable>`
