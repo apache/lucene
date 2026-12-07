@@ -523,6 +523,9 @@ Bug Fixes
 
 * GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
 
+* GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
+  when the length does not fit in an int (2GB or more). (Frank Triolo)
+
 * GITHUB#17072: Fix tessellator failure when a hole's leftmost vertex rounds onto an edge of the
   outer ring. (Ignacio Vera)
 
