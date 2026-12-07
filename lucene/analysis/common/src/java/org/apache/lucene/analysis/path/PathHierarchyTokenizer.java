@@ -40,6 +40,9 @@ import org.apache.lucene.util.IgnoreRandomChains;
  *  /something/something
  *  /something/something/else
  * </pre>
+ *
+ * <p>All tokens are at the same position, so query parsers treat them as synonyms. See {@link
+ * PathHierarchyTokenizerFactory} for the descendant and ancestor search use cases.
  */
 @IgnoreRandomChains(reason = "broken offsets")
 public class PathHierarchyTokenizer extends Tokenizer {
@@ -112,8 +115,9 @@ public class PathHierarchyTokenizer extends Tokenizer {
   @Override
   public final boolean incrementToken() throws IOException {
     clearAttributes();
+    // all tokens share one position, so query parsers treat them as synonyms (ancestor search)
+    posIncAtt.setPositionIncrement(resultToken.length() == 0 ? 1 : 0);
     termAtt.append(resultToken);
-    posIncAtt.setPositionIncrement(1);
     int length = 0;
     boolean added = false;
     if (endDelimiter) {
