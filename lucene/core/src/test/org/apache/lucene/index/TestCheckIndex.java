@@ -37,6 +37,8 @@ import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
+import org.apache.lucene.store.FilterIndexInput;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
@@ -89,7 +91,7 @@ public class TestCheckIndex extends BaseTestCheckIndex {
       // preserves soft-deletes across merges
       config.setMergePolicy(
           new SoftDeletesRetentionMergePolicy(
-              "soft_delete", MatchAllDocsQuery::new, config.getMergePolicy()));
+              "soft_delete", () -> MatchAllDocsQuery.INSTANCE, config.getMergePolicy()));
       try (IndexWriter w = new IndexWriter(dir, config)) {
         for (int i = 0; i < liveDocCount; i++) {
           Document doc = new Document();
@@ -324,7 +326,7 @@ public class TestCheckIndex extends BaseTestCheckIndex {
         }
 
         // Reading the commit point names the segment whose .si could not be read, and keeps the
-        // root cause: it is what names the file on disk.
+        // root cause.
         CorruptSegmentInfoException e =
             expectThrows(
                 CorruptSegmentInfoException.class,
@@ -332,7 +334,7 @@ public class TestCheckIndex extends BaseTestCheckIndex {
                     SegmentInfos.readCommit(
                         dir, SegmentInfos.getLastCommitSegmentsFileName(dir), 0));
         assertEquals(corruption, "_1", e.getSegmentName());
-        // the root cause must be the codec's own failure, since that is what names the file on disk
+        // the root cause must be the codec's own failure.
         Throwable cause = e.getCause();
         assertNotNull(corruption, cause);
         if (corruption.equals("delete-si")) {
@@ -342,7 +344,10 @@ public class TestCheckIndex extends BaseTestCheckIndex {
         } else {
           assertTrue(corruption + ": " + cause, cause instanceof IOException);
         }
-        assertTrue(corruption + ": " + cause, cause.toString().contains("_1.si"));
+
+        // the file is named by this exception's message rather than the cause's: a truncated file
+        // may surface as a bare EOFException (e.g. SimpleText codec on a ByteBuffersDirectory)
+        assertTrue(corruption + ": " + e.getMessage(), e.getMessage().contains("_1.si"));
 
         // ... and CheckIndex reports it rather than only that something was unreadable
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -356,6 +361,65 @@ public class TestCheckIndex extends BaseTestCheckIndex {
         }
         assertTrue(
             out.toString(UTF_8), out.toString(UTF_8).contains("could not read segment \"_1\""));
+      }
+    }
+  }
+
+  public void testSegmentInfoIOExceptionDoesNotThrowCorruptionException() throws Exception {
+    for (String failure : List.of("fail-open", "fail-read")) {
+      try (Directory dir = newDirectory()) {
+        IndexWriterConfig iwc = new IndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+        try (IndexWriter iw = new IndexWriter(dir, iwc)) {
+          for (int seg = 0; seg < 2; seg++) {
+            Document doc = new Document();
+            doc.add(new StringField("id", "d" + seg, Field.Store.NO));
+            iw.addDocument(doc);
+            iw.commit();
+          }
+        }
+
+        Directory failingDir =
+            new FilterDirectory(dir) {
+              @Override
+              public IndexInput openInput(String name, IOContext context) throws IOException {
+                if (name.equals("_1.si") == false) {
+                  return super.openInput(name, context);
+                }
+                if (failure.equals("fail-open")) {
+                  throw new IOException("simulated I/O failure opening " + name);
+                }
+                IndexInput in = super.openInput(name, context);
+                return new FilterIndexInput("failing(" + in + ")", in) {
+                  @Override
+                  public byte readByte() throws IOException {
+                    throw new IOException("simulated I/O failure reading " + name);
+                  }
+
+                  @Override
+                  public void readBytes(byte[] b, int offset, int len) throws IOException {
+                    throw new IOException("simulated I/O failure reading " + name);
+                  }
+                };
+              }
+            };
+
+        IOException e =
+            expectThrows(
+                IOException.class,
+                () ->
+                    SegmentInfos.readCommit(
+                        failingDir, SegmentInfos.getLastCommitSegmentsFileName(failingDir), 0));
+        assertFalse(failure + ": " + e, e instanceof CorruptIndexException);
+        assertTrue(failure + ": " + e, e.getMessage().startsWith("simulated I/O failure"));
+
+        // ... and CheckIndex does not blame the segment for it
+        try (CheckIndex checker = new CheckIndex(failingDir)) {
+          CheckIndex.Status status = checker.checkIndex();
+
+          assertFalse(failure, status.clean);
+          assertTrue(failure, status.missingSegments);
+          assertNull(failure, status.brokenSegmentName);
+        }
       }
     }
   }
