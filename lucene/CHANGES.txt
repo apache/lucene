@@ -544,6 +544,9 @@ Bug Fixes
 
 * GITHUB#17053: Avoid flushing pending DocValues updates to disk for merging segments. (Ke Wei)
 
+* GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
+  updates. (Alan Woodward)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
