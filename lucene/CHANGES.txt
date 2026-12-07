@@ -410,6 +410,10 @@ Optimizations
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
 
+* GITHUB#17121: Lucene90DocValuesFormat no longer writes values for dense single-valued fields
+  whose skip index intervals each hold a single value; values are read from the skip index
+  instead. (Ignacio Vera)
+
 Bug Fixes
 ---------------------
 * GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
