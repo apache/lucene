@@ -339,24 +339,29 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         throw new CorruptIndexException("Invalid field number: " + fieldNumber, meta);
       }
       byte type = meta.readByte();
+      DocValuesSkipperEntry skipper = null;
       if (info.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
-        skippers.put(info.number, readDocValueSkipperMeta(meta));
+        skipper = readDocValueSkipperMeta(meta);
+        skippers.put(info.number, skipper);
       }
       switch (type) {
-        case Lucene90DocValuesFormat.NUMERIC -> numerics.put(info.number, readNumeric(meta));
+        case Lucene90DocValuesFormat.NUMERIC ->
+            numerics.put(info.number, readNumeric(meta, skipper));
         case Lucene90DocValuesFormat.BINARY -> binaries.put(info.number, readBinary(meta));
-        case Lucene90DocValuesFormat.SORTED -> sorted.put(info.number, readSorted(meta));
-        case Lucene90DocValuesFormat.SORTED_SET -> sortedSets.put(info.number, readSortedSet(meta));
+        case Lucene90DocValuesFormat.SORTED -> sorted.put(info.number, readSorted(meta, skipper));
+        case Lucene90DocValuesFormat.SORTED_SET ->
+            sortedSets.put(info.number, readSortedSet(meta, skipper));
         case Lucene90DocValuesFormat.SORTED_NUMERIC ->
-            sortedNumerics.put(info.number, readSortedNumeric(meta));
+            sortedNumerics.put(info.number, readSortedNumeric(meta, skipper));
         default -> throw new CorruptIndexException("invalid type: " + type, meta);
       }
     }
   }
 
-  private NumericEntry readNumeric(IndexInput meta) throws IOException {
+  private NumericEntry readNumeric(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     NumericEntry entry = new NumericEntry();
-    readNumeric(meta, entry);
+    readNumeric(meta, entry, skipper);
     return entry;
   }
 
@@ -378,8 +383,19 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         offset, length, minValue, maxValue, docCount, maxDocID, maxValueCount);
   }
 
-  private void readNumeric(IndexInput meta, NumericEntry entry) throws IOException {
+  private void readNumeric(IndexInput meta, NumericEntry entry, DocValuesSkipperEntry skipper)
+      throws IOException {
     entry.docsWithFieldOffset = meta.readLong();
+    if (entry.docsWithFieldOffset == -3) {
+      if (version < Lucene90DocValuesFormat.VERSION_VALUES_FROM_SKIPPER
+          || skipper == null
+          || skipper.docCount != maxDoc
+          || skipper.maxValueCount != 1) {
+        throw new CorruptIndexException(
+            "values can only be read from a dense single-valued skip index", meta);
+      }
+      entry.valuesSkipper = skipper;
+    }
     entry.docsWithFieldLength = meta.readLong();
     entry.jumpTableEntryCount = meta.readShort();
     entry.denseRankPower = meta.readByte();
@@ -431,21 +447,23 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     return entry;
   }
 
-  private SortedEntry readSorted(IndexInput meta) throws IOException {
+  private SortedEntry readSorted(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedEntry entry = new SortedEntry();
     entry.ordsEntry = new NumericEntry();
-    readNumeric(meta, entry.ordsEntry);
+    readNumeric(meta, entry.ordsEntry, skipper);
     entry.termsDictEntry = new TermsDictEntry();
     readTermDict(meta, entry.termsDictEntry);
     return entry;
   }
 
-  private SortedSetEntry readSortedSet(IndexInput meta) throws IOException {
+  private SortedSetEntry readSortedSet(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedSetEntry entry = new SortedSetEntry();
     byte multiValued = meta.readByte();
     switch (multiValued) {
       case 0: // singlevalued
-        entry.singleValueEntry = readSorted(meta);
+        entry.singleValueEntry = readSorted(meta, skipper);
         return entry;
       case 1: // multivalued
         break;
@@ -453,7 +471,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         throw new CorruptIndexException("Invalid multiValued flag: " + multiValued, meta);
     }
     entry.ordsEntry = new SortedNumericEntry();
-    readSortedNumeric(meta, entry.ordsEntry);
+    readSortedNumeric(meta, entry.ordsEntry, skipper);
     entry.termsDictEntry = new TermsDictEntry();
     readTermDict(meta, entry.termsDictEntry);
     return entry;
@@ -482,15 +500,16 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     entry.termsIndexAddressesLength = meta.readLong();
   }
 
-  private SortedNumericEntry readSortedNumeric(IndexInput meta) throws IOException {
+  private SortedNumericEntry readSortedNumeric(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedNumericEntry entry = new SortedNumericEntry();
-    readSortedNumeric(meta, entry);
+    readSortedNumeric(meta, entry, skipper);
     return entry;
   }
 
-  private SortedNumericEntry readSortedNumeric(IndexInput meta, SortedNumericEntry entry)
-      throws IOException {
-    readNumeric(meta, entry);
+  private SortedNumericEntry readSortedNumeric(
+      IndexInput meta, SortedNumericEntry entry, DocValuesSkipperEntry skipper) throws IOException {
+    readNumeric(meta, entry, skipper);
     entry.numDocsWithField = meta.readInt();
     if (entry.numDocsWithField != entry.numValues) {
       entry.addressesOffset = meta.readLong();
@@ -699,6 +718,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     long valuesOffset;
     long valuesLength;
     long valueJumpTableOffset; // -1 if no jump-table
+    // non-null if values are read from the skip index
+    DocValuesSkipperEntry valuesSkipper;
   }
 
   private static class BinaryEntry {
@@ -865,10 +886,81 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
   }
 
+  /**
+   * Dense values read from a skip index whose intervals each hold a single value and together cover
+   * all documents.
+   */
+  private final class SkipperNumericDocValues extends DenseNumericDocValues {
+
+    private final DocValuesSkipper skipper;
+
+    SkipperNumericDocValues(DocValuesSkipperEntry skipperEntry) {
+      super(Lucene90DocValuesProducer.this.maxDoc);
+      this.skipper = getSkipper(skipperEntry);
+    }
+
+    /** Positions the skipper on the interval that contains {@code target}. */
+    private void positionSkipper(int target) throws IOException {
+      if (target > skipper.maxDocID(0)) {
+        skipper.advance(target);
+      }
+      assert skipper.minDocID(0) <= target && target <= skipper.maxDocID(0);
+      assert skipper.minValue(0) == skipper.maxValue(0);
+    }
+
+    @Override
+    public long longValue() throws IOException {
+      positionSkipper(doc);
+      return skipper.minValue(0);
+    }
+
+    @Override
+    public void longValues(
+        int size, int[] docs, int docsOffset, long[] values, int valuesOffset, long defaultValue)
+        throws IOException {
+      for (int i = 0; i < size; ) {
+        final int target = docs[docsOffset + i];
+        positionSkipper(target);
+        final int intervalEnd = skipper.maxDocID(0);
+        // docs are sorted without duplicates, so at most this many of them are in the interval
+        int end = i + Math.min(size - i, intervalEnd - target + 1);
+        if (docs[docsOffset + end - 1] > intervalEnd) {
+          end = i + 1;
+          while (docs[docsOffset + end] <= intervalEnd) {
+            end++;
+          }
+        }
+        Arrays.fill(values, valuesOffset + i, valuesOffset + end, skipper.minValue(0));
+        i = end;
+      }
+      if (size != 0) {
+        doc = docs[docsOffset + size - 1];
+      }
+    }
+
+    @Override
+    public void rangeIntoBitSet(
+        int fromDoc, int toDoc, long minValue, long maxValue, FixedBitSet bitSet, int offset)
+        throws IOException {
+      for (int d = fromDoc; d < toDoc; ) {
+        positionSkipper(d);
+        final int intervalEnd = Math.min(skipper.maxDocID(0) + 1, toDoc);
+        final long value = skipper.minValue(0);
+        if (value >= minValue && value <= maxValue) {
+          bitSet.set(d - offset, intervalEnd - offset);
+        }
+        d = intervalEnd;
+      }
+    }
+  }
+
   private NumericDocValues getNumeric(NumericEntry entry) throws IOException {
     if (entry.docsWithFieldOffset == -2) {
       // empty
       return DocValues.emptyNumeric();
+    } else if (entry.docsWithFieldOffset == -3) {
+      // dense, values read from the skip index
+      return new SkipperNumericDocValues(entry.valuesSkipper);
     } else if (entry.docsWithFieldOffset == -1) {
       // dense
       if (entry.bitsPerValue == 0) {
@@ -2602,8 +2694,10 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
 
   @Override
   public DocValuesSkipper getSkipper(FieldInfo field) {
-    final DocValuesSkipperEntry entry = skippers.get(field.number);
+    return getSkipper(skippers.get(field.number));
+  }
 
+  private DocValuesSkipper getSkipper(DocValuesSkipperEntry entry) {
     final IndexInput skipperSource = skipIndexData != null ? skipIndexData : data;
 
     // TODO: should we write to disk the actual max level for this segment?
