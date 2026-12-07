@@ -444,6 +444,10 @@ Optimizations
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
 
+* GITHUB#17121: Lucene90DocValuesFormat no longer writes values for dense single-valued fields
+  whose skip index intervals each hold a single value; values are read from the skip index
+  instead. (Ignacio Vera)
+
 Bug Fixes
 ---------------------
 * GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
@@ -555,6 +559,9 @@ Bug Fixes
 
 * GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
   when the length does not fit in an int (2GB or more). (Frank Triolo)
+
+* GITHUB#17072: Fix tessellator failure when a hole's leftmost vertex rounds onto an edge of the
+  outer ring. (Ignacio Vera)
 
 Changes in Runtime Behavior
 ---------------------
