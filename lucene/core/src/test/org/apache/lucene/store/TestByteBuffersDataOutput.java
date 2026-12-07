@@ -241,6 +241,64 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
   }
 
   @Test
+  public void testCopyBytesOver2GBOnHeap() throws IOException {
+    checkCopyBytesOver2GB(false);
+  }
+
+  @Test
+  public void testCopyBytesOver2GBOnDirectByteBuffer() throws IOException {
+    checkCopyBytesOver2GB(true);
+  }
+
+  /**
+   * Copies more than 2GB without actually holding that much data: the input is a mock that only
+   * counts the bytes it was asked for and all the blocks of the output are views over the same,
+   * small buffer.
+   */
+  private void checkCopyBytesOver2GB(boolean direct) throws IOException {
+    int blockBits = 20;
+    int blockSize = 1 << blockBits;
+    ByteBuffer shared =
+        direct ? ByteBuffer.allocateDirect(blockSize) : ByteBuffer.allocate(blockSize);
+
+    ByteBuffersDataOutput o =
+        new ByteBuffersDataOutput(
+            blockBits,
+            blockBits,
+            size -> shared.duplicate().limit(size),
+            ByteBuffersDataOutput.NO_REUSE);
+
+    long[] bytesRead = new long[1];
+    DataInput in =
+        new DataInput() {
+          @Override
+          public byte readByte() {
+            bytesRead[0]++;
+            return 0;
+          }
+
+          @Override
+          public void readBytes(byte[] b, int offset, int len) {
+            bytesRead[0] += len;
+          }
+
+          @Override
+          public void skipBytes(long numBytes) {
+            throw new UnsupportedOperationException();
+          }
+        };
+
+    // Start in the middle of a block.
+    int prefix = TestUtil.nextInt(random(), 0, blockSize);
+    o.writeBytes(new byte[prefix]);
+
+    long len = Integer.MAX_VALUE + (long) TestUtil.nextInt(random(), 1, 3 * blockSize);
+    o.copyBytes(in, len);
+    Assert.assertEquals(len, bytesRead[0]);
+    Assert.assertEquals(prefix + len, o.size());
+  }
+
+  @Test
   public void testToBufferListReturnsReadOnlyBuffers() throws Exception {
     ByteBuffersDataOutput dst = new ByteBuffersDataOutput();
     dst.writeBytes(new byte[100]);

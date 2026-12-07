@@ -7,7 +7,8 @@ http://s.apache.org/luceneversions
 
 Bug Fixes
 ---------------------
-(No changes)
+* GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
+  when the length does not fit in an int (2GB or more). (Frank Triolo)
 
 ======================= Lucene 10.6.1 =======================
 
