@@ -29,6 +29,7 @@ import org.apache.lucene.index.DocValuesType;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -216,6 +217,39 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
 
       assert seenOrds.cardinality() == valueCount;
       in.addSortedSetField(field, valuesProducer);
+    }
+
+    @Override
+    public void merge(MergeState mergeState) throws IOException {
+      // doc values is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      DocValuesProducer[] assertingProducers = mergeState.docValuesProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingDocValuesProducer == false) {
+          assertingProducers[i] =
+              new AssertingDocValuesProducer(
+                  assertingProducers[i], mergeState.fieldInfos[i], mergeState.maxDocs[i], true);
+        }
+      }
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              assertingProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              mergeState.fieldsProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge));
     }
 
     @Override
