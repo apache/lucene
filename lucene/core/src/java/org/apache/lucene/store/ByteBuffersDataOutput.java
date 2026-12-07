@@ -318,7 +318,7 @@ public final class ByteBuffersDataOutput extends DataOutput implements Accountab
       if (!currentBlock.hasArray()) {
         break;
       }
-      int chunk = Math.clamp(numBytes, 0, currentBlock.remaining());
+      int chunk = (int) Math.min(currentBlock.remaining(), numBytes);
       final int pos = currentBlock.position();
       input.readBytes(currentBlock.array(), Math.addExact(currentBlock.arrayOffset(), pos), chunk);
       numBytes -= chunk;
