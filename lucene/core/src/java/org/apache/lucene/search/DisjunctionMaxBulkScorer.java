@@ -46,6 +46,8 @@ final class DisjunctionMaxBulkScorer extends BulkScorer {
   private final PriorityQueue<BulkScorerAndNext> scorers;
   private final SimpleScorable topLevelScorable = new SimpleScorable();
   private int windowMin;
+  // Grows from 1 to WINDOW_SIZE so that the min competitive score reaches the clauses early
+  private int currentWindowSize = 1;
 
   /**
    * Reusable inner {@link LeafCollector} that collects matches into the window bitset and scores
@@ -87,7 +89,7 @@ final class DisjunctionMaxBulkScorer extends BulkScorer {
 
     while (top.next < max) {
       windowMin = Math.max(top.next, min);
-      final int windowMax = MathUtil.unsignedMin(max, windowMin + WINDOW_SIZE);
+      final int windowMax = MathUtil.unsignedMin(max, windowMin + currentWindowSize);
 
       // First compute matches / scores in the window
       do {
@@ -107,6 +109,10 @@ final class DisjunctionMaxBulkScorer extends BulkScorer {
 
       // Only the bitset needs clearing; windowScores entries were reset during replay above.
       windowMatches.clear();
+
+      if (currentWindowSize < WINDOW_SIZE) {
+        currentWindowSize = Math.min(currentWindowSize << 1, WINDOW_SIZE);
+      }
     }
 
     return top.next;
