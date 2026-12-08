@@ -459,6 +459,10 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
+  splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
+  two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
+
 * GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
   computing matches (used in highlighting), not just to terms present in the document.
   (Andrea Cosentino)
