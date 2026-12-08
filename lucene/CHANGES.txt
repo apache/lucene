@@ -442,6 +442,9 @@ Bug Fixes
 * GITHUB#16983: UnifiedHighlighter.Builder#withFlags is no longer ignored when building the
   highlighter. (Christoph Büscher)
 
+* GITHUB#16986: SortingCodecReader's vector values now support copy(), so code that reads them on
+  several threads works with sorted readers. (Ankur Goel)
+
 * GITHUB#17000: Fix ramBytesUsed of the hppc *ObjectHashMap classes to measure values rather than
   cursors. (Chris Parrinello)
 
