@@ -31,6 +31,7 @@ import static org.apache.lucene.document.column.ColumnBatchTestUtil.simpleBatch;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
@@ -59,6 +60,7 @@ import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 
 /**
@@ -881,6 +883,44 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
     dir.close();
   }
 
+  public void testDenseVectorValidationFailureRecovers() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    iwc.setRAMBufferSizeMB(16);
+    iwc.setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH);
+    IndexWriter w = new IndexWriter(dir, iwc);
+
+    // the failed batch stays in the same segment as the recovery batch, so flush checks that the
+    // vectors writer was left consistent
+    FieldType vectorType = floatVectorType(2, VectorSimilarityFunction.EUCLIDEAN);
+    float[][] bad = {{1f, 1f}, {2f, 2f}, {Float.NaN, 3f}, {4f, 4f}};
+    expectThrows(
+        IllegalArgumentException.class,
+        () -> w.addBatch(simpleBatch(4, new ArrayDenseFloatVectorColumn("v", vectorType, bad))));
+    float[][] recovery = {{5f, 5f}, {6f, 6f}};
+    w.addBatch(simpleBatch(2, new ArrayDenseFloatVectorColumn("v", vectorType, recovery)));
+
+    DirectoryReader r = DirectoryReader.open(w);
+    LeafReader leaf = getOnlyLeafReader(r);
+    assertEquals(6, leaf.maxDoc());
+    assertEquals(2, leaf.numDocs());
+    Bits liveDocs = leaf.getLiveDocs();
+    FloatVectorValues vv = leaf.getFloatVectorValues("v");
+    KnnVectorValues.DocIndexIterator it = vv.iterator();
+    int live = 0;
+    for (int doc = it.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = it.nextDoc()) {
+      if (liveDocs.get(doc)) {
+        assertEquals(4 + live, doc);
+        assertArrayEquals(recovery[live++], vv.vectorValue(it.index()), 0f);
+      }
+    }
+    assertEquals(2, live);
+
+    r.close();
+    w.close();
+    dir.close();
+  }
+
   public void testEmptyBatch() throws IOException {
     Directory dir = newDirectory();
     IndexWriter w = new IndexWriter(dir, newIndexWriterConfig());
@@ -1195,28 +1235,27 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
     for (int t = 0; t < numThreads; t++) {
       final int threadIdx = t;
       threads[t] =
-          new Thread(
-              () -> {
-                try {
-                  start.await();
-                  int[] docIds = new int[docsPerBatch];
-                  for (int i = 0; i < docsPerBatch; i++) {
-                    docIds[i] = i;
-                  }
-                  for (int b = 0; b < batchesPerThread; b++) {
-                    BytesRef[] ids = new BytesRef[docsPerBatch];
-                    for (int i = 0; i < docsPerBatch; i++) {
-                      ids[i] = newBytesRef("t" + threadIdx + "_b" + b + "_d" + i);
-                    }
-                    w.addBatch(
-                        simpleBatch(
-                            docsPerBatch,
-                            new ArrayBinaryColumn("id", StringField.TYPE_NOT_STORED, docIds, ids)));
-                  }
-                } catch (Exception e) {
-                  throw new AssertionError(e);
+          new Thread(() -> {
+            try {
+              start.await();
+              int[] docIds = new int[docsPerBatch];
+              for (int i = 0; i < docsPerBatch; i++) {
+                docIds[i] = i;
+              }
+              for (int b = 0; b < batchesPerThread; b++) {
+                BytesRef[] ids = new BytesRef[docsPerBatch];
+                for (int i = 0; i < docsPerBatch; i++) {
+                  ids[i] = newBytesRef("t" + threadIdx + "_b" + b + "_d" + i);
                 }
-              });
+                w.addBatch(
+                    simpleBatch(
+                        docsPerBatch,
+                        new ArrayBinaryColumn("id", StringField.TYPE_NOT_STORED, docIds, ids)));
+              }
+            } catch (Exception e) {
+              throw new AssertionError(e);
+            }
+          });
       threads[t].start();
     }
     start.countDown();
@@ -1376,7 +1415,7 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
         // tag: indexed StringField
         addBinaryTupleColumn(cols, "tag", tagType, docs, from, toExcl, d -> d.tag);
 
-        // vec: float vectors (sparse)
+        // vec: float vectors (dense when every doc in the batch has one)
         addFloatVectorColumn(cols, "vec", vecType, docs, from, toExcl);
 
         w.addBatch(
@@ -1532,6 +1571,14 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
     int n = 0;
     for (int i = from; i < toExcl; i++) if (docs[i].vec != null) n++;
     if (n == 0) return;
+    if (n == toExcl - from) {
+      float[][] values = new float[n][];
+      for (int i = from; i < toExcl; i++) {
+        values[i - from] = docs[i].vec;
+      }
+      cols.add(new ArrayDenseFloatVectorColumn(name, type, values));
+      return;
+    }
     int[] docIds = new int[n];
     float[][] values = new float[n][];
     int p = 0;
@@ -1551,6 +1598,14 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
     ParityDoc[] docs = new ParityDoc[numDocs];
     for (int i = 0; i < numDocs; i++) {
       docs[i] = randomParityDoc(r);
+    }
+    if (r.nextBoolean()) {
+      // every doc has a vector, so each batch indexes "vec" through a dense column
+      for (ParityDoc d : docs) {
+        if (d.vec == null) {
+          d.vec = new float[] {r.nextFloat(), r.nextFloat()};
+        }
+      }
     }
 
     Directory batchDir = newDirectory();
@@ -1769,6 +1824,104 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
         assertEquals(1, dv.nextDoc());
         assertEquals(2L, dv.longValue());
         assertEquals(DocIdSetIterator.NO_MORE_DOCS, dv.nextDoc());
+      }
+    }
+    dir.close();
+  }
+
+  public void testUpdateDocumentsByTerm() throws IOException {
+    Directory dir = newDirectory();
+    try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      FieldType idType = new FieldType(StringField.TYPE_NOT_STORED);
+      idType.freeze();
+
+      BytesRef[] ids12 = new BytesRef[] {newBytesRef("1"), newBytesRef("2")};
+      BytesRef[] ids3 = new BytesRef[] {newBytesRef("3")};
+
+      // Add initial batch with string id field (indexed for TermQuery)
+      w.addBatch(
+          simpleBatch(
+              2,
+              new ArrayBinaryColumn("id", idType, new int[] {0, 1}, ids12),
+              new ArrayLongColumn(
+                  "value", NumericDocValuesField.TYPE, new int[] {0, 1}, new long[] {100, 200})));
+
+      // Update documents where id="1": delete and add new batch
+      w.updateDocuments(
+          new Term("id", "1"),
+          simpleBatch(
+              1,
+              new ArrayBinaryColumn("id", idType, new int[] {0}, ids3),
+              new ArrayLongColumn(
+                  "value", NumericDocValuesField.TYPE, new int[] {0}, new long[] {300})));
+
+      w.forceMerge(1);
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        // Old doc with id="1" should be deleted
+        assertEquals(0, s.count(new TermQuery(new Term("id", "1"))));
+        // New doc with id="3" should exist
+        assertEquals(1, s.count(new TermQuery(new Term("id", "3"))));
+        // Doc with id="2" should still exist
+        assertEquals(1, s.count(new TermQuery(new Term("id", "2"))));
+
+        // Should have 2 live docs: value=200 and value=300
+        assertEquals(2, r.numDocs());
+
+        LeafReader leaf = getOnlyLeafReader(r);
+        NumericDocValues valueDv = leaf.getNumericDocValues("value");
+        assertNotNull(valueDv);
+
+        List<Long> values = new ArrayList<>();
+        while (valueDv.nextDoc() != DocIdSetIterator.NO_MORE_DOCS) {
+          values.add(valueDv.longValue());
+        }
+        Collections.sort(values);
+        assertEquals(2, values.size());
+        assertEquals(200, values.get(0).longValue());
+        assertEquals(300, values.get(1).longValue());
+      }
+    }
+    dir.close();
+  }
+
+  public void testUpdateDocumentsByQuery() throws IOException {
+    Directory dir = newDirectory();
+    try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      FieldType idType = new FieldType(StringField.TYPE_NOT_STORED);
+      idType.freeze();
+
+      BytesRef[] ids12 = new BytesRef[] {newBytesRef("1"), newBytesRef("2")};
+      BytesRef[] ids3 = new BytesRef[] {newBytesRef("3")};
+
+      // Add initial batch with string id field (indexed for TermQuery)
+      w.addBatch(
+          simpleBatch(
+              2,
+              new ArrayBinaryColumn("id", idType, new int[] {0, 1}, ids12),
+              new ArrayLongColumn(
+                  "value", NumericDocValuesField.TYPE, new int[] {0, 1}, new long[] {100, 200})));
+
+      // Update documents where id="2" using a Query: delete and add new batch
+      w.updateDocuments(
+          new TermQuery(new Term("id", "2")),
+          simpleBatch(
+              1,
+              new ArrayBinaryColumn("id", idType, new int[] {0}, ids3),
+              new ArrayLongColumn(
+                  "value", NumericDocValuesField.TYPE, new int[] {0}, new long[] {300})));
+
+      w.forceMerge(1);
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        // Old doc with id="2" should be deleted
+        assertEquals(0, s.count(new TermQuery(new Term("id", "2"))));
+        // New doc with id="3" should exist
+        assertEquals(1, s.count(new TermQuery(new Term("id", "3"))));
+        // Doc with id="1" should still exist
+        assertEquals(1, s.count(new TermQuery(new Term("id", "1"))));
+
+        assertEquals(2, r.numDocs());
       }
     }
     dir.close();

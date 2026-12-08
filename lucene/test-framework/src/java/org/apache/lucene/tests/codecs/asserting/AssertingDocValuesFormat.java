@@ -28,6 +28,8 @@ import org.apache.lucene.index.DocValuesSkipper;
 import org.apache.lucene.index.DocValuesType;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
+import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -42,15 +44,20 @@ import org.apache.lucene.util.LongBitSet;
 
 /** Just like the default but with additional asserts. */
 public class AssertingDocValuesFormat extends DocValuesFormat {
-  private final DocValuesFormat in = TestUtil.getDefaultDocValuesFormat();
+  private final DocValuesFormat delegate;
 
   public AssertingDocValuesFormat() {
+    this(TestUtil.getDefaultDocValuesFormat());
+  }
+
+  public AssertingDocValuesFormat(DocValuesFormat delegate) {
     super("Asserting");
+    this.delegate = delegate;
   }
 
   @Override
   public DocValuesConsumer fieldsConsumer(SegmentWriteState state) throws IOException {
-    DocValuesConsumer consumer = in.fieldsConsumer(state);
+    DocValuesConsumer consumer = delegate.fieldsConsumer(state);
     assert consumer != null;
     return new AssertingDocValuesConsumer(consumer, state.segmentInfo.maxDoc());
   }
@@ -58,10 +65,15 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
   @Override
   public DocValuesProducer fieldsProducer(SegmentReadState state) throws IOException {
     assert state.fieldInfos.hasDocValues();
-    DocValuesProducer producer = in.fieldsProducer(state);
+    DocValuesProducer producer = delegate.fieldsProducer(state);
     assert producer != null;
     return new AssertingDocValuesProducer(
         producer, state.fieldInfos, state.segmentInfo.maxDoc(), false);
+  }
+
+  @Override
+  public String toString() {
+    return "AssertingDocValuesFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingDocValuesConsumer extends DocValuesConsumer {
@@ -208,6 +220,39 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
     }
 
     @Override
+    public void merge(MergeState mergeState) throws IOException {
+      // doc values is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      DocValuesProducer[] assertingProducers = mergeState.docValuesProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingDocValuesProducer == false) {
+          assertingProducers[i] =
+              new AssertingDocValuesProducer(
+                  assertingProducers[i], mergeState.fieldInfos[i], mergeState.maxDocs[i], true);
+        }
+      }
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              assertingProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              mergeState.fieldsProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge));
+    }
+
+    @Override
     public void close() throws IOException {
       in.close();
       in.close(); // close again
@@ -293,7 +338,7 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
     }
 
     @Override
-    public DocValuesSkipper getSkipper(FieldInfo field) throws IOException {
+    public DocValuesSkipper getSkipper(FieldInfo field) {
       assert fieldInfos.fieldInfo(field.name).number == field.number;
       assert field.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE;
       DocValuesSkipper skipper = in.getSkipper(field);
@@ -308,8 +353,8 @@ public class AssertingDocValuesFormat extends DocValuesFormat {
     }
 
     @Override
-    public void checkIntegrity() throws IOException {
-      in.checkIntegrity();
+    public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+      in.checkIntegrity(merge);
     }
 
     @Override

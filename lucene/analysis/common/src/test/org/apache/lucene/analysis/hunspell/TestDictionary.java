@@ -111,7 +111,7 @@ public class TestDictionary extends LuceneTestCase {
         minLength, maxLength, e -> processed.add(e.root().toString()));
 
     Set<String> cached = new HashSet<>();
-    SuggestibleEntryCache.buildCache(dictionary.words)
+    SuggestibleEntryCache.buildCache(dictionary.words, () -> {})
         .processSuggestibleWords(minLength, maxLength, e -> cached.add(e.root().toString()));
     assertEquals(processed, cached);
 
@@ -299,6 +299,18 @@ public class TestDictionary extends LuceneTestCase {
     sb = new StringBuilder("defdefdefc");
     table.applyMappings(sb);
     assertEquals("ghghghde", sb.toString());
+  }
+
+  public void testIconvKeyStartingWithCommonLetterDoesNotFlagCleanWords() throws Exception {
+    Dictionary dictionary =
+        new Dictionary(
+            new ByteBuffersDirectory(),
+            "",
+            new ByteArrayInputStream("SET UTF-8\nICONV 1\nICONV а́ а\n".getBytes(UTF_8)),
+            new ByteArrayInputStream("1\nмама".getBytes(UTF_8)));
+    assertFalse(dictionary.needsInputCleaning("мама"));
+    assertTrue(dictionary.needsInputCleaning("ма́ма"));
+    assertEquals("мама", dictionary.cleanInput("ма́ма", new StringBuilder()).toString());
   }
 
   public void testSetWithCrazyWhitespaceAndBOMs() throws Exception {

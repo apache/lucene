@@ -38,7 +38,7 @@ public final class SuggestRebuildTestUtil {
    * @param initialData initial data to use for initial {@link Lookup#build}
    * @param initialChecks assertions to test after the initial build, and during the re-{@link
    *     Lookup#build}
-   * @param extraData will be aded to <code>initialData</code> and used to re-<code>build()</code>
+   * @param extraData will be added to <code>initialData</code> and used to re-<code>build()</code>
    *     the suggester
    * @param finalChecks assertions to test after the re-<code>build()</code> completes
    */
@@ -63,17 +63,16 @@ public final class SuggestRebuildTestUtil {
     final Semaphore readyToAdvance = new Semaphore(0);
     final AtomicReference<Throwable> buildError = new AtomicReference<>();
     final Thread rebuilder =
-        new Thread(
-            () -> {
-              try {
-                suggester.build(
-                    new DelayedInputIterator(
-                        readyToCheck, readyToAdvance, new InputArrayIterator(data.iterator())));
-              } catch (Throwable t) {
-                buildError.set(t);
-                readyToCheck.release(data.size() * 100); // flood the semaphore so we don't block
-              }
-            });
+        new Thread(() -> {
+          try {
+            suggester.build(
+                new DelayedInputIterator(
+                    readyToCheck, readyToAdvance, new InputArrayIterator(data.iterator())));
+          } catch (Throwable t) {
+            buildError.set(t);
+            readyToCheck.release(data.size() * 100); // flood the semaphore so we don't block
+          }
+        });
     rebuilder.start();
     // at every stage of the slow rebuild, we should still be able to get our original suggestions
     // (+1 iteration to ensure final next() call can return null)
@@ -106,7 +105,7 @@ public final class SuggestRebuildTestUtil {
 
   /**
    * An InputArrayIterator wrapper whose {@link InputIterator#next} method releases on a Semaphore,
-   * and then acquires from a differnet Semaphore.
+   * and then acquires from a different Semaphore.
    */
   private record DelayedInputIterator(
       Semaphore releaseOnNext, Semaphore acquireOnNext, InputIterator inner)

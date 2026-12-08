@@ -98,6 +98,40 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     assertFloatReturningProviders(p -> p.cosine(a, b));
   }
 
+  public void testUint8Vectors() {
+    var a = new byte[size];
+    var b = new byte[size];
+    random().nextBytes(a);
+    random().nextBytes(b);
+    assertIntReturningProviders(p -> p.uint8DotProduct(a, b));
+    assertIntReturningProviders(p -> p.uint8SquareDistance(a, b));
+  }
+
+  public void testUint8VectorsBoundaries() {
+    var a = new byte[size];
+    var b = new byte[size];
+
+    Arrays.fill(a, Byte.MIN_VALUE);
+    Arrays.fill(b, Byte.MIN_VALUE);
+    assertIntReturningProviders(p -> p.uint8DotProduct(a, b));
+    assertIntReturningProviders(p -> p.uint8SquareDistance(a, b));
+
+    Arrays.fill(a, Byte.MAX_VALUE);
+    Arrays.fill(b, Byte.MAX_VALUE);
+    assertIntReturningProviders(p -> p.uint8DotProduct(a, b));
+    assertIntReturningProviders(p -> p.uint8SquareDistance(a, b));
+
+    Arrays.fill(a, Byte.MIN_VALUE);
+    Arrays.fill(b, Byte.MAX_VALUE);
+    assertIntReturningProviders(p -> p.uint8DotProduct(a, b));
+    assertIntReturningProviders(p -> p.uint8SquareDistance(a, b));
+
+    Arrays.fill(a, Byte.MAX_VALUE);
+    Arrays.fill(b, Byte.MIN_VALUE);
+    assertIntReturningProviders(p -> p.uint8DotProduct(a, b));
+    assertIntReturningProviders(p -> p.uint8SquareDistance(a, b));
+  }
+
   public void testInt4DotProduct() {
     assumeTrue("even sizes only", size % 2 == 0);
     var a = new byte[size];
@@ -271,6 +305,27 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     assertLongReturningProviders(p -> p.int4BitDotProduct(int4Quantized, binaryQuantized));
   }
 
+  public void testInt4DibitDotProduct() {
+    var dibitQuantized = new byte[size];
+    var int4Quantized = new byte[size * 2];
+    random().nextBytes(dibitQuantized);
+    random().nextBytes(int4Quantized);
+    assertLongReturningProviders(p -> p.int4DibitDotProduct(int4Quantized, dibitQuantized));
+  }
+
+  public void testInt4DibitDotProductBoundaries() {
+    var dibitQuantized = new byte[size];
+    var int4Quantized = new byte[size * 2];
+
+    Arrays.fill(dibitQuantized, Byte.MAX_VALUE);
+    Arrays.fill(int4Quantized, Byte.MAX_VALUE);
+    assertLongReturningProviders(p -> p.int4DibitDotProduct(int4Quantized, dibitQuantized));
+
+    Arrays.fill(dibitQuantized, Byte.MIN_VALUE);
+    Arrays.fill(int4Quantized, Byte.MIN_VALUE);
+    assertLongReturningProviders(p -> p.int4DibitDotProduct(int4Quantized, dibitQuantized));
+  }
+
   static byte[] pack(byte[] unpacked) {
     int len = (unpacked.length + 1) / 2;
     var packed = new byte[len];
@@ -295,12 +350,11 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     }
 
     List<byte[]> outputs = new ArrayList<>();
-    assertFloatReturningProviders(
-        p -> {
-          byte[] output = new byte[size];
-          outputs.add(output);
-          return p.minMaxScalarQuantize(vector, output, scale, alpha, min, max);
-        });
+    assertFloatReturningProviders(p -> {
+      byte[] output = new byte[size];
+      outputs.add(output);
+      return p.minMaxScalarQuantize(vector, output, scale, alpha, min, max);
+    });
 
     // check the outputs are identical
     for (int o = 1; o < outputs.size(); o++) {
@@ -313,10 +367,9 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     float newScale = divisor / (newMax - newMin);
     float newAlpha = (newMax - newMin) / divisor;
 
-    assertFloatReturningProviders(
-        p ->
-            p.recalculateScalarQuantizationOffset(
-                outputs.getFirst(), alpha, min, newScale, newAlpha, newMin, newMax));
+    assertFloatReturningProviders(p ->
+        p.recalculateScalarQuantizationOffset(
+            outputs.getFirst(), alpha, min, newScale, newAlpha, newMin, newMax));
   }
 
   private void assertFloatReturningProviders(ToDoubleFunction<VectorUtilSupport> func) {

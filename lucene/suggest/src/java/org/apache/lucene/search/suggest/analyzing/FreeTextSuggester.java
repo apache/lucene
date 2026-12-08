@@ -479,7 +479,7 @@ public class FreeTextSuggester extends Lookup {
       }
 
       // Carefully fill last tokens with _ tokens;
-      // ShingleFilter appraently won't emit "only hole"
+      // ShingleFilter apparently won't emit "only hole"
       // tokens:
       int endPosInc = posIncAtt.getPositionIncrement();
 
@@ -692,17 +692,16 @@ public class FreeTextSuggester extends Lookup {
         backoff *= ALPHA;
       }
 
-      results.sort(
-          (a, b) -> {
-            if (a.value > b.value) {
-              return -1;
-            } else if (a.value < b.value) {
-              return 1;
-            } else {
-              // Tie break by UTF16 sort order:
-              return ((String) a.key).compareTo((String) b.key);
-            }
-          });
+      results.sort((a, b) -> {
+        if (a.value > b.value) {
+          return -1;
+        } else if (a.value < b.value) {
+          return 1;
+        } else {
+          // Tie break by UTF16 sort order:
+          return ((String) a.key).compareTo((String) b.key);
+        }
+      });
 
       if (results.size() > num) {
         results.subList(num, results.size()).clear();

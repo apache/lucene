@@ -62,7 +62,7 @@ public class TestUnifiedHighlighterExtensibility extends LuceneTestCase {
         new FieldOffsetStrategy(
             new UHComponents(
                 "field",
-                (_) -> false,
+                _ -> false,
                 MatchAllDocsQuery.INSTANCE,
                 new BytesRef[0],
                 PhraseHelper.NONE,
@@ -239,7 +239,7 @@ public class TestUnifiedHighlighterExtensibility extends LuceneTestCase {
     assertEquals(formattedResponse, formatter.format(new Passage[0], ""));
   }
 
-  public void testFieldHiglighterExtensibility() {
+  public void testFieldHighlighterExtensibility() {
     final String fieldName = "fieldName";
     FieldHighlighter fieldHighlighter =
         new FieldHighlighter(fieldName, null, null, null, 1, 1, null, null) {

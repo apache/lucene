@@ -23,6 +23,8 @@ import org.apache.lucene.codecs.NormsConsumer;
 import org.apache.lucene.codecs.NormsFormat;
 import org.apache.lucene.codecs.NormsProducer;
 import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -31,11 +33,19 @@ import org.apache.lucene.tests.util.TestUtil;
 
 /** Just like the default but with additional asserts. */
 public class AssertingNormsFormat extends NormsFormat {
-  private final NormsFormat in = TestUtil.getDefaultCodec().normsFormat();
+  private final NormsFormat delegate;
+
+  public AssertingNormsFormat() {
+    this(TestUtil.getDefaultCodec().normsFormat());
+  }
+
+  public AssertingNormsFormat(NormsFormat delegate) {
+    this.delegate = delegate;
+  }
 
   @Override
   public NormsConsumer normsConsumer(SegmentWriteState state) throws IOException {
-    NormsConsumer consumer = in.normsConsumer(state);
+    NormsConsumer consumer = delegate.normsConsumer(state);
     assert consumer != null;
     return new AssertingNormsConsumer(consumer, state.segmentInfo.maxDoc());
   }
@@ -43,9 +53,14 @@ public class AssertingNormsFormat extends NormsFormat {
   @Override
   public NormsProducer normsProducer(SegmentReadState state) throws IOException {
     assert state.fieldInfos.hasNorms();
-    NormsProducer producer = in.normsProducer(state);
+    NormsProducer producer = delegate.normsProducer(state);
     assert producer != null;
     return new AssertingNormsProducer(producer, state.segmentInfo.maxDoc(), false);
+  }
+
+  @Override
+  public String toString() {
+    return "AssertingNormsFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingNormsConsumer extends NormsConsumer {
@@ -71,6 +86,17 @@ public class AssertingNormsFormat extends NormsFormat {
       }
 
       in.addNormsField(field, valuesProducer);
+    }
+
+    @Override
+    public void merge(MergeState mergeState) throws IOException {
+      NormsProducer[] producers = mergeState.normsProducers;
+      for (int i = 0; i < producers.length; i++) {
+        if (producers[i] != null && producers[i] instanceof AssertingNormsProducer == false) {
+          producers[i] = new AssertingNormsProducer(producers[i], mergeState.maxDocs[i], true);
+        }
+      }
+      in.merge(mergeState);
     }
 
     @Override
@@ -113,8 +139,8 @@ public class AssertingNormsFormat extends NormsFormat {
     }
 
     @Override
-    public void checkIntegrity() throws IOException {
-      in.checkIntegrity();
+    public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+      in.checkIntegrity(merge);
     }
 
     @Override
