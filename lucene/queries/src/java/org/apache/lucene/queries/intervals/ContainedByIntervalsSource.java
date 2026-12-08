@@ -85,12 +85,7 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-  }
-
-  @Override
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Disjunctions.pullUp(big, grouping, s -> new ContainedByIntervalsSource(small, s));
   }
 

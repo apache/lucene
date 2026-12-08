@@ -29,6 +29,7 @@ import static org.apache.lucene.queries.intervals.Intervals.ordered;
 import static org.apache.lucene.queries.intervals.Intervals.phrase;
 import static org.apache.lucene.queries.intervals.Intervals.prefix;
 import static org.apache.lucene.queries.intervals.Intervals.term;
+import static org.apache.lucene.queries.intervals.IntervalsSource.Grouping.BY_WIDTH;
 
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.tests.util.LuceneTestCase;
@@ -236,7 +237,7 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
         Intervals.unordered(
             term("a"), or(phrase("b", "c"), phrase("d", "e"), term("f"), term("g")));
     // one group of width 2, one of width 1
-    assertEquals(2, source.pullUpDisjunctions().size());
+    assertEquals(2, source.pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testFixedWidthGroupingShrinksCrossProduct() {
@@ -250,14 +251,15 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     IntervalsSource right =
         or(phrase("j", "k"), phrase("l", "m"), term("n"), phrase("o", "p", "q"));
     // 3 widths on each side
-    assertEquals(9, Intervals.unordered(left, right).pullUpDisjunctions().size());
-    assertEquals(9, maxgaps(3, Intervals.unordered(left, right)).pullUpDisjunctions().size());
+    assertEquals(9, Intervals.unordered(left, right).pullUpDisjunctions(BY_WIDTH).size());
+    assertEquals(
+        9, maxgaps(3, Intervals.unordered(left, right)).pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testFixedWidthIsCarriedThroughWrappers() {
     IntervalsSource wrapped =
         or(maxgaps(0, phrase("a", "b")), containing(phrase("c", "d"), term("c")), phrase("e", "f"));
-    assertEquals(1, Intervals.unordered(term("x"), wrapped).pullUpDisjunctions().size());
+    assertEquals(1, Intervals.unordered(term("x"), wrapped).pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testVariableWidthAlternativesAreNotGrouped() {
@@ -266,7 +268,7 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     assertEquals(
         4,
         Intervals.unordered(term("x"), or(variable, variable2, phrase("f", "g")))
-            .pullUpDisjunctions()
+            .pullUpDisjunctions(BY_WIDTH)
             .size());
   }
 
@@ -288,16 +290,16 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     IntervalsSource disjunction =
         or(Intervals.extend(term("court"), 1, 0), phrase("court", "order"));
     IntervalsSource source = Intervals.unordered(disjunction, term("ruling"));
-    assertEquals(2, source.pullUpDisjunctions().size());
+    assertEquals(2, source.pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testMaxGapsSplitsGroupsNextToVariableWidthClause() {
     IntervalsSource source =
         Intervals.unordered(or(term("a"), term("b")), term("c"), ordered(term("e"), term("f")));
     // only maxgaps counts gaps, so the group stays together without it
-    assertEquals(1, source.pullUpDisjunctions().size());
-    assertEquals(2, maxgaps(2, source).pullUpDisjunctions().size());
-    assertEquals(2, maxgaps(2, containing(source, term("x"))).pullUpDisjunctions().size());
+    assertEquals(1, source.pullUpDisjunctions(BY_WIDTH).size());
+    assertEquals(2, maxgaps(2, source).pullUpDisjunctions(BY_WIDTH).size());
+    assertEquals(2, maxgaps(2, containing(source, term("x"))).pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testMaxGapsSplitsOnlyCombinationsWithVariableWidthClause() {
@@ -306,7 +308,7 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
         Intervals.unordered(
             or(term("a"), term("b")), or(term("c"), term("d"), ordered(term("e"), term("f"))));
     // [or(a,b), or(c,d)] stays grouped; [or(a,b), ORDERED(e,f)] is split in two
-    assertEquals(3, maxgaps(2, source).pullUpDisjunctions().size());
+    assertEquals(3, maxgaps(2, source).pullUpDisjunctions(BY_WIDTH).size());
   }
 
   public void testMaxGapsFallsBackToGroupingWhenSplitIsTooLarge() {
@@ -315,11 +317,11 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
             or(term("a"), term("b"), term("c")),
             or(term("d"), term("e"), term("f")),
             ordered(term("x"), term("y")));
-    assertEquals(9, maxgaps(2, source).pullUpDisjunctions().size());
+    assertEquals(9, maxgaps(2, source).pullUpDisjunctions(BY_WIDTH).size());
     int maxClauseCount = IndexSearcher.getMaxClauseCount();
     try {
       IndexSearcher.setMaxClauseCount(4);
-      assertEquals(1, maxgaps(2, source).pullUpDisjunctions().size());
+      assertEquals(1, maxgaps(2, source).pullUpDisjunctions(BY_WIDTH).size());
     } finally {
       IndexSearcher.setMaxClauseCount(maxClauseCount);
     }

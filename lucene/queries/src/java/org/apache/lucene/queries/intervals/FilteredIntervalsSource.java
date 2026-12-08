@@ -29,8 +29,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
 
   public static IntervalsSource maxGaps(IntervalsSource in, int maxGaps) {
     // the gaps of in are counted, so its disjunctions are grouped only where that is safe
-    return Intervals.or(
-        Disjunctions.pullUp(in, Disjunctions.Grouping.GAPS, s -> new MaxGaps(s, maxGaps)));
+    return Intervals.or(Disjunctions.pullUp(in, Grouping.GAPS, s -> new MaxGaps(s, maxGaps)));
   }
 
   private static class MaxGaps extends FilteredIntervalsSource {
@@ -72,12 +71,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     }
 
     @Override
-    public Collection<IntervalsSource> pullUpDisjunctions() {
-      return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-    }
-
-    @Override
-    Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+    public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
       return Disjunctions.pullUp(in, grouping, s -> new MaxWidth(s, maxWidth));
     }
   }
@@ -143,7 +137,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singletonList(this);
   }
 

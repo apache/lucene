@@ -39,7 +39,7 @@ class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singletonList(this);
   }
 

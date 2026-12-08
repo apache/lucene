@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import org.apache.lucene.queries.intervals.IntervalsSource.Grouping;
 import org.apache.lucene.search.IndexSearcher;
 
 final class Disjunctions {
@@ -32,29 +33,6 @@ final class Disjunctions {
     TooManyDisjunctionsException() {
       super("Too many disjunctions to expand");
     }
-  }
-
-  /**
-   * What a parent needs from the disjunctions pulled up out of a source, which decides whether
-   * fixed-width alternatives may be grouped into a single disjunction
-   */
-  enum Grouping {
-    /**
-     * Only the minimal intervals of the source matter. Alternatives of equal fixed width can never
-     * strictly contain one another, so minimization over a group of them never hides a match.
-     */
-    BY_WIDTH,
-    /**
-     * The gaps of the source's intervals are counted, as by {@link Intervals#maxgaps}. Grouping is
-     * still safe in a combination whose sub-sources are all fixed width: the sum of their widths is
-     * then the same whichever alternative matched, so a shorter interval always has fewer gaps.
-     */
-    GAPS,
-    /**
-     * Every interval of the source matters, not only the minimal ones: wider intervals may have
-     * fewer gaps in an enclosing combination. Nothing below a combination is grouped.
-     */
-    NONE
   }
 
   // Given a list of sources that contain disjunctions, and a combiner function,

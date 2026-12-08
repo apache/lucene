@@ -81,12 +81,7 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-  }
-
-  @Override
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Disjunctions.pullUp(
         Arrays.asList(source, reference),
         grouping,

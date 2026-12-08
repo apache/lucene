@@ -75,7 +75,7 @@ class BlockIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singletonList(this); // Disjunctions already pulled up in build()
   }
 

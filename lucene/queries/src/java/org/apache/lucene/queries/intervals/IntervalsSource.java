@@ -74,20 +74,41 @@ public abstract class IntervalsSource {
   public abstract int maxExtent();
 
   /**
-   * Expert: return the set of disjunctions that make up this IntervalsSource
+   * Expert: how the disjunctions pulled up out of a source may be grouped, which depends on what
+   * the enclosing source needs from its intervals
    *
-   * <p>Most implementations can return {@code Collections.singleton(this)}
+   * @see #pullUpDisjunctions(Grouping)
    */
-  public abstract Collection<IntervalsSource> pullUpDisjunctions();
+  public enum Grouping {
+    /**
+     * Only the minimal intervals of the source matter. Alternatives that always match intervals of
+     * the same width can never strictly contain one another, so they may be grouped into a single
+     * disjunction without minimization hiding a match.
+     */
+    BY_WIDTH,
+    /**
+     * The gaps of the source's intervals are counted, as by {@link Intervals#maxgaps}. Groups of
+     * equal-width alternatives are still safe in a combination whose sub-sources all have a fixed
+     * width, because a shorter interval then always has fewer gaps; other combinations must be
+     * expanded.
+     */
+    GAPS,
+    /**
+     * Every interval of the source matters, not only the minimal ones, because a wider interval may
+     * leave fewer gaps in an enclosing combination. Disjunctions must not be grouped.
+     */
+    NONE
+  }
 
   /**
-   * Returns the set of disjunctions that make up this IntervalsSource, grouped as far as the
-   * enclosing source allows. Sources whose disjunctions combine sub-sources override this; the
-   * default ignores the grouping.
+   * Expert: return the set of disjunctions that make up this IntervalsSource
+   *
+   * <p>Most implementations can return {@code Collections.singleton(this)}. Implementations that
+   * wrap other sources and pull up their disjunctions should pass {@code grouping} on to them.
+   *
+   * @param grouping how the enclosing source allows disjunctions to be grouped
    */
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
-    return pullUpDisjunctions();
-  }
+  public abstract Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping);
 
   @Override
   public abstract int hashCode();

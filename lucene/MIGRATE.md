@@ -40,6 +40,17 @@ bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. 
 value equal to `minExtent()` if every interval your source returns has exactly that width in
 every document, including at the start and end of a field.
 
+### IntervalsSource.pullUpDisjunctions takes a Grouping (GITHUB#17114)
+
+`IntervalsSource#pullUpDisjunctions()` is replaced by `pullUpDisjunctions(Grouping grouping)`.
+The grouping tells a source how far the enclosing source allows its disjunctions to be grouped;
+`maxgaps`, for example, cannot always group alternatives of equal width.
+
+Custom `IntervalsSource` subclasses that return `Collections.singleton(this)` only need to change
+the signature. Subclasses that wrap other sources and pull up their disjunctions should pass the
+grouping on, as `sub.pullUpDisjunctions(grouping)`. Callers that used the old method should pass
+`Grouping.BY_WIDTH`, which matches its previous behaviour.
+
 ### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
 
 `QueryTree#collectTerms(TermCollector)` is now the abstract method, and
