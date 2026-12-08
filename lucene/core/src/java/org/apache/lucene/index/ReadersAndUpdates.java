@@ -414,7 +414,7 @@ final class ReadersAndUpdates {
               null, trackingDir, info.info, fieldInfos, null, updatesContext, segmentSuffix);
       try (final DocValuesConsumer fieldsConsumer = dvFormat.fieldsConsumer(state)) {
         Function<FieldInfo, DocValuesFieldUpdates.Iterator> updateSupplier =
-            (info) -> {
+            info -> {
               if (info != fieldInfo) {
                 throw new IllegalArgumentException(
                     "expected field info for field: " + fieldInfo.name + " but got: " + info.name);
@@ -914,6 +914,20 @@ final class ReadersAndUpdates {
         // create new fields with the right DV type
         for (List<DocValuesFieldUpdates> updates : pendingDVUpdates.values()) {
           DocValuesFieldUpdates update = updates.get(0);
+          // Register the field only if one of its updates applies in this generation
+          // (delGen <= maxDelGen), the same filter handleDVUpdates writes under. Otherwise the
+          // field lands in the field infos with no doc-values data, and a later merge reads a
+          // null producer for it and fails.
+          boolean anyApplicable = false;
+          for (DocValuesFieldUpdates u : updates) {
+            if (u.delGen <= maxDelGen) {
+              anyApplicable = true;
+              break;
+            }
+          }
+          if (anyApplicable == false) {
+            continue;
+          }
           if (byName.containsKey(update.field)) {
             // the field already exists in this segment
             FieldInfo fi = byName.get(update.field);
@@ -1026,7 +1040,7 @@ final class ReadersAndUpdates {
 
     // if there is a reader open, reopen it to reflect the updates
     if (reader != null) {
-      swapNewReaderWithLatestLiveDocs();
+      reopenReaderAfterWritingUpdates(infoStream);
     }
 
     if (infoStream.isEnabled("BD")) {
@@ -1077,7 +1091,6 @@ final class ReadersAndUpdates {
             true);
     try {
       pendingDeletes.onNewReader(newReader, info);
-      reader.decRef();
     } catch (Throwable t) {
       newReader.decRef();
       throw t;
@@ -1086,7 +1099,44 @@ final class ReadersAndUpdates {
   }
 
   private void swapNewReaderWithLatestLiveDocs() throws IOException {
-    reader = createNewReaderWithLatestLiveDocs(reader);
+    SegmentReader stale = reader;
+    reader = createNewReaderWithLatestLiveDocs(stale);
+    stale.decRef();
+  }
+
+  /** Returns a new reader and releases the caller's reference to {@code stale}. */
+  private SegmentReader replaceWithNewReaderWithLatestLiveDocs(SegmentReader stale)
+      throws IOException {
+    SegmentReader newReader = createNewReaderWithLatestLiveDocs(stale);
+    try {
+      stale.decRef();
+    } catch (Throwable t) {
+      newReader.decRef();
+      throw t;
+    }
+    return newReader;
+  }
+
+  // The updates are already written and recorded in info when this runs, so a failure here must
+  // not escape: the caller would skip the checkpoint and the deleter would remove the new files.
+  // A reader that could not be reopened is dropped, and opened again on next use.
+  private void reopenReaderAfterWritingUpdates(InfoStream infoStream) {
+    SegmentReader stale = reader;
+    try {
+      reader = createNewReaderWithLatestLiveDocs(stale);
+    } catch (IOException e) {
+      if (infoStream.isEnabled("BD")) {
+        infoStream.message("BD", "failed to reopen reader after writing field updates: " + e);
+      }
+      reader = null;
+    }
+    try {
+      stale.decRef();
+    } catch (IOException e) {
+      if (infoStream.isEnabled("BD")) {
+        infoStream.message("BD", "failed to release reader after writing field updates: " + e);
+      }
+    }
   }
 
   /** Returns a reader for merge, with the latest doc values updates and deletions. */
@@ -1097,7 +1147,7 @@ final class ReadersAndUpdates {
         || reader.getSegmentInfo().getDelGen() != pendingDeletes.info.getDelGen()) {
       // beware of zombies:
       assert pendingDeletes.getLiveDocs() != null;
-      reader = createNewReaderWithLatestLiveDocs(reader);
+      reader = replaceWithNewReaderWithLatestLiveDocs(reader);
     }
     assert pendingDeletes.verifyDocCounts(reader);
     MergePolicy.MergeReader mergeReader =

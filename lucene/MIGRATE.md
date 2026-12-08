@@ -28,6 +28,52 @@ with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
+
+`IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
+returns the largest width of any interval the source can return. Disjunctions use it to combine
+alternatives that always have the same width, which avoids expanding them into a cross product
+when they sit under an unordered, ordered or `maxgaps` source.
+
+Custom `IntervalsSource` subclasses must implement it. If the width of your intervals is not
+bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. Only return a
+value equal to `minExtent()` if every interval your source returns has exactly that width in
+every document, including at the start and end of a field.
+
+### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
+
+`QueryTree#collectTerms(TermCollector)` is now the abstract method, and
+`collectTerms(BiConsumer)` is final. Subclasses, such as trees returned by a `CustomQueryHandler`,
+must override `collectTerms(TermCollector)` instead; `TermCollector` extends
+`BiConsumer<String, BytesRef>`, so the body usually stays the same.
+
+### Deprecated TokenSources methods have been removed (GITHUB#16985)
+
+The highlighter's `TokenSources` class now only has `getTokenStream(String field, Fields tvFields,
+String text, Analyzer analyzer, int maxStartOffset)` and `getTermVectorTokenStreamOrNull(String
+field, Fields tvFields, int maxStartOffset)`. The `getAnyTokenStream` and
+`getTokenStreamWithOffsets` methods and all other `getTokenStream` overloads are removed.
+Load the document's term vectors once with `reader.termVectors().get(docId)`, get the field value
+from the stored fields, and pass both to `getTokenStream`. Use `-1` as `maxStartOffset` for no limit.
+
+```java
+// before
+TokenStream ts = TokenSources.getAnyTokenStream(reader, docId, field, analyzer);
+// after
+Fields tvFields = reader.termVectors().get(docId);
+String text = reader.storedFields().document(docId).get(field);
+TokenStream ts = TokenSources.getTokenStream(field, tvFields, text, analyzer, -1);
+```
+
+### TruncateTokenFilter constructor replaced by static factory methods (GITHUB#16984)
+
+The constructor `TruncateTokenFilter(TokenStream, int)` has been removed. To accomplish
+the same functionality use the static factory methods `truncateAfterChars` or `truncateAfterCodePoints`.
+`truncateAfterChars` keeps the old char-length behavior; `truncateAfterCodePoints` is the
+Unicode-correct replacement.
+The factory parameter `prefixLength` has also been removed. Replace it with `truncateAfterChars`
+or `truncateAfterCodePoints` on `TruncateTokenFilterFactory`.
+
 ### UnifiedHighlighter must be created through its Builder (GITHUB#16975)
 
 The deprecated `UnifiedHighlighter(IndexSearcher, Analyzer)` constructor, its setters and the
@@ -426,6 +472,23 @@ Automaton dfa = Operations.determinize(WildcardQuery.toAutomaton(new Term("myfie
 Query query = new AutomatonQuery(new Term("myfield", pattern), dfa);
 ```
 
+### Implicit determinization removed from SimplePatternTokenizer and SimplePatternSplitTokenizer (GITHUB#16999)
+
+`SimplePatternTokenizer` and `SimplePatternSplitTokenizer` now accept non-deterministic automata, and
+only determinize as-needed while matching. The `(AttributeFactory, String, int determinizeWorkLimit)`
+constructors have been removed; use `(AttributeFactory, new RegExp(regexp).toAutomaton())` instead.
+The `determinizeWorkLimit` argument of `SimplePatternTokenizerFactory` and
+`SimplePatternSplitTokenizerFactory` has also been removed.
+
+If you'd like to force the previous behavior, determinize the automaton yourself and pass it to the
+tokenizer:
+
+```java
+String re = "ab|ac";
+Automaton dfa = Operations.determinize(new RegExp(re).toAutomaton(), 10000);
+Tokenizer tokenizer = new SimplePatternTokenizer(dfa);
+```
+
 ### `QueryVisitor.consumeTermsMatching` takes `Supplier<ByteRunnable>`
 
 Because automata may now be a DFA or an NFA, `consumeTermsMatching` takes
@@ -583,35 +646,32 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache.clearCoreCacheKey` now takes `CacheKey` (GITHUB#15558)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
-([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) partitions the
-query cache; keys are `(query, segment)`. `clearCoreCacheKey` takes
-`IndexReader.CacheKey` instead of `Object`. The old `onQueryCache` /
-`onDocIdSetCache` / eviction hooks still compile but now fire once per
-`(segment, query)` entry. Prefer `onCacheEntryInserted` /
-`onCacheEntryEvicted`.
+([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
+query cache into partitions to reduce lock contention. `clearCoreCacheKey` now
+takes `IndexReader.CacheKey` instead of `Object`:
 
 ```java
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
-
-class MyQueryCache extends LRUQueryCache {
-    MyQueryCache(int maxSize, long maxRamBytesUsed) {
-        super(maxSize, maxRamBytesUsed);
-    }
-
-    @Override
-    protected void onCacheEntryInserted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) insertion
-    }
-
-    @Override
-    protected void onCacheEntryEvicted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) eviction
-    }
-}
 ```
+
+The constructors now reject `maxSize <= 0`
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
+off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+`numberOfPartitions` yourself, it must be a power of two and no greater than
+`maxSize`.
+
+`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
+queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
+if you pass `CacheCleanUpParameters` with an executor.
+
+The stats callbacks fire as often as in 10.x. `onQueryCache` and
+`onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
+`onDocIdSetEviction` fire once per `(segment, query)` entry. Clearing a segment
+now fires `onDocIdSetEviction` once per entry instead of once per segment, and
+the reported byte counts differ slightly from 10.x.
 
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 
@@ -823,6 +883,10 @@ org.apache.lucene.backward_codecs.store.GroupVIntUtil.readGroupVInts(in, longDst
 
 The `-fast` and `-slow` CLI flags have been removed. Use `-level` (`1`-`3`;
 default `1`). Old `-fast` is the default (`1`); old `-slow` is `-level 3`.
+
+### `IndexSearcher.search()` requires a `CollectorManager` (GITHUB#16085)
+
+The search methods that accepted `Collector` have been removed. Collectors must be rewritten to be thread safe and provided by a wrapping `CollectorManager.newCollector()`. The manager will generally need to merge results from multiple Collectors in its `reduce()` method.
 
 ## Migration from Lucene 10.5 to Lucene 10.6
 
