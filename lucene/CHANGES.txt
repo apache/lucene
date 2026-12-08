@@ -351,6 +351,9 @@ Optimizations
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)
 
+* GITHUB#17083: Restore Lucene 10.5's performance for expensive MUST_NOT clauses while preserving
+  10.6's speedups for numeric exclusions. (Evan Darke)
+
 * GITHUB#16145: Bound the prefetch backoff in MemorySegmentIndexInput. The gap between page-cache probes used to
   grow without limit, so under memory pressure prefetch effectively stopped working. A file now probes on every
   prefetch call until 1024 consecutive hits, then every 256th call; a miss goes back to probing on every call.
