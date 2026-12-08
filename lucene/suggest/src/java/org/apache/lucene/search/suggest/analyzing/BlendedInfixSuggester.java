@@ -294,12 +294,15 @@ public class BlendedInfixSuggester extends AnalyzingInfixSuggester {
   private static void boundedTreeAdd(
       TreeSet<Lookup.LookupResult> results, Lookup.LookupResult result, int num) {
 
-    if (results.size() >= num && results.first().value >= result.value) {
+    int size = results.size();
+    if (size >= num && results.first().value >= result.value) {
       return;
     }
 
-    results.add(result);
-    if (results.size() > num) {
+    // Evict the weakest result only if the new one was actually inserted. The set rejects a
+    // duplicate (same weight, key and payload), and evicting in that case would drop a distinct
+    // suggestion without adding anything in its place.
+    if (results.add(result) && size >= num) {
       results.pollFirst();
     }
   }
