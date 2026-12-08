@@ -457,6 +457,10 @@ Optimizations
   whose skip index intervals each hold a single value; values are read from the skip index
   instead. (Ignacio Vera)
 
+* GITHUB#17087: Store the per-term state of the in-memory postings (last doc ID, freq, position
+  and start offset) in a single array instead of a separate array for each during indexing, so
+  updating a term on every token touches fewer cache lines. (neoremind)
+
 Bug Fixes
 ---------------------
 * GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
