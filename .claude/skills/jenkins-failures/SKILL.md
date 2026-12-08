@@ -26,15 +26,34 @@ Find what is failing on the Lucene Jenkins servers, report the repeated offender
 
 ## 1. Collect
 
-Run the bundled script from the repository root. It needs only Python 3.11+ and network access.
+Both servers have a public JSON API; no credentials are needed. There is no bundled script: fetch with whatever is at hand (`curl` and `jq` are enough) and keep the downloaded files in a temporary directory. If `jq` is not installed, parse the JSON with a throwaway Python script in that same directory; do not add it to the repository.
 
-```bash
-python3 .claude/skills/jenkins-failures/jenkins_failures.py --days 2 --json /tmp/jenkins-failures.json
-```
+Look at the last 2 days unless the user asks for a different period.
 
-- It scans every enabled `Lucene*` job on `https://jenkins.thetaphi.de/` and under `https://ci-builds.apache.org/job/Lucene/`. Use `--root URL` (repeatable) to scan something else, and `--days N` for a different period (default 2).
-- It prints a Markdown summary: one row per job, then failures grouped by test class (or by JVM crash signature, or by build error), most builds first. Each occurrence lists the job, build link, branch and revision, the Java version and flags, the assertion message and a cleaned-up reproduce line.
-- The ASF server keeps only a handful of builds per job. The summary marks those jobs with "older builds no longer kept"; say so when reporting.
+1. **List jobs and their builds**, one request per server:
+
+    ```bash
+    curl -sfG https://jenkins.thetaphi.de/api/json \
+      --data-urlencode 'tree=jobs[name,url,color,builds[number,result,timestamp,url]{0,150}]'
+    curl -sfG https://ci-builds.apache.org/job/Lucene/api/json \
+      --data-urlencode 'tree=jobs[name,url,color,builds[number,result,timestamp,url]{0,150}]'
+    ```
+
+   Keep jobs whose name starts with `Lucene` and whose `color` does not start with `disabled`. `timestamp` is in milliseconds since the epoch. A build failed if its `result` is `FAILURE` or `UNSTABLE`; `null` means it is still running. The `tree` parameter must be URL-encoded, the ASF server rejects it otherwise.
+
+   The ASF server keeps only a handful of builds per job, so the period may not be fully covered there; say so when reporting.
+
+2. **For each failed build**, fetch the console log (`<build url>consoleText`) and take from it:
+
+    - `Checking out Revision <sha> (refs/remotes/origin/<branch>)`: the revision and branch.
+    - `Using Java: ...`: the JDK and JVM flags.
+    - `Reproduce with: gradlew ...`: one line per failed test, with the seed.
+    - `# Internal Error ...` or `# SIG...` followed by `# Problematic frame:`: a JVM crash.
+    - `* What went wrong:`: the reason, if the build failed for something other than a test.
+
+   The assertion messages are in `<build url>testReport/api/json?tree=suites[cases[className,name,status,errorDetails]]` (URL-encode the `tree` value here too), in cases with status `FAILED` or `REGRESSION`. It returns 404 if the build has no test report. A crashed test JVM shows up as a pseudo-test named `Gradle Test Run :project:test`; report the crash, not that test.
+
+3. **Group** the failures by test class, by JVM crash signature or by build error, and count the builds each group appears in.
 
 ## 2. Summarize
 
@@ -57,9 +76,19 @@ Run each failure on the branch it failed on:
 - Never switch branches in a checkout with uncommitted changes. If there is no suitable checkout, say so instead of reproducing on a different branch.
 - Update the checkout first only if the user asked for that. Otherwise note how far it is from the failing revision.
 
+Check the local JDK (`java -version`) against the minimum each branch requires. This is `minJava` in `gradle/libs.versions.toml` of that branch; at the time of writing:
+
+| Branch | Minimum JDK |
+|---|---|
+| `main` | 25 |
+| `branch_11x` | 25 |
+| `branch_10_6` (10.x; `branch_10x` is retired) | 21 |
+
+If the local JDK is newer than the branch minimum, warn the user before reproducing: the tests then run on a JDK the branch does not target, and the result may differ from Jenkins. For example, `-Ptests.useSecurityManager=true` from a 10.x reproduce line makes the test JVM fail to start on JDK 24 and later; drop that option there and say so. `RUNTIME_JAVA_HOME` runs the tests on a different JDK than the one Gradle uses, see `help/jvms.md`.
+
 For each failure, go through these steps and stop at the first one that fails the test. See `help/tests.md` ("Reiteration") for the options.
 
-1. **Jenkins seed.** Run the reproduce line from the summary as is. It keeps the seed, `tests.multiplier`, `tests.asserts`, `tests.nightly` and `tests.vectorsize`, and drops the options that only describe the CI machine.
+1. **Jenkins seed.** Run the `Reproduce with` line with `./gradlew`. Keep the seed, `tests.multiplier`, `tests.asserts`, `tests.nightly` and `tests.vectorsize`. Drop the options that only describe the CI machine: `tests.jvms`, `tests.gui`, `tests.haltonfailure`, `tests.jvmargs` and `tests.linedocsfile`.
 
 2. **Reiteration.** Repeat the single test with random seeds, keeping `-Ptests.nightly=true` and `-Ptests.multiplier=N` if the Jenkins line had them:
 
