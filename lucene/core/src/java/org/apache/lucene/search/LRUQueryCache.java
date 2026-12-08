@@ -139,6 +139,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
    * entry being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory,
    * only on leaves that satisfy {@code leavesToCache}. The cache is split into 16 partitions, or
    * into the largest power of two that is at most {@code maxSize} if {@code maxSize} is smaller.
+   * {@code maxSize} must be positive. To turn caching off, use {@link
+   * IndexSearcher#setQueryCache(QueryCache)} with {@code null} instead.
    *
    * <p>Also, clauses whose cost is {@code skipCacheFactor} times more than the cost of the
    * top-level query will not be cached in order to not slow down queries too much.
@@ -166,9 +168,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
    * Expert: Create a new instance that will cache at most <code>maxSize</code> cache entries (each
    * entry being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory,
    * only on leaves that satisfy {@code leavesToCache}. The cache is internally split into {@code
-   * numberOfPartitions} partitions to reduce lock contention. {@code numberOfPartitions} must be a
-   * power of two and no greater than {@code maxSize}, and {@code maxSize} and {@code
-   * maxRamBytesUsed} are divided evenly across partitions.
+   * numberOfPartitions} partitions to reduce lock contention. {@code maxSize} must be positive. To
+   * turn caching off, use {@link IndexSearcher#setQueryCache(QueryCache)} with {@code null}
+   * instead. {@code numberOfPartitions} must be a power of two and no greater than {@code maxSize},
+   * and {@code maxSize} and {@code maxRamBytesUsed} are divided evenly across partitions.
    *
    * <p>Also, clauses whose cost is {@code skipCacheFactor} times more than the cost of the
    * top-level query will not be cached in order to not slow down queries too much.
@@ -187,6 +190,14 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       float skipCacheFactor,
       int numberOfPartitions,
       CacheCleanUpParameters cacheCleanUpParameters) {
+    // A cache with maxSize=0 would build every entry and then evict it right away. If you don't
+    // want caching, turn the cache off instead.
+    if (maxSize <= 0) {
+      throw new IllegalArgumentException(
+          "maxSize must be positive, got "
+              + maxSize
+              + ". To disable query caching, use IndexSearcher#setQueryCache(null) instead.");
+    }
     if (numberOfPartitions <= 0 || Integer.bitCount(numberOfPartitions) != 1) {
       throw new IllegalArgumentException(
           "numberOfPartitions must be a positive power of two, got " + numberOfPartitions);
@@ -270,6 +281,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
    * average documents per leave of the index. This should guarantee that all leaves from the upper
    * {@link TieredMergePolicy tier} will be cached. Only clauses whose cost is at most 100x the cost
    * of the top-level query will be cached in order to not hurt latency too much because of caching.
+   * {@code maxSize} must be positive. To turn caching off, use {@link
+   * IndexSearcher#setQueryCache(QueryCache)} with {@code null} instead.
    */
   public LRUQueryCache(int maxSize, long maxRamBytesUsed) {
     this(maxSize, maxRamBytesUsed, new MinSegmentSizePredicate(10000), 10);
@@ -962,21 +975,32 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     }
 
     /**
-     * Drop one reference to {@code query}'s canonical instance. On the last reference (1 -&gt; 0)
-     * the query is removed and its query bytes are returned so the caller can subtract them from
-     * {@link #ramBytesUsed}; otherwise returns 0. Must be called under the write lock.
+     * Drops one reference to {@code query}. If that was the last one, the query is removed and we
+     * hand back its {@link QueryRef} so the caller can subtract its bytes from {@link
+     * #ramBytesUsed}. Otherwise we return null. We signal "last reference" with a non-null ref and
+     * not with the byte count, because an {@link Accountable} query can report 0 bytes. Call this
+     * under the write lock.
      */
-    private long releaseQuery(Query query) {
+    private QueryRef releaseQuery(Query query) {
       assert writeLock.isHeldByCurrentThread();
       QueryRef ref = uniqueQueries.get(query);
       if (ref == null) {
-        return 0;
+        return null;
       }
       if (--ref.refCount == 0) {
         uniqueQueries.remove(query);
-        return ref.queryBytes;
+        return ref;
       }
-      return 0;
+      return null;
+    }
+
+    /**
+     * How many bytes one (segment, query) entry costs: its key overhead, its slot in the cache map,
+     * and the cached doc-id set. Both {@code putIfAbsent} and {@code remove} use this, so the bytes
+     * we add and subtract always match up.
+     */
+    private static long entryBytes(long perEntryBytes, CacheAndCount cached) {
+      return perEntryBytes + HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
     }
 
     void setMaxSize(int maxSize) {
@@ -1058,7 +1082,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       // overhead. The query object is accounted separately, once per distinct query.
       long perEntryBytes = queryCacheKey.ramBytesUsed();
       IndexReader.CacheKey cacheKey = cacheHelper.getKey();
-      long cachedValueBytesUsed = HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
+      long entryBytes = entryBytes(perEntryBytes, cached);
 
       writeLock.lock();
       try {
@@ -1082,7 +1106,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
         // The query is accounted once per distinct query (on its first reference). The per-entry
         // overhead and the cached doc-id set are accounted per (segment, query) entry.
-        long entryBytes = perEntryBytes + cachedValueBytesUsed;
         QueryMetadata metadata = new QueryMetadata(canonical, perEntryBytes);
         uniqueCacheKeys.putIfAbsent(key, metadata);
         if (firstReference) {
@@ -1134,14 +1157,14 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
         // Per (segment, query) entry: the cached doc-id set plus this entry's overhead.
         long entryBytes = 0;
         if (cacheAndCount != null) {
-          entryBytes = perEntryBytes + HASHTABLE_RAM_BYTES_PER_ENTRY + cacheAndCount.ramBytesUsed();
+          entryBytes = entryBytes(perEntryBytes, cacheAndCount);
           onDocIdSetEviction(queryCacheKey.cacheKey, 1, entryBytes);
         }
 
         // Once per distinct query: reclaim the query bytes when its last entry goes.
-        long releasedQueryBytes = tracked ? releaseQuery(queryCacheKey.query) : 0;
-        if (releasedQueryBytes > 0) {
-          onQueryEviction(queryCacheKey, releasedQueryBytes);
+        QueryRef released = tracked ? releaseQuery(queryCacheKey.query) : null;
+        if (released != null) {
+          onQueryEviction(queryCacheKey, released.queryBytes);
         }
       } finally {
         writeLock.unlock();

@@ -2748,6 +2748,24 @@ public class TestLRUQueryCache extends LuceneTestCase {
     new LRUQueryCache(16, 10000, _ -> true, 1, 16, null);
   }
 
+  public void testNonPositiveMaxSizeIsRejected() throws IOException {
+    for (int maxSize : new int[] {0, -1, Integer.MIN_VALUE}) {
+      List<ThrowingRunnable> constructors =
+          List.of(
+              () -> new LRUQueryCache(maxSize, 10000),
+              () -> new LRUQueryCache(maxSize, 10000, _ -> true, 1),
+              () -> new LRUQueryCache(maxSize, 10000, _ -> true, 1, 1, null));
+      for (ThrowingRunnable constructor : constructors) {
+        IllegalArgumentException e = expectThrows(IllegalArgumentException.class, constructor);
+        assertTrue(e.getMessage(), e.getMessage().contains("maxSize must be positive"));
+        // the message should point people at the right way to turn caching off
+        assertTrue(e.getMessage(), e.getMessage().contains("setQueryCache(null)"));
+      }
+    }
+    // the smallest valid cache still works
+    new LRUQueryCache(1, 10000).close();
+  }
+
   public void testDefaultNumberOfPartitionsFitsMaxSize() {
     for (int maxSize : new int[] {1, 2, 3, 10, 15, 16, 17, 1000}) {
       LRUQueryCache cache = new LRUQueryCache(maxSize, 10000, _ -> true, 1);
@@ -3076,6 +3094,54 @@ public class TestLRUQueryCache extends LuceneTestCase {
       putEmpty(queryCache, a, h1);
       assertEquals(List.of(a, b, c, a), queryCache.queryCacheCalls);
       assertEquals(List.of(a, b), queryCache.queryEvictionCalls);
+
+      queryCache.assertLiveQueriesMatchCache();
+      queryCache.assertConsistent();
+      queryCache.close();
+    }
+  }
+
+  /** An Accountable query that reports 0 bytes, so its query bytes are 0. */
+  private static class ZeroRamAccountableQuery extends DummyQuery implements Accountable {
+    @Override
+    public long ramBytesUsed() {
+      return 0;
+    }
+  }
+
+  public void testOnQueryEvictionFiresForZeroRamQuery() throws IOException {
+    try (Directory dir = newDirectory();
+        IndexReader reader = multiSegmentIndex(dir, "red", 3)) {
+      // 1 partition with room for 2 entries, so the LRU eviction order is deterministic
+      QueryCallbackRecordingCache queryCache = new QueryCallbackRecordingCache(2, 1);
+      IndexReader.CacheHelper h0 = reader.leaves().get(0).reader().getCoreCacheHelper();
+      IndexReader.CacheHelper h1 = reader.leaves().get(1).reader().getCoreCacheHelper();
+      IndexReader.CacheHelper h2 = reader.leaves().get(2).reader().getCoreCacheHelper();
+      Query zero = new ZeroRamAccountableQuery();
+      Query b = new TermQuery(new Term("f", "b"));
+      Query c = new TermQuery(new Term("f", "c"));
+
+      putEmpty(queryCache, zero, h0);
+      putEmpty(queryCache, zero, h1);
+      assertEquals(List.of(zero), queryCache.queryCacheCalls);
+
+      // B evicts zero's entry on h0, but zero is still cached on h1
+      putEmpty(queryCache, b, h2);
+      assertEquals(List.of(), queryCache.queryEvictionCalls);
+
+      // C evicts zero's entry on h1, its last entry: onQueryEviction must fire even though the
+      // query reports 0 bytes
+      putEmpty(queryCache, c, h0);
+      assertEquals(List.of(zero), queryCache.queryEvictionCalls);
+
+      // Re-caching it fires onQueryCache again (and evicts B), and clearing it fires
+      // onQueryEviction again
+      putEmpty(queryCache, zero, h1);
+      assertEquals(List.of(zero, b, c, zero), queryCache.queryCacheCalls);
+      assertEquals(List.of(zero, b), queryCache.queryEvictionCalls);
+      queryCache.clearQuery(zero);
+      queryCache.cleanUp();
+      assertEquals(List.of(zero, b, zero), queryCache.queryEvictionCalls);
 
       queryCache.assertLiveQueriesMatchCache();
       queryCache.assertConsistent();
