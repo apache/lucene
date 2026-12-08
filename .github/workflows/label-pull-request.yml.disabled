@@ -1,3 +1,7 @@
+# DISABLED: this workflow is turned off by the ".disabled" file name suffix,
+# see https://github.com/apache/lucene/issues/17131
+# To re-enable, rename the file back to label-pull-request.yml
+#
 # This file defines the workflow for labeling pull requests with module tags based on the changed files in the PR.
 # It uses the `actions/labeler` GitHub Action to achieve the same.
 #

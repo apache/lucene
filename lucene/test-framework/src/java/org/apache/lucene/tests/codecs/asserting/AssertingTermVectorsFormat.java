@@ -26,6 +26,7 @@ import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.Fields;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.SegmentInfo;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.IOContext;
@@ -51,7 +52,7 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
       Directory directory, SegmentInfo segmentInfo, FieldInfos fieldInfos, IOContext context)
       throws IOException {
     return new AssertingTermVectorsReader(
-        delegate.vectorsReader(directory, segmentInfo, fieldInfos, context));
+        delegate.vectorsReader(directory, segmentInfo, fieldInfos, context), segmentInfo.maxDoc());
   }
 
   @Override
@@ -67,9 +68,11 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
 
   static class AssertingTermVectorsReader extends TermVectorsReader {
     private final TermVectorsReader in;
+    private final int maxDoc;
 
-    AssertingTermVectorsReader(TermVectorsReader in) {
+    AssertingTermVectorsReader(TermVectorsReader in, int maxDoc) {
       this.in = in;
+      this.maxDoc = maxDoc;
       // do a few simple checks on init
       assert toString() != null;
     }
@@ -81,6 +84,12 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
     }
 
     @Override
+    public void prefetch(int docID) throws IOException {
+      assert docID >= 0 && docID < maxDoc;
+      in.prefetch(docID);
+    }
+
+    @Override
     public Fields get(int doc) throws IOException {
       Fields fields = in.get(doc);
       return fields == null ? null : new AssertingLeafReader.AssertingFields(fields);
@@ -88,7 +97,7 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
 
     @Override
     public TermVectorsReader clone() {
-      return new AssertingTermVectorsReader(in.clone());
+      return new AssertingTermVectorsReader(in.clone(), maxDoc);
     }
 
     @Override
@@ -98,7 +107,7 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
 
     @Override
     public TermVectorsReader getMergeInstance() {
-      return new AssertingTermVectorsReader(in.getMergeInstance());
+      return new AssertingTermVectorsReader(in.getMergeInstance(), maxDoc);
     }
 
     @Override
@@ -196,6 +205,20 @@ public class AssertingTermVectorsFormat extends TermVectorsFormat {
       assert termStatus == Status.STARTED;
       in.addPosition(position, startOffset, endOffset, payload);
       --positionCount;
+    }
+
+    @Override
+    public int merge(MergeState mergeState) throws IOException {
+      // note that there's a direct concrete type check in Lucene90CompressingTermVectorsWriter
+      // that this will skip
+      assert docStatus == Status.UNDEFINED;
+      TermVectorsReader[] readers = mergeState.termVectorsReaders;
+      for (int i = 0; i < readers.length; i++) {
+        if (readers[i] != null && readers[i] instanceof AssertingTermVectorsReader == false) {
+          readers[i] = new AssertingTermVectorsReader(readers[i], mergeState.maxDocs[i]);
+        }
+      }
+      return in.merge(mergeState);
     }
 
     @Override
