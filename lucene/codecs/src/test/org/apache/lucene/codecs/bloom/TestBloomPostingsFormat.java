@@ -52,6 +52,8 @@ public class TestBloomPostingsFormat extends BasePostingsFormatTestCase {
             new IndexWriter(
                 directory,
                 newIndexWriterConfig()
+                    // Preserve document order for the doc ID and frequency assertions.
+                    .setMergePolicy(newLogMergePolicy())
                     .setCodec(
                         TestUtil.alwaysPostingsFormat(TestUtil.getDefaultPostingsFormat())))) {
       for (String text : new String[] {"alpha alpha", "bravo", "alpha"}) {
