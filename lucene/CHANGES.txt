@@ -569,6 +569,8 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
+* GITHUB#17137: Fix race condition in single-segment global ordinals join collection. (Ke Wei)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)

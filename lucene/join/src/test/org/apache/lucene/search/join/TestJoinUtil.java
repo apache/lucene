@@ -2341,6 +2341,65 @@ public class TestJoinUtil extends LuceneTestCase {
     }
   }
 
+  public void testGlobalOrdinalsJoinConcurrentDocCollection() throws Exception {
+    final int numValues = TestUtil.nextInt(random(), 32, 64);
+    final int occurrences = TestUtil.nextInt(random(), 128, 256);
+    try (Directory dir = newDirectory()) {
+      try (IndexWriter w =
+          new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(newLogMergePolicy()))) {
+        for (int i = 0; i < numValues * occurrences; i++) {
+          Document doc = new Document();
+          doc.add(new SortedDocValuesField("join", new BytesRef(Integer.toString(i % numValues))));
+          doc.add(new StringField("type", "from", Field.Store.NO));
+          w.addDocument(doc);
+        }
+        for (int value = 0; value < numValues; value++) {
+          Document doc = new Document();
+          doc.add(new SortedDocValuesField("join", new BytesRef(Integer.toString(value))));
+          doc.add(new StringField("type", "to", Field.Store.NO));
+          w.addDocument(doc);
+        }
+        w.forceMerge(1);
+
+        ExecutorService executor =
+            Executors.newFixedThreadPool(4, new NamedThreadFactory("TestJoinUtil"));
+        try (DirectoryReader reader = DirectoryReader.open(w)) {
+          assertEquals(1, reader.leaves().size());
+          IndexSearcher searcher =
+              new IndexSearcher(reader, executor) {
+                @Override
+                protected LeafSlice[] slices(List<LeafReaderContext> leaves) {
+                  return IndexSearcher.slices(leaves, 1024, 1, true);
+                }
+              };
+          assertEquals(5, searcher.getSlices().length);
+          Query fromQuery = new ConstantScoreQuery(new TermQuery(new Term("type", "from")));
+          Query toQuery = new TermQuery(new Term("type", "to"));
+          for (ScoreMode scoreMode : ScoreMode.values()) {
+            Query joinQuery =
+                JoinUtil.createJoinQuery(
+                    "join",
+                    fromQuery,
+                    toQuery,
+                    searcher,
+                    scoreMode,
+                    null,
+                    occurrences,
+                    occurrences);
+            TopDocs hits = searcher.search(joinQuery, numValues);
+            assertEquals(numValues, hits.totalHits.value());
+            float expectedScore = scoreMode == ScoreMode.Total ? occurrences : 1f;
+            for (ScoreDoc hit : hits.scoreDocs) {
+              assertEquals(expectedScore, hit.score, 0f);
+            }
+          }
+        } finally {
+          TestUtil.shutdownExecutorService(executor);
+        }
+      }
+    }
+  }
+
   public void testTermsJoinConcurrentScorePrecision() throws Exception {
     final float score = 0.1f;
     // 13 equal scores show premature rounding: converting each slice's partial sum
