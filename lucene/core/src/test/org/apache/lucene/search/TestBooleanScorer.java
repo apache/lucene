@@ -16,6 +16,7 @@
  */
 package org.apache.lucene.search;
 
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.not;
 
@@ -817,6 +818,145 @@ public class TestBooleanScorer extends LuceneTestCase {
     w.close();
     reader.close();
     dir.close();
+  }
+
+  /** Prohibited phrases are expensive to verify, so Scorer should avoid eager evaluation */
+  public void testProhibitedPhraseStrategy() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    for (int i = 0; i < 200; i++) {
+      Document doc = new Document();
+      if (i == 1) {
+        doc.add(new StringField("tag", "rare", Store.NO));
+      }
+      String text = i % 100 == 0 ? "quick brown fox" : "fox quick brown";
+      doc.add(new TextField("text", text, Store.NO));
+      w.addDocument(doc);
+    }
+    w.forceMerge(1);
+    IndexReader reader = w.getReader();
+    w.close();
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(null);
+    LeafReaderContext ctx = reader.leaves().getFirst();
+
+    CountingTwoPhaseQuery prohibited =
+        new CountingTwoPhaseQuery(new PhraseQuery("text", "quick", "brown", "fox"));
+    Query query =
+        new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("tag", "rare")), Occur.FILTER)
+            .add(prohibited, Occur.MUST_NOT)
+            .build();
+    Weight weight = searcher.createWeight(searcher.rewrite(query), ScoreMode.COMPLETE, 1);
+    BulkScorer scorer = ((BooleanScorerSupplier) weight.scorerSupplier(ctx)).booleanScorer();
+    assertThat(scorer, instanceOf(ReqExclBulkScorer.class));
+    var collector =
+        new LeafCollector() {
+          private int count;
+
+          @Override
+          public void setScorer(Scorable scorer) {}
+
+          @Override
+          public void collect(int doc) {
+            ++count;
+          }
+        };
+    scorer.score(collector, null, 0, DocIdSetIterator.NO_MORE_DOCS);
+
+    assertEquals(1, collector.count);
+    assertEquals(0, prohibited.intoBitSetCalls);
+    assertThat(prohibited.matchesCalls, greaterThan(0));
+
+    reader.close();
+    dir.close();
+  }
+
+  /**
+   * Wraps a query which exposes a {@link TwoPhaseIterator} and instruments how that iterator is
+   * consumed.
+   */
+  private static class CountingTwoPhaseQuery extends Query {
+    private final Query delegate;
+    int matchesCalls;
+    int intoBitSetCalls;
+
+    CountingTwoPhaseQuery(Query delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public Weight createWeight(IndexSearcher searcher, ScoreMode scoreMode, float boost)
+        throws IOException {
+      Weight inner = delegate.createWeight(searcher, scoreMode, boost);
+      return new FilterWeight(this, inner) {
+        @Override
+        public ScorerSupplier scorerSupplier(LeafReaderContext context) throws IOException {
+          ScorerSupplier innerSS = inner.scorerSupplier(context);
+          if (innerSS == null) {
+            return null;
+          }
+          return new ScorerSupplier() {
+            @Override
+            public Scorer get(long leadCost) throws IOException {
+              TwoPhaseIterator innerTwoPhase = innerSS.get(leadCost).twoPhaseIterator();
+              assertNotNull("expected a two-phase scorer", innerTwoPhase);
+              TwoPhaseIterator counting =
+                  new TwoPhaseIterator(innerTwoPhase.approximation()) {
+                    @Override
+                    public boolean matches() throws IOException {
+                      ++matchesCalls;
+                      return innerTwoPhase.matches();
+                    }
+
+                    @Override
+                    public float matchCost() {
+                      return innerTwoPhase.matchCost();
+                    }
+
+                    @Override
+                    public int docIDRunEnd() throws IOException {
+                      return innerTwoPhase.docIDRunEnd();
+                    }
+
+                    @Override
+                    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset)
+                        throws IOException {
+                      ++intoBitSetCalls;
+                      innerTwoPhase.intoBitSet(upTo, bitSet, offset);
+                    }
+                  };
+              return new ConstantScoreScorer(0f, scoreMode, counting);
+            }
+
+            @Override
+            public long cost() throws IOException {
+              return innerSS.cost();
+            }
+          };
+        }
+      };
+    }
+
+    @Override
+    public void visit(QueryVisitor visitor) {
+      delegate.visit(visitor);
+    }
+
+    @Override
+    public String toString(String field) {
+      return "CountingTwoPhase(" + delegate.toString(field) + ")";
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+      return this == obj;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
+    }
   }
 
   public void testSparseClauseOptimization() throws IOException {
