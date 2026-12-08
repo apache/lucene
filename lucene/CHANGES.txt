@@ -33,6 +33,8 @@ Bug Fixes
 ---------------------
 (No changes)
 
+* GITHUB#16952: Use leaf maxDoc as the upper bound for bulk scoring. (Ke Wei)
+
 Other
 ---------------------
 (No changes)
