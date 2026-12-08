@@ -87,12 +87,14 @@ class MultiTermIntervalsSource extends IntervalsSource {
     TermsEnum te = automaton.getTermsEnum(terms);
     int count = 0;
     while (te.next() != null) {
+      // count every expanded term, not just those present in the document, so that
+      // the limit (and the work done here) is consistent with intervals()
+      if (++count > maxExpansions) {
+        throw tooManyTerms();
+      }
       MatchesIterator mi = TermIntervalsSource.matches(te, doc, field);
       if (mi != null) {
         subMatches.add(mi);
-        if (count++ > maxExpansions) {
-          throw tooManyTerms();
-        }
       }
     }
     MatchesIterator mi = MatchesUtils.disjunction(subMatches);
