@@ -208,6 +208,39 @@ abstract class TermsHashPerField implements Comparable<TermsHashPerField> {
     }
   }
 
+  /**
+   * Starts a column-oriented pass over this field ({@link #addAndGetTermID}, {@link #addByTermID}):
+   * values are recorded without a per-document field, so no next per-field (term vectors) is called
+   * and no token attributes apply.
+   */
+  void startColumn() {
+    doNextCall = false;
+  }
+
+  /**
+   * Column-oriented entry point: records {@code termBytes} for {@code docID} like {@link
+   * #add(BytesRef, int)} and returns its term ID, which stays valid until this field is flushed, so
+   * later occurrences can be recorded with {@link #addByTermID} without hashing the bytes again.
+   */
+  int addAndGetTermID(BytesRef termBytes, final int docID) throws IOException {
+    assert doNextCall == false : "column-oriented inversion does not support term vectors";
+    assert assertDocId(docID);
+    int termID = bytesHash.add(termBytes);
+    if (termID >= 0) {
+      initStreamSlices(termID, docID);
+      return termID;
+    }
+    return positionStreamSlice(termID, docID);
+  }
+
+  /** Records the term {@code termID}, returned by {@link #addAndGetTermID}, for {@code docID}. */
+  void addByTermID(int termID, final int docID) throws IOException {
+    assert doNextCall == false : "column-oriented inversion does not support term vectors";
+    assert termID >= 0 && termID < bytesHash.size() : "unknown termID " + termID;
+    assert assertDocId(docID);
+    positionStreamSlice(-termID - 1, docID);
+  }
+
   private int positionStreamSlice(int termID, final int docID) throws IOException {
     termID = (-termID) - 1;
     int intStart = postingsArray.addressOffset[termID];

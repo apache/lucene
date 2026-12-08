@@ -884,4 +884,49 @@ public class ColumnBatchTestUtil {
       };
     }
   }
+
+  /** Sparse {@link DictionaryColumn} whose tuple cursor throws after {@code throwAt} calls. */
+  public static class ThrowingDictionaryColumn extends DictionaryColumn {
+    private final int[] docIds;
+    private final int[] ords;
+    private final int throwAt;
+    private final RuntimeException exception;
+
+    public ThrowingDictionaryColumn(
+        String name,
+        IndexableFieldType fieldType,
+        List<BytesRef> dictionary,
+        int[] docIds,
+        int[] ords,
+        int throwAt,
+        RuntimeException exception) {
+      super(name, fieldType, Density.SPARSE, dictionary);
+      assert docIds.length == ords.length;
+      this.docIds = docIds;
+      this.ords = ords;
+      this.throwAt = throwAt;
+      this.exception = exception;
+    }
+
+    @Override
+    public OrdinalsTupleCursor tuples() {
+      return new OrdinalsTupleCursor() {
+        int pos = -1;
+
+        @Override
+        public int nextDoc() {
+          pos++;
+          if (pos == throwAt) {
+            throw exception;
+          }
+          return pos < docIds.length ? docIds[pos] : DocIdSetIterator.NO_MORE_DOCS;
+        }
+
+        @Override
+        public int ordValue() {
+          return ords[pos];
+        }
+      };
+    }
+  }
 }

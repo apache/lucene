@@ -30,6 +30,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
+import org.apache.lucene.analysis.tokenattributes.PositionIncrementAttribute;
+import org.apache.lucene.analysis.tokenattributes.TermFrequencyAttribute;
+import org.apache.lucene.analysis.tokenattributes.TermToBytesRefAttribute;
 import org.apache.lucene.codecs.DocValuesConsumer;
 import org.apache.lucene.codecs.DocValuesFormat;
 import org.apache.lucene.codecs.KnnFieldVectorsWriter;
@@ -61,6 +64,7 @@ import org.apache.lucene.document.column.TokenStreamColumn;
 import org.apache.lucene.document.column.ValidatingVectorValuesCursor;
 import org.apache.lucene.document.column.VectorColumn;
 import org.apache.lucene.document.column.VectorValuesCursor;
+import org.apache.lucene.internal.hppc.IntArrayList;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
@@ -864,6 +868,12 @@ final class IndexingChain implements Accountable {
         originalIdx++;
         continue;
       }
+      PerField columnPf = docFields[originalIdx];
+      if (invertsByColumn(column, fieldType, columnPf)) {
+        invertColumn(baseDocID, numDocs, column, columnPf);
+        originalIdx++;
+        continue;
+      }
       if (numRowCols >= adapters.length) {
         adapters = ArrayUtil.grow(adapters, numRowCols + 1);
         heads = ArrayUtil.grow(heads, numRowCols + 1);
@@ -881,6 +891,9 @@ final class IndexingChain implements Accountable {
       }
       numRowCols++;
       originalIdx++;
+    }
+    if (numRowCols == 0) {
+      return; // every indexed column was inverted column by column
     }
 
     // Row-dense outer loop: frame every doc in [0, numDocs). Column cursors stay sparse, but the
@@ -957,6 +970,193 @@ final class IndexingChain implements Accountable {
                 + ")");
       }
     }
+  }
+
+  /**
+   * Whether {@code column} is inverted column by column ({@link #invertColumn}) instead of in the
+   * row-oriented pass: an untokenized, DOCS-only field without norms, stored values or term
+   * vectors, given as a {@link DictionaryColumn} or a {@link BinaryColumn}. Such a field needs no
+   * per-document state (no norms, no positions, no term vectors), so its postings can be fed
+   * directly.
+   */
+  private static boolean invertsByColumn(Column column, IndexableFieldType fieldType, PerField pf) {
+    final boolean termsOrAnalyzedDictionary =
+        fieldType.tokenized()
+            ? column instanceof DictionaryColumn && pf.analyzer != null
+            : column instanceof DictionaryColumn || column instanceof BinaryColumn;
+    return termsOrAnalyzedDictionary
+        && fieldType.indexOptions() == IndexOptions.DOCS
+        && fieldType.omitNorms()
+        && fieldType.stored() == false
+        && fieldType.storeTermVectors() == false
+        && pf.fieldInfo.omitsNorms()
+        && pf.fieldInfo.hasTermVectors() == false
+        && pf.fieldInfo.isTermDocField() == false;
+  }
+
+  /**
+   * Inverts one column straight into its field's postings. A {@link DictionaryColumn} hashes (or,
+   * when tokenized, analyzes) each dictionary entry at most once per batch, and records every later
+   * occurrence by term ID; a {@link BinaryColumn} records each value. Postings are identical to the
+   * row-oriented pass's.
+   */
+  private void invertColumn(int baseDocID, int numDocs, Column column, PerField pf)
+      throws IOException {
+    pf.invertState.reset();
+    pf.invertState.setAttributeSource(null);
+    pf.termsHashPerField.startColumn();
+    if (column instanceof DictionaryColumn dictCol) {
+      invertDictionary(baseDocID, numDocs, dictCol, pf);
+    } else {
+      invertBinary(baseDocID, numDocs, (BinaryColumn) column, pf);
+    }
+  }
+
+  private void invertDictionary(int baseDocID, int numDocs, DictionaryColumn column, PerField pf)
+      throws IOException {
+    final List<BytesRef> dict = column.dictionary();
+    final boolean analyzed = column.fieldType().tokenized();
+    final FreqProxTermsWriterPerField postings = (FreqProxTermsWriterPerField) pf.termsHashPerField;
+    postings.startDictionary(dict, analyzed);
+    final OrdinalsTupleCursor cursor = column.tuples();
+    int prev = 0;
+    int batchDocID;
+    while ((batchDocID = cursor.nextDoc()) != DocIdSetIterator.NO_MORE_DOCS) {
+      prev = checkColumnDoc(column, batchDocID, prev, numDocs);
+      final int ord = cursor.ordValue();
+      if (ord < 0 || ord >= dict.size()) {
+        throw new IllegalArgumentException(
+            "DictionaryColumn \"" + column.name() + "\" returned out-of-range ordinal " + ord);
+      }
+      final int docID = baseDocID + batchDocID;
+      if (analyzed) {
+        final int[] tokens = postings.tokenTermIDs(ord);
+        if (tokens == null) {
+          postings.setTokenTermIDs(ord, analyzeEntry(pf, dict.get(ord), docID));
+        } else {
+          for (int termID : tokens) {
+            addKnownTerm(pf, termID, docID);
+          }
+        }
+      } else {
+        addOrd(pf, postings, ord, docID);
+      }
+    }
+  }
+
+  private void invertBinary(int baseDocID, int numDocs, BinaryColumn column, PerField pf)
+      throws IOException {
+    final ObjectTupleCursor<BytesRef> cursor = column.tuples();
+    int prev = 0;
+    int batchDocID;
+    while ((batchDocID = cursor.nextDoc()) != DocIdSetIterator.NO_MORE_DOCS) {
+      prev = checkColumnDoc(column, batchDocID, prev, numDocs);
+      final BytesRef value = cursor.value();
+      if (value == null) {
+        throw new IllegalArgumentException(
+            "BinaryColumn \"" + column.name() + "\" returned a null value");
+      }
+      addTerm(pf, value, baseDocID + batchDocID);
+    }
+  }
+
+  /**
+   * Adds {@code term} to {@code pf}'s postings for {@code docID} and returns its term ID. Like the
+   * row-oriented pass, only a failure while writing into the terms hash aborts the writer: an
+   * immense term is rejected with an {@link IllegalArgumentException}, and errors from column
+   * cursors or the analyzer just fail the batch.
+   */
+  private int addTerm(PerField pf, BytesRef term, int docID) throws IOException {
+    try {
+      return pf.termsHashPerField.addAndGetTermID(term, docID);
+    } catch (MaxBytesLengthExceededException e) {
+      throw immenseTerm(pf, e);
+    } catch (Throwable th) {
+      onAbortingException(th);
+      throw th;
+    }
+  }
+
+  /**
+   * Records keyword dictionary entry {@code ord} for {@code docID} through the field's ord map;
+   * handles failures like {@link #addTerm}.
+   */
+  private void addOrd(PerField pf, FreqProxTermsWriterPerField postings, int ord, int docID)
+      throws IOException {
+    try {
+      postings.addByOrd(ord, docID);
+    } catch (MaxBytesLengthExceededException e) {
+      throw immenseTerm(pf, e);
+    } catch (Throwable th) {
+      onAbortingException(th);
+      throw th;
+    }
+  }
+
+  private static IllegalArgumentException immenseTerm(
+      PerField pf, MaxBytesLengthExceededException e) {
+    return new IllegalArgumentException(
+        "Document contains at least one immense term in field=\""
+            + pf.fieldInfo.name
+            + "\" (whose UTF8 encoding is longer than the max length "
+            + IndexWriter.MAX_TERM_LENGTH
+            + ")",
+        e);
+  }
+
+  /**
+   * Records a term ID returned by {@link #addTerm} for {@code docID}; a failure aborts the writer.
+   */
+  private void addKnownTerm(PerField pf, int termID, int docID) throws IOException {
+    try {
+      pf.termsHashPerField.addByTermID(termID, docID);
+    } catch (Throwable th) {
+      onAbortingException(th);
+      throw th;
+    }
+  }
+
+  /**
+   * Analyzes one dictionary entry of a DOCS-only field, records its tokens for {@code docID} and
+   * returns their term IDs, so other documents with the same entry reuse them without analysis.
+   * Applies the row-oriented pass's token checks that matter without positions or offsets.
+   */
+  private int[] analyzeEntry(PerField pf, BytesRef value, int docID) throws IOException {
+    final IntArrayList termIDs = new IntArrayList();
+    try (TokenStream stream = pf.analyzer.tokenStream(pf.fieldInfo.name, value.utf8ToString())) {
+      final TermToBytesRefAttribute termAtt = stream.getAttribute(TermToBytesRefAttribute.class);
+      final TermFrequencyAttribute freqAtt = stream.addAttribute(TermFrequencyAttribute.class);
+      final PositionIncrementAttribute posIncrAtt =
+          stream.addAttribute(PositionIncrementAttribute.class);
+      stream.reset();
+      boolean first = true;
+      while (stream.incrementToken()) {
+        final int posIncr = posIncrAtt.getPositionIncrement();
+        if (posIncr < 0 || (first && posIncr == 0)) {
+          throw new IllegalArgumentException(
+              "invalid position increment " + posIncr + " for field '" + pf.fieldInfo.name + "'");
+        }
+        if (freqAtt.getTermFrequency() != 1) {
+          throw new IllegalStateException(
+              "field \""
+                  + pf.fieldInfo.name
+                  + "\": must index term freq while using custom TermFrequencyAttribute");
+        }
+        first = false;
+        termIDs.add(addTerm(pf, termAtt.getBytesRef(), docID));
+      }
+      stream.end();
+    }
+    return termIDs.toArray();
+  }
+
+  private static int checkColumnDoc(Column column, int batchDocID, int prev, int numDocs) {
+    ColumnValidation.checkDocID(column, batchDocID, numDocs);
+    if (batchDocID < prev) {
+      throw new IllegalArgumentException(
+          "Column \"" + column.name() + "\" returned out-of-order batch doc-id " + batchDocID);
+    }
+    return batchDocID;
   }
 
   private static void processLongColumn(
