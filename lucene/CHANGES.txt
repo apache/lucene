@@ -585,6 +585,10 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
+* GITHUB#13680: ComplexPhraseQueryParser no longer turns analyzed text inside a phrase into
+  alternatives: "wi-fi rout*" matched "fi router", and since GITHUB#16443 also "new york cit*"
+  matched "york city". Multi-word synonyms inside a phrase work too. (Adrian Antal)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
