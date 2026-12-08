@@ -55,6 +55,7 @@ import org.apache.lucene.index.FreqAndNormBuffer;
 import org.apache.lucene.index.Impacts;
 import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.IndexOptions;
+import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentInfo;
@@ -84,7 +85,6 @@ import org.apache.lucene.util.UnicodeUtil;
 import org.apache.lucene.util.Version;
 import org.apache.lucene.util.automaton.Automaton;
 import org.apache.lucene.util.automaton.CompiledAutomaton;
-import org.apache.lucene.util.automaton.Operations;
 
 /** Helper class extracted from BasePostingsFormatTestCase to exercise a postings format. */
 public class RandomPostingsTester {
@@ -825,7 +825,7 @@ public class RandomPostingsTester {
           }
 
           @Override
-          public void checkIntegrity() throws IOException {}
+          public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {}
         };
     FieldsConsumer consumer = codec.postingsFormat().fieldsConsumer(writeState);
     boolean success = false;
@@ -1267,7 +1267,7 @@ public class RandomPostingsTester {
         long norm = docToNorm.applyAsLong(doc);
         int idx =
             Collections.binarySearch(
-                impactsCopy, new Impact(freq, norm), Comparator.comparing(i -> i.freq));
+                impactsCopy, new Impact(freq, norm), Comparator.comparingInt(i -> i.freq));
         if (idx < 0) {
           idx = -1 - idx;
         }
@@ -1355,7 +1355,7 @@ public class RandomPostingsTester {
         long norm = docToNorm.applyAsLong(doc);
         int idx =
             Collections.binarySearch(
-                impactsCopy, new Impact(freq, norm), Comparator.comparing(i -> i.freq));
+                impactsCopy, new Impact(freq, norm), Comparator.comparingInt(i -> i.freq));
         if (idx < 0) {
           idx = -1 - idx;
         }
@@ -1627,7 +1627,7 @@ public class RandomPostingsTester {
         termsEnum.seekExact(fieldAndTerm.term, termState);
       }
 
-      // check we really seeked to the right place
+      // check we really seek()ed to the right place
       assertEquals(fieldAndTerm.term, termsEnum.term());
 
       long termOrd;
@@ -1702,8 +1702,7 @@ public class RandomPostingsTester {
     // Test Terms.intersect:
     for (String field : fields.keySet()) {
       while (true) {
-        Automaton a = AutomatonTestUtil.randomAutomaton(random);
-        a = Operations.determinize(a, Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+        Automaton a = AutomatonTestUtil.randomDeterminizedAutomaton(random);
         CompiledAutomaton ca = new CompiledAutomaton(a, false, true, false);
         if (ca.type != CompiledAutomaton.AUTOMATON_TYPE.NORMAL) {
           // Keep retrying until we get an A that will really "use" the PF's intersect code:

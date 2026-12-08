@@ -67,12 +67,7 @@ class MultiTermIntervalsSource extends IntervalsSource {
     while ((term = te.next()) != null) {
       subSources.add(TermIntervalsSource.intervals(term, te));
       if (++count > maxExpansions) {
-        throw new IllegalStateException(
-            "Automaton ["
-                + this.pattern
-                + "] expanded to too many terms (limit "
-                + maxExpansions
-                + ")");
+        throw tooManyTerms();
       }
     }
     if (subSources.size() == 0) {
@@ -90,16 +85,16 @@ class MultiTermIntervalsSource extends IntervalsSource {
     }
     List<MatchesIterator> subMatches = new ArrayList<>();
     TermsEnum te = automaton.getTermsEnum(terms);
-    BytesRef term;
     int count = 0;
-    while ((term = te.next()) != null) {
+    while (te.next() != null) {
+      // count every expanded term, not just those present in the document, so that
+      // the limit (and the work done here) is consistent with intervals()
+      if (++count > maxExpansions) {
+        throw tooManyTerms();
+      }
       MatchesIterator mi = TermIntervalsSource.matches(te, doc, field);
       if (mi != null) {
         subMatches.add(mi);
-        if (count++ > maxExpansions) {
-          throw new IllegalStateException(
-              "Automaton " + term + " expanded to too many terms (limit " + maxExpansions + ")");
-        }
       }
     }
     MatchesIterator mi = MatchesUtils.disjunction(subMatches);
@@ -154,6 +149,11 @@ class MultiTermIntervalsSource extends IntervalsSource {
     };
   }
 
+  private IndexSearcher.TooManyClauses tooManyTerms() {
+    return new IndexSearcher.TooManyClauses(
+        "Automaton [" + pattern + "] expanded to too many terms (limit " + maxExpansions + ")");
+  }
+
   @Override
   public void visit(String field, QueryVisitor visitor) {
     automaton.visit(visitor, new IntervalQuery(field, this), field);
@@ -161,6 +161,11 @@ class MultiTermIntervalsSource extends IntervalsSource {
 
   @Override
   public int minExtent() {
+    return 1;
+  }
+
+  @Override
+  public int maxExtent() {
     return 1;
   }
 

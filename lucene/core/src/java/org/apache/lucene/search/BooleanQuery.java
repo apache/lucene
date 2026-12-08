@@ -28,14 +28,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Predicate;
 import org.apache.lucene.index.TermStates;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.Similarity;
 
 /**
  * A Query that matches documents matching boolean combinations of other queries, e.g. {@link
- * TermQuery}s, {@link PhraseQuery}s or other BooleanQuerys.
+ * TermQuery}s, {@link PhraseQuery}s or other BooleanQuery instances.
  */
 public class BooleanQuery extends Query implements Iterable<BooleanClause> {
 
@@ -78,7 +77,7 @@ public class BooleanQuery extends Query implements Iterable<BooleanClause> {
       // circuit in case a single query holds more than numClauses
       //
       // NOTE: this is not just an early check for optimization -- it's
-      // neccessary to prevent run-away 'rewriting' of bad queries from
+      // necessary to prevent run-away 'rewriting' of bad queries from
       // creating BQ objects that might eat up all the Heap.
       if (clauses.size() >= IndexSearcher.maxClauseCount) {
         throw new IndexSearcher.TooManyClauses();
@@ -365,9 +364,20 @@ public class BooleanQuery extends Query implements Iterable<BooleanClause> {
     // Check whether some clauses are both required and excluded
     final Collection<Query> mustNotClauses = clauseSets.get(Occur.MUST_NOT);
     if (!mustNotClauses.isEmpty()) {
-      final Predicate<Query> p = clauseSets.get(Occur.MUST)::contains;
-      if (mustNotClauses.stream().anyMatch(p.or(clauseSets.get(Occur.FILTER)::contains))) {
-        return new MatchNoDocsQuery("FILTER or MUST clause also in MUST_NOT");
+      if (mustNotClauses.stream().anyMatch(clauseSets.get(Occur.FILTER)::contains)) {
+        return new MatchNoDocsQuery("FILTER clause also in MUST_NOT");
+      }
+      for (Query q : clauseSets.get(Occur.MUST)) {
+        Query unwrapped = q;
+        if (q instanceof BoostQuery boostQuery) {
+          unwrapped = boostQuery.getQuery();
+        }
+        if (unwrapped instanceof ConstantScoreQuery csq) {
+          unwrapped = csq.getQuery();
+        }
+        if (mustNotClauses.contains(unwrapped)) {
+          return new MatchNoDocsQuery("MUST clause also in MUST_NOT");
+        }
       }
       if (mustNotClauses.contains(MatchAllDocsQuery.INSTANCE)) {
         return new MatchNoDocsQuery("MUST_NOT clause is MatchAllDocsQuery");

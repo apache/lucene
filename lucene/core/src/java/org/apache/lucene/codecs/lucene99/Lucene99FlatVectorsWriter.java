@@ -23,17 +23,25 @@ import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.lucene.codecs.CodecUtil;
+import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.KnnVectorsWriter;
 import org.apache.lucene.codecs.hnsw.FlatFieldVectorsWriter;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.hnsw.FlatVectorsWriter;
+import org.apache.lucene.codecs.lucene95.HasIndexSlice;
+import org.apache.lucene.codecs.lucene95.OffHeapByteVectorValues;
+import org.apache.lucene.codecs.lucene95.OffHeapFloat16VectorValues;
+import org.apache.lucene.codecs.lucene95.OffHeapFloatVectorValues;
 import org.apache.lucene.codecs.lucene95.OrdToDocDISIReaderConfiguration;
+import org.apache.lucene.document.column.VectorValuesCursor;
 import org.apache.lucene.index.ByteVectorValues;
 import org.apache.lucene.index.DocsWithFieldSet;
 import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.Float16VectorValues;
 import org.apache.lucene.index.FloatVectorValues;
 import org.apache.lucene.index.IndexFileNames;
 import org.apache.lucene.index.KnnVectorValues;
@@ -41,8 +49,12 @@ import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.SegmentWriteState;
 import org.apache.lucene.index.Sorter;
 import org.apache.lucene.index.VectorEncoding;
+import org.apache.lucene.store.FileDataHint;
+import org.apache.lucene.store.FileTypeHint;
+import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.IOFunction;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.RamUsageEstimator;
 
@@ -58,14 +70,48 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
 
   private final SegmentWriteState segmentWriteState;
   private final IndexOutput meta, vectorData;
+  private final IOFunction<FieldInfo, FlatFieldVectorsWriter<?>> fieldWriterFactory;
 
-  private final List<FieldWriter<?>> fields = new ArrayList<>();
+  private record FieldData(FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo) {}
+
+  private final List<FieldData> fields = new ArrayList<>();
   private boolean finished;
 
+  /**
+   * Constructs a writer that uses the default factory to build per-field vector storage. This
+   * default factory creates instances of {@link FlatFieldVectorsWriter} that store vector data as a
+   * List of on-heap arrays, one per-vector (see {@code DefaultFieldWriter}).
+   *
+   * @param state the segment write state
+   * @param scorer the flat vectors scorer used to score vectors at index-build time
+   */
   public Lucene99FlatVectorsWriter(SegmentWriteState state, FlatVectorsScorer scorer)
+      throws IOException {
+    this(state, scorer, DefaultFieldWriter::create);
+  }
+
+  /**
+   * Constructs a writer that uses the supplied {@code strategyFactory} to build per-field vector
+   * storage. The factory is consulted on every {@link #addField(FieldInfo)} call and returns a
+   * user-defined {@link FlatFieldVectorsWriter}.
+   *
+   * <p>Note: the strategy is only consulted during indexing (i.e. via {@link #addField(FieldInfo)}
+   * and the subsequent {@link #flush}). Merges write directly to the new segment via {@link
+   * #mergeOneFlatVectorField} and do not go through the strategy.
+   *
+   * @param state the segment write state
+   * @param scorer the flat vectors scorer used to score vectors at index-build time
+   * @param strategyFactory the per-field storage factory; receives the {@link FieldInfo} for the
+   *     field being added and returns the {@link FlatFieldVectorsWriter} that will back it
+   */
+  public Lucene99FlatVectorsWriter(
+      SegmentWriteState state,
+      FlatVectorsScorer scorer,
+      IOFunction<FieldInfo, FlatFieldVectorsWriter<?>> strategyFactory)
       throws IOException {
     super(scorer);
     segmentWriteState = state;
+    fieldWriterFactory = strategyFactory;
     String metaFileName =
         IndexFileNames.segmentFileName(
             state.segmentInfo.name, state.segmentSuffix, Lucene99FlatVectorsFormat.META_EXTENSION);
@@ -78,7 +124,10 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
 
     try {
       meta = state.directory.createOutput(metaFileName, state.context);
-      vectorData = state.directory.createOutput(vectorDataFileName, state.context);
+      // how these are read is up to whoever wraps this format
+      vectorData =
+          state.directory.createOutput(
+              vectorDataFileName, state.context.union(FileTypeHint.DATA, FileDataHint.KNN_VECTORS));
 
       CodecUtil.writeIndexHeader(
           meta,
@@ -100,20 +149,20 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
 
   @Override
   public FlatFieldVectorsWriter<?> addField(FieldInfo fieldInfo) throws IOException {
-    FieldWriter<?> newField = FieldWriter.create(fieldInfo);
-    fields.add(newField);
-    return newField;
+    var newFieldWriter = fieldWriterFactory.apply(fieldInfo);
+    fields.add(new FieldData(newFieldWriter, fieldInfo));
+    return newFieldWriter;
   }
 
   @Override
   public void flush(int maxDoc, Sorter.DocMap sortMap) throws IOException {
-    for (FieldWriter<?> field : fields) {
+    for (var field : fields) {
       if (sortMap == null) {
-        writeField(field, maxDoc);
+        writeField(field.fieldWriter(), field.fieldInfo(), maxDoc);
       } else {
-        writeSortingField(field, maxDoc, sortMap);
+        writeSortingField(field.fieldWriter(), field.fieldInfo(), maxDoc, sortMap);
       }
-      field.finish();
+      field.fieldWriter().finish();
     }
   }
 
@@ -136,83 +185,121 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
   @Override
   public long ramBytesUsed() {
     long total = SHALLOW_RAM_BYTES_USED;
-    for (FieldWriter<?> field : fields) {
-      total += field.ramBytesUsed();
+    for (var field : fields) {
+      total += field.fieldWriter().ramBytesUsed();
     }
     return total;
   }
 
-  private static long alignOutput(IndexOutput output, VectorEncoding encoding) throws IOException {
-    return output.alignFilePointer(
-        switch (encoding) {
-          case BYTE -> Float.BYTES;
-          case FLOAT32 -> 64; // optimal alignment for Arm Neoverse machines.
-        });
+  /**
+   * Page-aligns vector data for every encoding, so a vector whose size divides 4 KB or is a
+   * multiple of it (e.g. 1024-dim float32, 1024- or 4096-dim float16, 1024-dim byte) never
+   * straddles a page boundary and a rescoring read touches no extra page. Also a multiple of the
+   * 64-byte alignment that is optimal for Arm Neoverse machines.
+   */
+  private static long alignOutput(IndexOutput output) throws IOException {
+    return output.alignFilePointer(4096);
   }
 
-  private void writeField(FieldWriter<?> fieldData, int maxDoc) throws IOException {
+  private void writeField(FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo, int maxDoc)
+      throws IOException {
     // write vector values
-    VectorEncoding encoding = fieldData.fieldInfo.getVectorEncoding();
-    long vectorDataOffset = alignOutput(vectorData, encoding);
+    VectorEncoding encoding = fieldInfo.getVectorEncoding();
+    long vectorDataOffset = alignOutput(vectorData);
     switch (encoding) {
-      case BYTE -> writeByteVectors(fieldData);
-      case FLOAT32 -> writeFloat32Vectors(fieldData);
+      case BYTE -> writeByteVectors(fieldWriter);
+      case FLOAT16 -> writeFloat16Vectors(fieldWriter, fieldInfo);
+      case FLOAT32 -> writeFloat32Vectors(fieldWriter, fieldInfo);
     }
     long vectorDataLength = vectorData.getFilePointer() - vectorDataOffset;
 
     writeMeta(
-        fieldData.fieldInfo, maxDoc, vectorDataOffset, vectorDataLength, fieldData.docsWithField);
+        fieldInfo, maxDoc, vectorDataOffset, vectorDataLength, fieldWriter.getDocsWithFieldSet());
   }
 
-  private void writeFloat32Vectors(FieldWriter<?> fieldData) throws IOException {
+  private void writeFloat32Vectors(FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo)
+      throws IOException {
     final ByteBuffer buffer =
-        ByteBuffer.allocate(fieldData.dim * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-    for (Object v : fieldData.vectors) {
+        ByteBuffer.allocate(fieldInfo.getVectorDimension() * Float.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
+    for (Object v : fieldWriter.getVectors()) {
       buffer.asFloatBuffer().put((float[]) v);
       vectorData.writeBytes(buffer.array(), buffer.array().length);
     }
   }
 
-  private void writeByteVectors(FieldWriter<?> fieldData) throws IOException {
-    for (Object v : fieldData.vectors) {
+  private void writeFloat16Vectors(FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo)
+      throws IOException {
+    final ByteBuffer buffer =
+        ByteBuffer.allocate(fieldInfo.getVectorDimension() * Short.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
+    final ShortBuffer shortBuffer = buffer.asShortBuffer();
+    for (Object v : fieldWriter.getVectors()) {
+      shortBuffer.rewind();
+      shortBuffer.put((short[]) v);
+      vectorData.writeBytes(buffer.array(), buffer.array().length);
+    }
+  }
+
+  private void writeByteVectors(FlatFieldVectorsWriter<?> fieldWriter) throws IOException {
+    for (Object v : fieldWriter.getVectors()) {
       byte[] vector = (byte[]) v;
       vectorData.writeBytes(vector, vector.length);
     }
   }
 
-  private void writeSortingField(FieldWriter<?> fieldData, int maxDoc, Sorter.DocMap sortMap)
+  private void writeSortingField(
+      FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo, int maxDoc, Sorter.DocMap sortMap)
       throws IOException {
-    final int[] ordMap = new int[fieldData.docsWithField.cardinality()]; // new ord to old ord
+    var docsWithFieldSet = fieldWriter.getDocsWithFieldSet();
+    final int[] ordMap = new int[docsWithFieldSet.cardinality()]; // new ord to old ord
 
     DocsWithFieldSet newDocsWithField = new DocsWithFieldSet();
-    mapOldOrdToNewOrd(fieldData.docsWithField, sortMap, null, ordMap, newDocsWithField);
+    mapOldOrdToNewOrd(docsWithFieldSet, sortMap, null, ordMap, newDocsWithField);
 
     // write vector values
-    VectorEncoding encoding = fieldData.fieldInfo.getVectorEncoding();
-    long vectorDataOffset = alignOutput(vectorData, encoding);
+    VectorEncoding encoding = fieldInfo.getVectorEncoding();
+    long vectorDataOffset = alignOutput(vectorData);
     switch (encoding) {
-      case BYTE -> writeSortedByteVectors(fieldData, ordMap);
-      case FLOAT32 -> writeSortedFloat32Vectors(fieldData, ordMap);
+      case BYTE -> writeSortedByteVectors(fieldWriter, ordMap);
+      case FLOAT16 -> writeSortedFloat16Vectors(fieldWriter, fieldInfo, ordMap);
+      case FLOAT32 -> writeSortedFloat32Vectors(fieldWriter, fieldInfo, ordMap);
     }
     long vectorDataLength = vectorData.getFilePointer() - vectorDataOffset;
 
-    writeMeta(fieldData.fieldInfo, maxDoc, vectorDataOffset, vectorDataLength, newDocsWithField);
+    writeMeta(fieldInfo, maxDoc, vectorDataOffset, vectorDataLength, newDocsWithField);
   }
 
-  private void writeSortedFloat32Vectors(FieldWriter<?> fieldData, int[] ordMap)
-      throws IOException {
+  private void writeSortedFloat32Vectors(
+      FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo, int[] ordMap) throws IOException {
     final ByteBuffer buffer =
-        ByteBuffer.allocate(fieldData.dim * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer.allocate(fieldInfo.getVectorDimension() * Float.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
     for (int ordinal : ordMap) {
-      float[] vector = (float[]) fieldData.vectors.get(ordinal);
+      float[] vector = (float[]) fieldWriter.getVectors().get(ordinal);
       buffer.asFloatBuffer().put(vector);
       vectorData.writeBytes(buffer.array(), buffer.array().length);
     }
   }
 
-  private void writeSortedByteVectors(FieldWriter<?> fieldData, int[] ordMap) throws IOException {
+  private void writeSortedFloat16Vectors(
+      FlatFieldVectorsWriter<?> fieldWriter, FieldInfo fieldInfo, int[] ordMap) throws IOException {
+    final ByteBuffer buffer =
+        ByteBuffer.allocate(fieldInfo.getVectorDimension() * Short.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
+    final ShortBuffer shortBuffer = buffer.asShortBuffer();
     for (int ordinal : ordMap) {
-      byte[] vector = (byte[]) fieldData.vectors.get(ordinal);
+      short[] vector = (short[]) fieldWriter.getVectors().get(ordinal);
+      shortBuffer.rewind();
+      shortBuffer.put(vector);
+      vectorData.writeBytes(buffer.array(), buffer.array().length);
+    }
+  }
+
+  private void writeSortedByteVectors(FlatFieldVectorsWriter<?> fieldWriter, int[] ordMap)
+      throws IOException {
+    for (int ordinal : ordMap) {
+      byte[] vector = (byte[]) fieldWriter.getVectors().get(ordinal);
       vectorData.writeBytes(vector, vector.length);
     }
   }
@@ -221,22 +308,31 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
   public void mergeOneFlatVectorField(FieldInfo fieldInfo, MergeState mergeState)
       throws IOException {
     // Since we know we will not be searching for additional indexing, we can just write the
-    // the vectors directly to the new segment.
+    // vectors directly to the new segment.
     VectorEncoding encoding = fieldInfo.getVectorEncoding();
-    long vectorDataOffset = alignOutput(vectorData, encoding);
+    long vectorDataOffset = alignOutput(vectorData);
     // No need to use temporary file as we don't have to re-open for reading
-    DocsWithFieldSet docsWithField =
-        switch (encoding) {
-          case BYTE ->
-              writeByteVectorData(
-                  vectorData,
-                  KnnVectorsWriter.MergedVectorValues.mergeByteVectorValues(fieldInfo, mergeState));
-          case FLOAT32 ->
-              writeVectorData(
-                  vectorData,
-                  KnnVectorsWriter.MergedVectorValues.mergeFloatVectorValues(
-                      fieldInfo, mergeState));
-        };
+    DocsWithFieldSet docsWithField = copyRawVectorData(fieldInfo, mergeState);
+    if (docsWithField == null) {
+      docsWithField =
+          switch (encoding) {
+            case BYTE ->
+                writeByteVectorData(
+                    vectorData,
+                    KnnVectorsWriter.MergedVectorValues.mergeByteVectorValues(
+                        fieldInfo, mergeState));
+            case FLOAT16 ->
+                writeFloat16VectorData(
+                    vectorData,
+                    KnnVectorsWriter.MergedVectorValues.mergeFloat16VectorValues(
+                        fieldInfo, mergeState));
+            case FLOAT32 ->
+                writeVectorData(
+                    vectorData,
+                    KnnVectorsWriter.MergedVectorValues.mergeFloatVectorValues(
+                        fieldInfo, mergeState));
+          };
+    }
     long vectorDataLength = vectorData.getFilePointer() - vectorDataOffset;
     writeMeta(
         fieldInfo,
@@ -244,6 +340,102 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
         vectorDataOffset,
         vectorDataLength,
         docsWithField);
+  }
+
+  /**
+   * Merges a field by copying the stored bytes of each source segment's vectors, without decoding
+   * and re-encoding them. Every source must expose the field through one of the off-heap value
+   * classes that this format's reader creates, which read vector {@code ord} as the {@code
+   * vectorByteLength} little-endian bytes at {@code ord * vectorByteLength} of their slice: exactly
+   * what the per-vector path would write.
+   *
+   * <p>Sources are copied whole, in the same order as {@code KnnVectorsWriter.MergedVectorValues},
+   * so a source must not have deletions.
+   *
+   * @return the merged documents with a vector, or {@code null}, having written nothing, if the
+   *     merge sorts documents or any source does not qualify
+   */
+  private DocsWithFieldSet copyRawVectorData(FieldInfo fieldInfo, MergeState mergeState)
+      throws IOException {
+    if (mergeState.needsIndexSort) {
+      // documents of different segments interleave
+      return null;
+    }
+    final int dimension = fieldInfo.getVectorDimension();
+    final long vectorByteLength = (long) dimension * fieldInfo.getVectorEncoding().byteSize;
+    final List<KnnVectorValues> sources = new ArrayList<>();
+    final List<MergeState.DocMap> docMaps = new ArrayList<>();
+    for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
+      if (MergedVectorValues.hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name) == false) {
+        continue;
+      }
+      if (mergeState.liveDocs[i] != null) {
+        // deleted vectors split the copy into short runs, which are not worth it
+        return null;
+      }
+      KnnVectorsReader reader = mergeState.knnVectorsReaders[i];
+      if (reader == null) {
+        continue;
+      }
+      KnnVectorValues values =
+          switch (fieldInfo.getVectorEncoding()) {
+            case BYTE -> reader.getByteVectorValues(fieldInfo.name);
+            case FLOAT16 -> reader.getFloat16VectorValues(fieldInfo.name);
+            case FLOAT32 -> reader.getFloatVectorValues(fieldInfo.name);
+          };
+      if (values == null || values.size() == 0) {
+        continue; // contributes no vectors; empty off-heap values have no slice
+      }
+      KnnVectorsReader fieldReader = reader.unwrapReaderForField(fieldInfo.name);
+      if (canCopyRaw(fieldReader, values, dimension, vectorByteLength) == false) {
+        return null;
+      }
+      sources.add(values);
+      docMaps.add(mergeState.docMaps[i]);
+    }
+
+    final DocsWithFieldSet docsWithField = new DocsWithFieldSet();
+    for (int i = 0; i < sources.size(); i++) {
+      final KnnVectorValues values = sources.get(i);
+      final MergeState.DocMap docMap = docMaps.get(i);
+      final IndexInput slice = ((HasIndexSlice) values).getSlice().clone();
+      slice.seek(0);
+      vectorData.copyBytes(slice, slice.length());
+      final KnnVectorValues.DocIndexIterator iterator = values.iterator();
+      for (int doc = iterator.nextDoc(); doc != NO_MORE_DOCS; doc = iterator.nextDoc()) {
+        int mappedDoc = docMap.get(doc);
+        assert mappedDoc != -1 : "source without deletions maps doc " + doc + " to -1";
+        docsWithField.add(mappedDoc);
+      }
+    }
+    return docsWithField;
+  }
+
+  /**
+   * Returns whether the stored bytes of {@code values} can be copied as they are. {@code reader}
+   * must read this format, directly or through {@link Lucene99HnswVectorsReader}, from files
+   * written with the current version. {@code values} must be one of the value classes declared in
+   * {@link OffHeapFloatVectorValues}, {@link OffHeapFloat16VectorValues} and {@link
+   * OffHeapByteVectorValues}, which read vector {@code ord} as the bytes at {@code ord *
+   * vectorByteLength} of their slice; the slice length proves that vectors are stored back to back
+   * without padding.
+   */
+  private static boolean canCopyRaw(
+      KnnVectorsReader reader, KnnVectorValues values, int dimension, long vectorByteLength) {
+    if (reader instanceof Lucene99HnswVectorsReader hnswReader) {
+      reader = hnswReader.getFlatVectorsReader();
+    }
+    if ((reader instanceof Lucene99FlatVectorsReader flatReader
+            && flatReader.getVersion() == Lucene99FlatVectorsFormat.VERSION_CURRENT)
+        == false) {
+      return false;
+    }
+    Class<?> declaringClass = values.getClass().getEnclosingClass();
+    return (declaringClass == OffHeapFloatVectorValues.class
+            || declaringClass == OffHeapFloat16VectorValues.class
+            || declaringClass == OffHeapByteVectorValues.class)
+        && values.dimension() == dimension
+        && ((HasIndexSlice) values).getSlice().length() == values.size() * vectorByteLength;
   }
 
   private void writeMeta(
@@ -305,46 +497,94 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
     return docsWithField;
   }
 
+  /**
+   * Writes the vector values to the output and returns a set of documents that contains vectors.
+   */
+  private static DocsWithFieldSet writeFloat16VectorData(
+      IndexOutput output, Float16VectorValues float16VectorValues) throws IOException {
+    DocsWithFieldSet docsWithField = new DocsWithFieldSet();
+    ByteBuffer buffer =
+        ByteBuffer.allocate(float16VectorValues.dimension() * VectorEncoding.FLOAT16.byteSize)
+            .order(ByteOrder.LITTLE_ENDIAN);
+    ShortBuffer shortBuffer = buffer.asShortBuffer();
+    KnnVectorValues.DocIndexIterator iter = float16VectorValues.iterator();
+    for (int docV = iter.nextDoc(); docV != NO_MORE_DOCS; docV = iter.nextDoc()) {
+      // write vector
+      short[] value = float16VectorValues.vectorValue(iter.index());
+      shortBuffer.rewind();
+      shortBuffer.put(value);
+      output.writeBytes(buffer.array(), buffer.limit());
+      docsWithField.add(docV);
+    }
+    return docsWithField;
+  }
+
   @Override
   public void close() throws IOException {
     IOUtils.close(meta, vectorData);
   }
 
-  private abstract static class FieldWriter<T> extends FlatFieldVectorsWriter<T> {
+  /**
+   * Default {@link FlatFieldVectorsWriter} implementation: stores vectors on-heap in an {@link
+   * ArrayList}, copying each value via {@link #copyValue} on {@link #addValue}. This is the
+   * implementation used when {@link Lucene99FlatVectorsWriter} is constructed without a strategy
+   * factory.
+   */
+  private abstract static class DefaultFieldWriter<T> extends FlatFieldVectorsWriter<T> {
     private static final long SHALLOW_RAM_BYTES_USED =
-        RamUsageEstimator.shallowSizeOfInstance(FieldWriter.class);
+        RamUsageEstimator.shallowSizeOfInstance(DefaultFieldWriter.class);
     private final FieldInfo fieldInfo;
-    private final int dim;
     private final DocsWithFieldSet docsWithField;
     private final List<T> vectors;
     private boolean finished;
 
     private int lastDocID = -1;
 
-    static FieldWriter<?> create(FieldInfo fieldInfo) {
+    private static FlatFieldVectorsWriter<?> create(FieldInfo fieldInfo) {
       int dim = fieldInfo.getVectorDimension();
       return switch (fieldInfo.getVectorEncoding()) {
         case BYTE ->
-            new Lucene99FlatVectorsWriter.FieldWriter<byte[]>(fieldInfo) {
+            new DefaultFieldWriter<byte[]>(fieldInfo) {
               @Override
               public byte[] copyValue(byte[] value) {
                 return ArrayUtil.copyOfSubArray(value, 0, dim);
               }
+
+              @Override
+              byte[] newVector() {
+                return new byte[dim];
+              }
+            };
+        case FLOAT16 ->
+            new DefaultFieldWriter<short[]>(fieldInfo) {
+              @Override
+              public short[] copyValue(short[] value) {
+                return ArrayUtil.copyOfSubArray(value, 0, dim);
+              }
+
+              @Override
+              short[] newVector() {
+                return new short[dim];
+              }
             };
         case FLOAT32 ->
-            new Lucene99FlatVectorsWriter.FieldWriter<float[]>(fieldInfo) {
+            new DefaultFieldWriter<float[]>(fieldInfo) {
               @Override
               public float[] copyValue(float[] value) {
                 return ArrayUtil.copyOfSubArray(value, 0, dim);
+              }
+
+              @Override
+              float[] newVector() {
+                return new float[dim];
               }
             };
       };
     }
 
-    FieldWriter(FieldInfo fieldInfo) {
+    DefaultFieldWriter(FieldInfo fieldInfo) {
       super();
       this.fieldInfo = fieldInfo;
-      this.dim = fieldInfo.getVectorDimension();
       this.docsWithField = new DocsWithFieldSet();
       vectors = new ArrayList<>();
     }
@@ -365,6 +605,35 @@ public final class Lucene99FlatVectorsWriter extends FlatVectorsWriter {
       docsWithField.add(docID);
       vectors.add(copy);
       lastDocID = docID;
+    }
+
+    /** Returns a new, empty array for one vector of this field's dimension. */
+    abstract T newVector();
+
+    /**
+     * Fills each vector straight into a newly allocated array, so a vector is copied once. Doc IDs
+     * and vectors are recorded only after every {@code fill} has returned, so the writer is
+     * unchanged if the cursor throws.
+     */
+    @Override
+    public void addDenseValues(int firstDocID, VectorValuesCursor<T> values) throws IOException {
+      if (finished) {
+        throw new IllegalStateException("already finished, cannot add more values");
+      }
+      assert firstDocID > lastDocID;
+      final int count = values.size();
+      if (count == 0) {
+        return;
+      }
+      final List<T> batch = new ArrayList<>(count);
+      for (int i = 0; i < count; i++) {
+        T vector = newVector();
+        values.fill(vector, 0, 1);
+        batch.add(vector);
+      }
+      vectors.addAll(batch);
+      docsWithField.addRange(firstDocID, firstDocID + count);
+      lastDocID = firstDocID + count - 1;
     }
 
     @Override

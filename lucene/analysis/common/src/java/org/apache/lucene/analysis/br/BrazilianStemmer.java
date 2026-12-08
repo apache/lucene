@@ -398,7 +398,7 @@ class BrazilianStemmer {
         return true;
       }
       if (suffix(CT, "logias") && suffix(R2, "logias")) {
-        replaceSuffix(CT, "logias", "log");
+        CT = replaceSuffix(CT, "logias", "log");
         return true;
       }
       if (suffix(CT, "encias") && suffix(R2, "encias")) {
@@ -573,7 +573,7 @@ class BrazilianStemmer {
   private boolean step2() {
     if (RV == null) return false;
 
-    // suffix lenght = 7
+    // suffix length = 7
     if (RV.length() >= 7) {
       if (suffix(RV, "issemos")) {
         CT = removeSuffix(CT, "issemos");

@@ -16,26 +16,108 @@
  */
 package org.apache.lucene.search;
 
+import static org.apache.lucene.tests.util.TestUtil.alwaysPostingsFormat;
+import static org.apache.lucene.tests.util.TestUtil.getDefaultPostingsFormat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.not;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.lucene.codecs.PostingsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.index.AutomatonTermsEnum;
 import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.FilterDirectoryReader;
+import org.apache.lucene.index.FilterLeafReader;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.MultiTerms;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.Terms;
+import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.util.LuceneTestCase;
+import org.apache.lucene.tests.util.automaton.AutomatonTestUtil;
+import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.automaton.Automaton;
+import org.apache.lucene.util.automaton.CompiledAutomaton;
+import org.apache.lucene.util.automaton.Operations;
 
 /** TestWildcardQuery tests the '*' and '?' wildcard characters. */
 public class TestWildcardQuery extends LuceneTestCase {
+
+  // Match-all-suffix optimization does not support WildcardQuery yet; only check the correctness.
+  public void testSubBlock() throws Exception {
+    Directory dir = newDirectory();
+    // Set minTermBlockSize to 2, maxTermBlockSize to 3, to generate subBlock.
+    PostingsFormat postingsFormat = getDefaultPostingsFormat(2, 3);
+
+    IndexWriter writer =
+        new IndexWriter(dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)));
+    String[] categories = new String[] {"regular", "request", "rest", "teacher", "team"};
+
+    for (String category : categories) {
+      Document doc = new Document();
+      doc.add(newStringField("category", category, Field.Store.YES));
+      writer.addDocument(doc);
+    }
+
+    IndexReader reader = DirectoryReader.open(writer);
+    Query query = new WildcardQuery(new Term("category", "re*"));
+
+    IndexSearcher searcher = newSearcher(reader);
+    ScoreDoc[] hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(3, hits.length);
+
+    query = new WildcardQuery(new Term("category", "tea*"));
+    searcher = newSearcher(reader);
+    hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(2, hits.length);
+
+    writer.close();
+    reader.close();
+    dir.close();
+  }
+
+  // Match-all-suffix optimization does not support WildcardQuery yet; only check the correctness.
+  public void testDeepSubBlock() throws Exception {
+    Directory dir = newDirectory();
+    // Set minTermBlockSize to 2, maxTermBlockSize to 3, to generate deep subBlock.
+    PostingsFormat postingsFormat = getDefaultPostingsFormat(2, 3);
+
+    IndexWriter writer =
+        new IndexWriter(dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)));
+    String[] categories =
+        new String[] {
+          "regular", "request1", "request2", "request3", "request4", "rest", "teacher", "team"
+        };
+
+    for (String category : categories) {
+      Document doc = new Document();
+      doc.add(newStringField("category", category, Field.Store.YES));
+      writer.addDocument(doc);
+    }
+
+    IndexReader reader = DirectoryReader.open(writer);
+    Query query = new WildcardQuery(new Term("category", "re*"));
+    IndexSearcher searcher = newSearcher(reader);
+    ScoreDoc[] hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(6, hits.length);
+
+    query = new WildcardQuery(new Term("category", "tea*"));
+    searcher = newSearcher(reader);
+    hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(2, hits.length);
+
+    writer.close();
+    reader.close();
+    dir.close();
+  }
 
   @SuppressWarnings("unlikely-arg-type")
   public void testEquals() {
@@ -204,7 +286,7 @@ public class TestWildcardQuery extends LuceneTestCase {
     IndexReader reader = DirectoryReader.open(indexStore);
     IndexSearcher searcher = newSearcher(reader);
 
-    // without escape: matches foo??bar, fooCDbar, foo*bar, and fooSOMETHINGbar
+    // without escape: matches foo??bar, fooCDbar, foo*bar, and 'fooSOMETHINGbar'
     WildcardQuery unescaped = new WildcardQuery(new Term("field", "foo*bar"));
     assertMatches(searcher, unescaped, 4);
 
@@ -226,6 +308,50 @@ public class TestWildcardQuery extends LuceneTestCase {
 
     reader.close();
     indexStore.close();
+  }
+
+  private static Automaton det(Automaton a) {
+    return Operations.determinize(a, Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+  }
+
+  public void testRepeatedAsterisksCollapse() {
+    // Consecutive '*' must collapse to a single any-string automaton: same
+    // language as a single '*', and the same (tiny) shape, not a huge one.
+    Automaton single = det(WildcardQuery.toAutomaton(new Term("field", "*")));
+    Automaton repeated = det(WildcardQuery.toAutomaton(new Term("field", "*".repeat(1000))));
+
+    assertTrue(AutomatonTestUtil.sameLanguage(single, repeated));
+    assertEquals(single.getNumStates(), repeated.getNumStates());
+    assertEquals(single.getNumTransitions(), repeated.getNumTransitions());
+  }
+
+  public void testRepeatedAsterisksCollapseWithEscapesAndLiterals() {
+    // Collapsing applies only to unescaped, consecutive '*'. An escaped '\*'
+    // stays a literal and the surrounding literals / '?' are untouched, so
+    // "a\*b***c?" matches the same language as its single-'*' form "a\*b*c?".
+    Automaton collapsed = det(WildcardQuery.toAutomaton(new Term("field", "a\\*b***c?")));
+    Automaton reference = det(WildcardQuery.toAutomaton(new Term("field", "a\\*b*c?")));
+
+    assertTrue(AutomatonTestUtil.sameLanguage(reference, collapsed));
+    assertEquals(reference.getNumStates(), collapsed.getNumStates());
+    assertEquals(reference.getNumTransitions(), collapsed.getNumTransitions());
+
+    // Escaped '\*' is a literal, so "\*\*\*" matches the string "***", not the
+    // any-string '*' — it must NOT be collapsed.
+    Automaton single = det(WildcardQuery.toAutomaton(new Term("field", "*")));
+    Automaton literalStars = det(WildcardQuery.toAutomaton(new Term("field", "\\*\\*\\*")));
+    assertFalse(AutomatonTestUtil.sameLanguage(single, literalStars));
+  }
+
+  public void testInterleavedStarQuestionDoesNotBlowUp() {
+    // '*?' repeated does not collapse (the '*' are not consecutive), but it
+    // must still build a linearly-sized automaton rather than exploding the way
+    // repeated '*' used to before this fix (GITHUB#16134).
+    int n = 5000;
+    Automaton a = WildcardQuery.toAutomaton(new Term("field", "*?".repeat(n)));
+    assertTrue(
+        "expected roughly linear size, got " + a.getNumTransitions() + " transitions for " + n,
+        a.getNumTransitions() < 100L * n);
   }
 
   private Directory getIndexStore(String field, String[] contents) throws IOException {
@@ -361,7 +487,7 @@ public class TestWildcardQuery extends LuceneTestCase {
       assertEquals(0, hits.length);
     }
 
-    // thest the prefi queries find only one doc
+    // test the prefi queries find only one doc
     for (int i = 0; i < matchOneDocPrefix.length; i++) {
       for (int j = 0; j < matchOneDocPrefix[i].length; j++) {
         Query q = matchOneDocPrefix[i][j];
@@ -438,7 +564,10 @@ public class TestWildcardQuery extends LuceneTestCase {
     Query rewritten = searcher.rewrite(query);
     Weight weight = rewritten.createWeight(searcher, ScoreMode.COMPLETE_NO_SCORES, 1.0f);
     ScorerSupplier supplier = weight.scorerSupplier(lrc);
-    assertEquals(2000, supplier.cost()); // Sum the terms doc freqs
+    // Automaton queries have an unknown term count, so term collection is deferred to get() and the
+    // cost is the worst-case estimate (sum of doc freqs across all terms) rather than the sum over
+    // the matching terms only.
+    assertEquals(3000, supplier.cost());
 
     query = new WildcardQuery(new Term("body", "bar*"));
     rewritten = searcher.rewrite(query);
@@ -448,5 +577,118 @@ public class TestWildcardQuery extends LuceneTestCase {
 
     reader.close();
     dir.close();
+  }
+
+  // A leading wildcard is an automaton MultiTermQuery with an unknown term count (getTermsCount()
+  // == -1). Building its ScorerSupplier must not scan the term dictionary -- that is the cheap
+  // "planning" phase, and a leading wildcard such as "*foo*" cannot seek, so collecting terms
+  // there would walk the whole dictionary. The scan must be deferred to ScorerSupplier#get(), so a
+  // parent conjunction can short-circuit (a sibling clause matching no documents) before it runs.
+  public void testScorerSupplierDoesNotScanTermsEagerly() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter writer = new RandomIndexWriter(random(), dir);
+    for (int i = 0; i < 1000; i++) {
+      Document doc = new Document();
+      doc.add(newStringField("body", "foo " + i, Field.Store.NO));
+      writer.addDocument(doc);
+    }
+    writer.flush();
+    writer.forceMerge(1);
+    writer.close();
+
+    AtomicInteger termsEnumNextCalls = new AtomicInteger();
+    DirectoryReader reader =
+        new NextCountingReaderWrapper(DirectoryReader.open(dir), termsEnumNextCalls);
+    IndexSearcher searcher = new IndexSearcher(reader);
+    LeafReaderContext lrc = reader.leaves().get(0);
+
+    // Leading wildcard => automaton query, getTermsCount() == -1.
+    WildcardQuery query = new WildcardQuery(new Term("body", "*foo*"));
+    Query rewritten = searcher.rewrite(query);
+    Weight weight = rewritten.createWeight(searcher, ScoreMode.COMPLETE_NO_SCORES, 1.0f);
+
+    termsEnumNextCalls.set(0);
+    ScorerSupplier supplier = weight.scorerSupplier(lrc);
+    assertNotNull(supplier);
+    assertEquals(
+        "scorerSupplier() must not scan the term dictionary for an automaton MultiTermQuery",
+        0,
+        termsEnumNextCalls.get());
+
+    // The scan is deferred to get(): building the scorer is where the terms are actually walked.
+    assertNotNull(supplier.get(Long.MAX_VALUE));
+    assertTrue("get() should scan the term dictionary", termsEnumNextCalls.get() > 0);
+
+    reader.close();
+    dir.close();
+  }
+
+  private static TermsEnum nextCountingTermsEnum(TermsEnum in, AtomicInteger counter) {
+    return new FilterLeafReader.FilterTermsEnum(in) {
+      @Override
+      public BytesRef next() throws IOException {
+        counter.incrementAndGet();
+        return super.next();
+      }
+    };
+  }
+
+  /**
+   * Wraps a reader so every {@link TermsEnum#next()} (via iterator() or intersect()) is counted.
+   */
+  private static class NextCountingReaderWrapper extends FilterDirectoryReader {
+    private final AtomicInteger counter;
+
+    NextCountingReaderWrapper(DirectoryReader in, AtomicInteger counter) throws IOException {
+      super(
+          in,
+          new SubReaderWrapper() {
+            @Override
+            public LeafReader wrap(LeafReader reader) {
+              return new FilterLeafReader(reader) {
+                @Override
+                public Terms terms(String field) {
+                  Terms terms = super.terms(field);
+                  if (terms == null) {
+                    return null;
+                  }
+                  return new FilterTerms(terms) {
+                    @Override
+                    public TermsEnum iterator() throws IOException {
+                      return nextCountingTermsEnum(in.iterator(), counter);
+                    }
+
+                    @Override
+                    public TermsEnum intersect(CompiledAutomaton automaton, BytesRef startTerm)
+                        throws IOException {
+                      return nextCountingTermsEnum(in.intersect(automaton, startTerm), counter);
+                    }
+                  };
+                }
+
+                @Override
+                public CacheHelper getCoreCacheHelper() {
+                  return null;
+                }
+
+                @Override
+                public CacheHelper getReaderCacheHelper() {
+                  return null;
+                }
+              };
+            }
+          });
+      this.counter = counter;
+    }
+
+    @Override
+    protected DirectoryReader doWrapDirectoryReader(DirectoryReader in) throws IOException {
+      return new NextCountingReaderWrapper(in, counter);
+    }
+
+    @Override
+    public CacheHelper getReaderCacheHelper() {
+      return null;
+    }
   }
 }

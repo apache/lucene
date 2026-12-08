@@ -78,6 +78,15 @@ public class PrefetchableFlatVectorScorer implements FlatVectorsScorer {
   }
 
   @Override
+  public RandomVectorScorer getRandomVectorScorer(
+      VectorSimilarityFunction similarityFunction, KnnVectorValues vectorValues, short[] target)
+      throws IOException {
+    return new PrefetchableRandomVectorScorer(
+        (RandomVectorScorer.AbstractRandomVectorScorer)
+            flatVectorsScorer.getRandomVectorScorer(similarityFunction, vectorValues, target));
+  }
+
+  @Override
   public String toString() {
     return "PrefetchableFlatVectorScorer()";
   }
@@ -229,7 +238,7 @@ public class PrefetchableFlatVectorScorer implements FlatVectorsScorer {
     @Override
     public float bulkScore(int[] nodes, float[] scores, int numNodes) throws IOException {
       values().prefetch(nodes, numNodes);
-      return super.bulkScore(nodes, scores, numNodes);
+      return delegate.bulkScore(nodes, scores, numNodes);
     }
 
     @Override
