@@ -39,9 +39,12 @@ public enum WordCase {
     boolean seenUpper = false;
     boolean seenLower = false;
     for (int i = 1; i < length; i++) {
-      CharCase cc = charCase(word[i]);
-      seenUpper = seenUpper || cc == CharCase.UPPER;
-      seenLower = seenLower || cc == CharCase.LOWER;
+      char c = word[i];
+      if (!seenUpper && Character.isUpperCase(c)) {
+        seenUpper = true;
+      } else if (!seenLower && charCase(c) == CharCase.LOWER) {
+        seenLower = true;
+      }
       if (seenUpper && seenLower) break;
     }
 
@@ -58,9 +61,12 @@ public enum WordCase {
     boolean seenUpper = false;
     boolean seenLower = false;
     for (int i = 1; i < length; i++) {
-      CharCase cc = charCase(word.charAt(i));
-      seenUpper = seenUpper || cc == CharCase.UPPER;
-      seenLower = seenLower || cc == CharCase.LOWER;
+      char c = word.charAt(i);
+      if (!seenUpper && Character.isUpperCase(c)) {
+        seenUpper = true;
+      } else if (!seenLower && charCase(c) == CharCase.LOWER) {
+        seenLower = true;
+      }
       if (seenUpper && seenLower) break;
     }
 
