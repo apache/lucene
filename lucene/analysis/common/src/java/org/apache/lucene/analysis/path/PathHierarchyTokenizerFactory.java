@@ -49,7 +49,7 @@ import org.apache.lucene.util.AttributeFactory;
  * Books/NonFic/Science/Physics/Theory</code> or <code>Books/NonFic/Law</code>.
  *
  * <pre><code class="language-xml">
- * &lt;fieldType name="descendent_path" class="solr.TextField"&gt;
+ * &lt;fieldType name="ancestor_path" class="solr.TextField"&gt;
  *   &lt;analyzer type="index"&gt;
  *     &lt;tokenizer class="solr.KeywordTokenizerFactory" /&gt;
  *   &lt;/analyzer&gt;

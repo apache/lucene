@@ -21,9 +21,11 @@ import static org.apache.lucene.analysis.path.ReversePathHierarchyTokenizer.DEFA
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.Map;
 import java.util.Random;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.Tokenizer;
+import org.apache.lucene.analysis.core.KeywordAnalyzer;
 import org.apache.lucene.tests.analysis.BaseTokenStreamTestCase;
 
 public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
@@ -39,7 +41,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a/b/c", "a/b/c", "b/c", "c"},
         new int[] {0, 1, 3, 5},
         new int[] {6, 6, 6, 6},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -54,7 +56,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a/b/c/", "a/b/c/", "b/c/", "c/"},
         new int[] {0, 1, 3, 5},
         new int[] {7, 7, 7, 7},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -69,7 +71,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a/b/c", "b/c", "c"},
         new int[] {0, 2, 4},
         new int[] {5, 5, 5},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -84,7 +86,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a/b/c/", "b/c/", "c/"},
         new int[] {0, 2, 4},
         new int[] {6, 6, 6},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -109,7 +111,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"//", "/"},
         new int[] {0, 1},
         new int[] {2, 2},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -125,7 +127,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a/b/", "a/b/", "b/"},
         new int[] {0, 1, 3},
         new int[] {5, 5, 5},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -140,7 +142,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a/b/", "b/"},
         new int[] {0, 2},
         new int[] {4, 4},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -155,7 +157,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a/b/", "b/"},
         new int[] {0, 2},
         new int[] {4, 4},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -190,7 +192,7 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a/", "a/"},
         new int[] {0, 1},
         new int[] {3, 3},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -238,10 +240,78 @@ public class TestReversePathHierarchyTokenizer extends BaseTokenStreamTestCase {
         }
       };
 
+  // tokens share one position but start at different offsets, so graph offsets aren't checked
   public void testTokenizerViaAnalyzerOutput() throws IOException {
-    assertAnalyzesTo(analyzer, "a/b/c", new String[] {"a/b/c", "b/c", "c"});
-    assertAnalyzesTo(analyzer, "a/b/c/", new String[] {"a/b/c/", "b/c/", "c/"});
-    assertAnalyzesTo(analyzer, "/a/b/c", new String[] {"/a/b/c", "a/b/c", "b/c", "c"});
-    assertAnalyzesTo(analyzer, "/a/b/c/", new String[] {"/a/b/c/", "a/b/c/", "b/c/", "c/"});
+    assertAnalyzesTo(
+        analyzer,
+        "a/b/c",
+        new String[] {"a/b/c", "b/c", "c"},
+        new int[] {0, 2, 4},
+        new int[] {5, 5, 5},
+        null,
+        new int[] {1, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "a/b/c/",
+        new String[] {"a/b/c/", "b/c/", "c/"},
+        new int[] {0, 2, 4},
+        new int[] {6, 6, 6},
+        null,
+        new int[] {1, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "/a/b/c",
+        new String[] {"/a/b/c", "a/b/c", "b/c", "c"},
+        new int[] {0, 1, 3, 5},
+        new int[] {6, 6, 6, 6},
+        null,
+        new int[] {1, 0, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "/a/b/c/",
+        new String[] {"/a/b/c/", "a/b/c/", "b/c/", "c/"},
+        new int[] {0, 1, 3, 5},
+        new int[] {7, 7, 7, 7},
+        null,
+        new int[] {1, 0, 0, 0},
+        null,
+        false);
+  }
+
+  private static final String[] DOMAINS = {
+    "uk", "co.uk", "site.co.uk", "www.site.co.uk", "mail.site.co.uk", "other.co.uk", "site.com"
+  };
+
+  private final Analyzer domainAnalyzer =
+      new Analyzer() {
+        @Override
+        protected TokenStreamComponents createComponents(String fieldName) {
+          return new TokenStreamComponents(new ReversePathHierarchyTokenizer('.', '.', 0));
+        }
+      };
+
+  /** Index time tokenizer: a query for a domain finds the domain and its subdomains. */
+  public void testDescendantQuery() throws IOException {
+    try (Analyzer keyword = new KeywordAnalyzer()) {
+      TestPathHierarchyTokenizer.assertQueryHits(
+          DOMAINS, domainAnalyzer, keyword, Map.of("site.co.uk", 3, "co.uk", 5, "uk", 6));
+    }
+  }
+
+  /** Query time tokenizer: a query for a domain finds the domain and its parent domains. */
+  public void testAncestorQuery() throws IOException {
+    try (Analyzer keyword = new KeywordAnalyzer()) {
+      TestPathHierarchyTokenizer.assertQueryHits(
+          DOMAINS,
+          keyword,
+          domainAnalyzer,
+          Map.of("mail.site.co.uk", 4, "www.site.co.uk", 4, "shop.co.uk", 2, "uk", 1));
+    }
   }
 }

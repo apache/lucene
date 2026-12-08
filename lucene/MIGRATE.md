@@ -28,6 +28,15 @@ with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### PathHierarchyTokenizer and ReversePathHierarchyTokenizer stack their tokens again (GITHUB#15769)
+
+`(Reverse)PathHierarchyTokenizer` emits all tokens of a value at the same position again, as before
+10.0. Query parsers treat them as synonyms, which the ancestor search use case (the tokenizer in the
+query analyzer only) relies on. Offsets are unchanged. Documents indexed with 10.x keep their
+positions and norms until reindexed: matching is the same for descendant and ancestor search, but
+scores on such fields can differ between old and new documents, because tokens at the same position
+don't count toward the field length by default.
+
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
 
 `IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
@@ -1144,6 +1153,7 @@ may throw `IOException` on index problems, bubbling up unexpectedly to the calle
 
 `(Reverse)PathHierarchyTokenizer` now produces sequential (instead of overlapping) tokens with accurate
 offsets, making positional queries and highlighters possible for fields tokenized with this tokenizer.
+Reverted in 11.0 (GITHUB#15769).
 
 ### Removed Scorable#docID() (GITHUB#12407)
 

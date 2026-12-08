@@ -22,12 +22,24 @@ import static org.apache.lucene.analysis.path.PathHierarchyTokenizer.DEFAULT_SKI
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
+import java.util.Map;
 import java.util.Random;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.Tokenizer;
 import org.apache.lucene.analysis.charfilter.MappingCharFilter;
 import org.apache.lucene.analysis.charfilter.NormalizeCharMap;
+import org.apache.lucene.analysis.core.KeywordAnalyzer;
+import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field;
+import org.apache.lucene.document.TextField;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.BaseTokenStreamTestCase;
+import org.apache.lucene.util.QueryBuilder;
 
 public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
 
@@ -42,7 +54,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a", "/a/b", "/a/b/c"},
         new int[] {0, 0, 0},
         new int[] {2, 4, 6},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -57,7 +69,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/a", "/a/b", "/a/b/c", "/a/b/c/"},
         new int[] {0, 0, 0, 0},
         new int[] {2, 4, 6, 7},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -72,7 +84,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a", "a/b", "a/b/c"},
         new int[] {0, 0, 0},
         new int[] {1, 3, 5},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -87,7 +99,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"a", "a/b", "a/b/c", "a/b/c/"},
         new int[] {0, 0, 0, 0},
         new int[] {1, 3, 5, 6},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -112,7 +124,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/", "//"},
         new int[] {0, 0},
         new int[] {1, 2},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -126,7 +138,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"\\a", "\\a\\b", "\\a\\b\\c"},
         new int[] {0, 0, 0},
         new int[] {2, 4, 6},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -140,7 +152,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"c:", "c:\\a", "c:\\a\\b", "c:\\a\\b\\c"},
         new int[] {0, 0, 0, 0},
         new int[] {2, 4, 6, 8},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -159,7 +171,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"c:", "c:/a", "c:/a/b", "c:/a/b/c"},
         new int[] {0, 0, 0, 0},
         new int[] {2, 4, 6, 8},
-        new int[] {1, 1, 1, 1},
+        new int[] {1, 0, 0, 0},
         path.length());
   }
 
@@ -173,7 +185,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/b", "/b/c"},
         new int[] {2, 2},
         new int[] {4, 6},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -187,7 +199,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/b", "/b/c", "/b/c/"},
         new int[] {2, 2, 2},
         new int[] {4, 6, 7},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -201,7 +213,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/b", "/b/c"},
         new int[] {1, 1},
         new int[] {3, 5},
-        new int[] {1, 1},
+        new int[] {1, 0},
         path.length());
   }
 
@@ -215,7 +227,7 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         new String[] {"/b", "/b/c", "/b/c/"},
         new int[] {1, 1, 1},
         new int[] {3, 5, 6},
-        new int[] {1, 1, 1},
+        new int[] {1, 0, 0},
         path.length());
   }
 
@@ -281,10 +293,112 @@ public class TestPathHierarchyTokenizer extends BaseTokenStreamTestCase {
         }
       };
 
+  // tokens share one position but end at different offsets, so graph offsets aren't checked
   public void testTokenizerViaAnalyzerOutput() throws IOException {
-    assertAnalyzesTo(analyzer, "a/b/c", new String[] {"a", "a/b", "a/b/c"});
-    assertAnalyzesTo(analyzer, "a/b/c/", new String[] {"a", "a/b", "a/b/c", "a/b/c/"});
-    assertAnalyzesTo(analyzer, "/a/b/c", new String[] {"/a", "/a/b", "/a/b/c"});
-    assertAnalyzesTo(analyzer, "/a/b/c/", new String[] {"/a", "/a/b", "/a/b/c", "/a/b/c/"});
+    assertAnalyzesTo(
+        analyzer,
+        "a/b/c",
+        new String[] {"a", "a/b", "a/b/c"},
+        new int[] {0, 0, 0},
+        new int[] {1, 3, 5},
+        null,
+        new int[] {1, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "a/b/c/",
+        new String[] {"a", "a/b", "a/b/c", "a/b/c/"},
+        new int[] {0, 0, 0, 0},
+        new int[] {1, 3, 5, 6},
+        null,
+        new int[] {1, 0, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "/a/b/c",
+        new String[] {"/a", "/a/b", "/a/b/c"},
+        new int[] {0, 0, 0},
+        new int[] {2, 4, 6},
+        null,
+        new int[] {1, 0, 0},
+        null,
+        false);
+    assertAnalyzesTo(
+        analyzer,
+        "/a/b/c/",
+        new String[] {"/a", "/a/b", "/a/b/c", "/a/b/c/"},
+        new int[] {0, 0, 0, 0},
+        new int[] {2, 4, 6, 7},
+        null,
+        new int[] {1, 0, 0, 0},
+        null,
+        false);
+  }
+
+  private static final String[] PATHS = {
+    "Books",
+    "Books/Fic",
+    "Books/Fic/Mystery",
+    "Books/NonFic",
+    "Books/NonFic/Law",
+    "Books/NonFic/Science/Physics"
+  };
+
+  /** Index time tokenizer: a query for a path finds the path and its descendants. */
+  public void testDescendantQuery() throws IOException {
+    try (Analyzer keyword = new KeywordAnalyzer()) {
+      assertQueryHits(
+          PATHS, analyzer, keyword, Map.of("Books/NonFic", 3, "Books/Fic", 2, "Books", 6));
+    }
+  }
+
+  /** Query time tokenizer: a query for a path finds the path and its ancestors. */
+  public void testAncestorQuery() throws IOException {
+    try (Analyzer keyword = new KeywordAnalyzer()) {
+      assertQueryHits(
+          PATHS,
+          keyword,
+          analyzer,
+          Map.of(
+              "Books/NonFic/Science/Physics", 3,
+              "Books/NonFic/Science", 2,
+              "Books/Fic/Mystery/Noir", 3,
+              "Books", 1));
+    }
+  }
+
+  /**
+   * Checks the hit counts of SHOULD, MUST (a query parser's default operator AND) and phrase
+   * queries built by {@link QueryBuilder}.
+   */
+  static void assertQueryHits(
+      String[] values, Analyzer indexAnalyzer, Analyzer queryAnalyzer, Map<String, Integer> hits)
+      throws IOException {
+    try (Directory dir = newDirectory()) {
+      try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(indexAnalyzer))) {
+        for (String value : values) {
+          Document doc = new Document();
+          doc.add(new TextField("path", value, Field.Store.NO));
+          w.addDocument(doc);
+        }
+      }
+      try (IndexReader r = DirectoryReader.open(dir)) {
+        IndexSearcher searcher = newSearcher(r);
+        QueryBuilder builder = new QueryBuilder(queryAnalyzer);
+        for (Map.Entry<String, Integer> e : hits.entrySet()) {
+          String text = e.getKey();
+          int expected = e.getValue();
+          assertEquals(
+              text,
+              expected,
+              searcher.count(builder.createBooleanQuery("path", text, Occur.SHOULD)));
+          assertEquals(
+              text, expected, searcher.count(builder.createBooleanQuery("path", text, Occur.MUST)));
+          assertEquals(text, expected, searcher.count(builder.createPhraseQuery("path", text)));
+        }
+      }
+    }
   }
 }

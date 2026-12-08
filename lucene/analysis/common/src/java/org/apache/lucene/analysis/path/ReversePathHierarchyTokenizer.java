@@ -42,6 +42,9 @@ import org.apache.lucene.util.IgnoreRandomChains;
  * co.uk
  * uk
  * </pre>
+ *
+ * <p>All tokens are at the same position, so query parsers treat them as synonyms. See {@link
+ * PathHierarchyTokenizerFactory} for the descendant and ancestor search use cases.
  */
 @IgnoreRandomChains(reason = "broken offsets")
 public class ReversePathHierarchyTokenizer extends Tokenizer {
@@ -159,7 +162,8 @@ public class ReversePathHierarchyTokenizer extends Tokenizer {
       }
       finalOffset = correctOffset(length);
     }
-    posIncAtt.setPositionIncrement(1);
+    // all tokens share one position, so query parsers treat them as synonyms (ancestor search)
+    posIncAtt.setPositionIncrement(skipped == 0 ? 1 : 0);
 
     while (skipped < delimitersCount - skip - 1) {
       int start = delimiterPositions.get(skipped);

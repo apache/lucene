@@ -456,6 +456,10 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#15769: PathHierarchyTokenizer and ReversePathHierarchyTokenizer emit all tokens at the same
+  position again, as before 10.0, so ancestor search with the tokenizer at query time matches again
+  with the AND operator and with phrase queries. (Chris Hostetter, Adrian Antal)
+
 * GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
   computing matches (used in highlighting), not just to terms present in the document.
   (Andrea Cosentino)
