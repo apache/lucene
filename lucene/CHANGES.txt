@@ -690,6 +690,8 @@ Other
 
 * GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
 
+* GITHUB#16534: Correct termBytePool reference in FreqProxTermsEnum and clarify pool sharing. (neoremind)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
