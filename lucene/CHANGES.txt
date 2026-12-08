@@ -445,10 +445,6 @@ Optimizations
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
-* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
-  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
-  Character calls. (Ilia Permiashkin)
-
 * GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
@@ -711,6 +707,12 @@ Bug Fixes
   filter no longer count as children with a missing value, STRING sorts no longer fail when a
   missing child value is selected, and a null STRING child missing value now skips children without
   a value, as documented. (Houston Putman, Nick Shanin)
+
+Optimizations
+---------------------
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
 
 ======================= Lucene 10.6.0 =======================
 
