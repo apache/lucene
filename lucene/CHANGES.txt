@@ -41,6 +41,8 @@ Other
 
 API Changes
 ---------------------
+* GITHUB#17056: Throw exception on LRUQueryCache maxSize <= 0, use IndexSearcher#setQueryCache(null) to disable caching. (Sagar Upadhyaya)
+
 * GITHUB#16997: Monitor's QueryTree subclasses now implement collectTerms(TermCollector), and
   collectTerms(BiConsumer) is final. (Luke Kot-Zaniewski)
 
