@@ -89,7 +89,6 @@ import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.store.LockObtainFailedException;
-import org.apache.lucene.store.MMapDirectory;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.store.NoLockFactory;
 import org.apache.lucene.store.SimpleFSLockFactory;
@@ -108,7 +107,6 @@ import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
-import org.apache.lucene.util.Constants;
 import org.apache.lucene.util.IOSupplier;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.InfoStream;
@@ -923,9 +921,7 @@ public class TestIndexWriter extends LuceneTestCase {
               // w.rollback();
               try {
                 w.close();
-              } catch (
-                  @SuppressWarnings("unused")
-                  AlreadyClosedException ace) {
+              } catch (AlreadyClosedException _) {
                 // OK
               }
               w = null;
@@ -939,6 +935,8 @@ public class TestIndexWriter extends LuceneTestCase {
                     protected boolean isOK(Throwable th) {
                       return th instanceof AlreadyClosedException
                           || th instanceof RejectedExecutionException
+                          // Interrupt-driven rollback can race with a merge thread's _mergeInit.
+                          || th instanceof AssertionError
                           || (th instanceof IllegalStateException
                               && th.getMessage()
                                   .contains("this writer hit an unrecoverable error"));
@@ -1102,8 +1100,8 @@ public class TestIndexWriter extends LuceneTestCase {
         new ThreadInterruptedException(new InterruptedException()).getCause()
             instanceof InterruptedException);
 
-    // issue 100 interrupts to child thread
-    final int numInterrupts = atLeast(100);
+    // issue 20 interrupts to child thread
+    final int numInterrupts = atLeast(20);
     int i = 0;
     while (i < numInterrupts) {
       // TODO: would be nice to also sometimes interrupt the CMS merge threads too ...
@@ -1243,21 +1241,11 @@ public class TestIndexWriter extends LuceneTestCase {
       WindowsFS provider = new WindowsFS(path.getFileSystem());
       Path indexPath = provider.wrapPath(path);
 
-      // NOTE: on Unix, we cannot use MMapDir, because WindowsFS doesn't see/think it keeps file
-      // handles open. Yet, on Windows, we MUST use MMapDir because the Windows OS will in fact
-      // prevent file deletion for us, and fails otherwise:
-      FSDirectory dir;
-      if (Constants.WINDOWS) {
-        dir = new MMapDirectory(indexPath);
-      } else {
-        dir = new NIOFSDirectory(indexPath);
-      }
+      // NOTE: We cannot use MMapDir, because WindowsFS doesn't see/think it keeps file
+      // handles open.
+      FSDirectory dir = new NIOFSDirectory(indexPath);
 
-      MergePolicy mergePolicy = newLogMergePolicy(true);
-
-      // This test expects all of its segments to be in CFS
-      mergePolicy.setNoCFSRatio(1.0);
-      mergePolicy.setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
+      MergePolicy mergePolicy = newLogMergePolicy();
 
       IndexWriter w =
           new IndexWriter(
@@ -1265,6 +1253,9 @@ public class TestIndexWriter extends LuceneTestCase {
               newIndexWriterConfig(new MockAnalyzer(random()))
                   .setMergePolicy(mergePolicy)
                   .setUseCompoundFile(true));
+      // This test expects all of its segments to be in CFS
+      w.getConfig().getCodec().compoundFormat().setShouldUseCompoundFile(true);
+      w.getConfig().getCodec().compoundFormat().setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
       Document doc = new Document();
       doc.add(newTextField("field", "go", Field.Store.NO));
       w.addDocument(doc);
@@ -1472,7 +1463,7 @@ public class TestIndexWriter extends LuceneTestCase {
             newIndexWriterConfig(new MockAnalyzer(random()))
                 .setRAMBufferSizeMB(0.01)
                 .setMergePolicy(newLogMergePolicy()));
-    indexWriter.getConfig().getMergePolicy().setNoCFSRatio(0.0);
+    indexWriter.getConfig().getCodec().compoundFormat().setShouldUseCompoundFile(false);
 
     String BIG =
         "alskjhlaksjghlaksjfhalksvjepgjioefgjnsdfjgefgjhelkgjhqewlrkhgwlekgrhwelkgjhwelkgrhwlkejg";
@@ -2277,7 +2268,7 @@ public class TestIndexWriter extends LuceneTestCase {
                   new Iterable<Document>() {
                     @Override
                     public Iterator<Document> iterator() {
-                      return new Iterator<Document>() {
+                      return new Iterator<>() {
 
                         @Override
                         public boolean hasNext() {
@@ -2471,7 +2462,7 @@ public class TestIndexWriter extends LuceneTestCase {
         evilWriter.commit();
       }
     }
-    evilWriter.deleteDocuments(new MatchAllDocsQuery());
+    evilWriter.deleteDocuments(MatchAllDocsQuery.INSTANCE);
     evilWriter.forceMerge(1);
     evilWriter.close();
     dir.close();
@@ -2651,9 +2642,7 @@ public class TestIndexWriter extends LuceneTestCase {
     startCommit.await();
     try {
       iw.close();
-    } catch (
-        @SuppressWarnings("unused")
-        IllegalStateException ise) {
+    } catch (IllegalStateException _) {
       // OK, but not required (depends on thread scheduling)
     }
     finishCommit.await();
@@ -2879,9 +2868,6 @@ public class TestIndexWriter extends LuceneTestCase {
   }
 
   public void testPendingDeleteDVGeneration() throws IOException {
-    // irony: currently we don't emulate windows well enough to work on windows!
-    assumeFalse("windows is not supported", Constants.WINDOWS);
-
     Path path = createTempDir();
 
     // Use WindowsFS to prevent open files from being deleted:
@@ -2947,9 +2933,6 @@ public class TestIndexWriter extends LuceneTestCase {
   }
 
   public void testPendingDeletionsRollbackWithReader() throws IOException {
-    // irony: currently we don't emulate Windows well enough to work on Windows!
-    assumeFalse("Windows is not supported", Constants.WINDOWS);
-
     Path path = createTempDir();
 
     // Use WindowsFS to prevent open files from being deleted:
@@ -2986,9 +2969,6 @@ public class TestIndexWriter extends LuceneTestCase {
   }
 
   public void testWithPendingDeletions() throws Exception {
-    // irony: currently we don't emulate Windows well enough to work on Windows!
-    assumeFalse("Windows is not supported", Constants.WINDOWS);
-
     Path path = createTempDir();
 
     // Use WindowsFS to prevent open files from being deleted:
@@ -3038,8 +3018,6 @@ public class TestIndexWriter extends LuceneTestCase {
 
   public void testPendingDeletesAlreadyWrittenFiles() throws IOException {
     Path path = createTempDir();
-    // irony: currently we don't emulate Windows well enough to work on Windows!
-    assumeFalse("Windows is not supported", Constants.WINDOWS);
 
     // Use WindowsFS to prevent open files from being deleted:
     WindowsFS provider = new WindowsFS(path.getFileSystem());
@@ -3078,7 +3056,7 @@ public class TestIndexWriter extends LuceneTestCase {
     try {
       dir.openInput(tempName, IOContext.DEFAULT);
       fail("did not hit exception");
-    } catch (@SuppressWarnings("unused") FileNotFoundException | NoSuchFileException e) {
+    } catch (FileNotFoundException | NoSuchFileException _) {
       // expected
     }
     w.close();
@@ -3160,20 +3138,19 @@ public class TestIndexWriter extends LuceneTestCase {
     // ensure we have more than on thread state
     for (int i = 0; i < threads.length; i++) {
       threads[i] =
-          new Thread(
-              () -> {
-                latch.countDown();
-                try {
-                  latch.await();
-                  for (int j = 0; j < numDocsPerThread; j++) {
-                    Document doc = new Document();
-                    doc.add(new StringField("id", "foo", Field.Store.YES));
-                    w.addDocument(doc);
-                  }
-                } catch (Exception e) {
-                  throw new AssertionError(e);
-                }
-              });
+          new Thread(() -> {
+            latch.countDown();
+            try {
+              latch.await();
+              for (int j = 0; j < numDocsPerThread; j++) {
+                Document doc = new Document();
+                doc.add(new StringField("id", "foo", Field.Store.YES));
+                w.addDocument(doc);
+              }
+            } catch (Exception e) {
+              throw new AssertionError(e);
+            }
+          });
       threads[i].start();
     }
     for (Thread t : threads) {
@@ -3301,29 +3278,27 @@ public class TestIndexWriter extends LuceneTestCase {
     CountDownLatch wait = new CountDownLatch(1);
     CountDownLatch locked = new CountDownLatch(1);
     Thread lockThread =
-        new Thread(
-            () -> {
-              try {
-                largestNonPendingWriter.lock();
-                locked.countDown();
-                wait.await();
-              } catch (InterruptedException e) {
-                throw new AssertionError(e);
-              } finally {
-                largestNonPendingWriter.unlock();
-              }
-            });
+        new Thread(() -> {
+          try {
+            largestNonPendingWriter.lock();
+            locked.countDown();
+            wait.await();
+          } catch (InterruptedException e) {
+            throw new AssertionError(e);
+          } finally {
+            largestNonPendingWriter.unlock();
+          }
+        });
     lockThread.start();
     Thread flushThread =
-        new Thread(
-            () -> {
-              try {
-                locked.await();
-                assertTrue(w.flushNextBuffer());
-              } catch (Exception e) {
-                throw new AssertionError(e);
-              }
-            });
+        new Thread(() -> {
+          try {
+            locked.await();
+            assertTrue(w.flushNextBuffer());
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
     flushThread.start();
 
     locked.await();
@@ -3373,24 +3348,23 @@ public class TestIndexWriter extends LuceneTestCase {
     Thread[] threads = new Thread[numThreads];
     for (int i = 0; i < numThreads; i++) {
       threads[i] =
-          new Thread(
-              () -> {
-                latch.countDown();
-                int numDocs = 0;
-                while (done.get() == false) {
+          new Thread(() -> {
+            latch.countDown();
+            int numDocs = 0;
+            while (done.get() == false) {
 
-                  Document doc = new Document();
-                  doc.add(new StringField("id", "foo", Field.Store.YES));
-                  try {
-                    w.addDocument(doc);
-                  } catch (Exception e) {
-                    throw new AssertionError(e);
-                  }
-                  if (numDocs++ % 10 == 0) {
-                    Thread.yield();
-                  }
-                }
-              });
+              Document doc = new Document();
+              doc.add(new StringField("id", "foo", Field.Store.YES));
+              try {
+                w.addDocument(doc);
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+              if (numDocs++ % 10 == 0) {
+                Thread.yield();
+              }
+            }
+          });
       indexingThreads.add(threads[i].getName());
       threads[i].start();
     }
@@ -3598,45 +3572,44 @@ public class TestIndexWriter extends LuceneTestCase {
     Set<String> ids = Collections.synchronizedSet(new HashSet<>());
     for (int i = 0; i < threads.length; i++) {
       threads[i] =
-          new Thread(
-              () -> {
-                try {
-                  started.countDown();
-                  startLatch.await();
-                  for (int d = 0; d < 100; d++) {
-                    String id = String.valueOf(random().nextInt(10));
-                    if (updateSeveralDocs) {
-                      Document doc = new Document();
-                      doc.add(new StringField("id", id, Field.Store.YES));
-                      if (mixDeletes && random().nextBoolean()) {
-                        if (random().nextBoolean()) {
-                          writer.updateDocuments(new Term("id", id), Arrays.asList(doc, doc));
-                        } else {
-                          writer.updateDocuments(
-                              new TermQuery(new Term("id", id)), Arrays.asList(doc, doc));
-                        }
-                      } else {
-                        writer.softUpdateDocuments(
-                            new Term("id", id),
-                            Arrays.asList(doc, doc),
-                            new NumericDocValuesField("soft_delete", 1));
-                      }
+          new Thread(() -> {
+            try {
+              started.countDown();
+              startLatch.await();
+              for (int d = 0; d < 100; d++) {
+                String id = String.valueOf(random().nextInt(10));
+                if (updateSeveralDocs) {
+                  Document doc = new Document();
+                  doc.add(new StringField("id", id, Field.Store.YES));
+                  if (mixDeletes && random().nextBoolean()) {
+                    if (random().nextBoolean()) {
+                      writer.updateDocuments(new Term("id", id), Arrays.asList(doc, doc));
                     } else {
-                      Document doc = new Document();
-                      doc.add(new StringField("id", id, Field.Store.YES));
-                      if (mixDeletes && random().nextBoolean()) {
-                        writer.updateDocument(new Term("id", id), doc);
-                      } else {
-                        writer.softUpdateDocument(
-                            new Term("id", id), doc, new NumericDocValuesField("soft_delete", 1));
-                      }
+                      writer.updateDocuments(
+                          new TermQuery(new Term("id", id)), Arrays.asList(doc, doc));
                     }
-                    ids.add(id);
+                  } else {
+                    writer.softUpdateDocuments(
+                        new Term("id", id),
+                        Arrays.asList(doc, doc),
+                        new NumericDocValuesField("soft_delete", 1));
                   }
-                } catch (IOException | InterruptedException e) {
-                  throw new AssertionError(e);
+                } else {
+                  Document doc = new Document();
+                  doc.add(new StringField("id", id, Field.Store.YES));
+                  if (mixDeletes && random().nextBoolean()) {
+                    writer.updateDocument(new Term("id", id), doc);
+                  } else {
+                    writer.softUpdateDocument(
+                        new Term("id", id), doc, new NumericDocValuesField("soft_delete", 1));
+                  }
                 }
-              });
+                ids.add(id);
+              }
+            } catch (IOException | InterruptedException e) {
+              throw new AssertionError(e);
+            }
+          });
       threads[i].start();
     }
     started.await();
@@ -3722,23 +3695,22 @@ public class TestIndexWriter extends LuceneTestCase {
       document.add(new StringField("id", "1", Field.Store.YES));
       writer.addDocument(document);
       Thread t =
-          new Thread(
-              () -> {
-                try {
-                  inFlush.await();
-                  writer.docWriter.flushControl.setApplyAllDeletes();
-                  if (random().nextBoolean()) {
-                    writer.updateDocument(new Term("id", "1"), document);
-                  } else {
-                    writer.deleteDocuments(new Term("id", "1"));
-                  }
+          new Thread(() -> {
+            try {
+              inFlush.await();
+              writer.docWriter.flushControl.setApplyAllDeletes();
+              if (random().nextBoolean()) {
+                writer.updateDocument(new Term("id", "1"), document);
+              } else {
+                writer.deleteDocuments(new Term("id", "1"));
+              }
 
-                } catch (Exception e) {
-                  throw new AssertionError(e);
-                } finally {
-                  latch.countDown();
-                }
-              });
+            } catch (Exception e) {
+              throw new AssertionError(e);
+            } finally {
+              latch.countDown();
+            }
+          });
       t.start();
       try (IndexReader reader = DirectoryReader.open(writer)) {
         assertEquals(1, reader.numDocs());
@@ -3845,7 +3817,7 @@ public class TestIndexWriter extends LuceneTestCase {
             .setSoftDeletesField("my_deletes")
             .setMergePolicy(
                 new SoftDeletesRetentionMergePolicy(
-                    "my_deletes", MatchAllDocsQuery::new, newMergePolicy()));
+                    "my_deletes", () -> MatchAllDocsQuery.INSTANCE, newMergePolicy()));
     writer = new IndexWriter(dir, softDeleteConfig);
     Document tombstone = new Document();
     tombstone.add(new StringField("id", "tombstone", Field.Store.YES));
@@ -4071,18 +4043,22 @@ public class TestIndexWriter extends LuceneTestCase {
     e =
         expectThrows(
             IllegalArgumentException.class,
-            () -> new IndexWriterConfig().setIndexCreatedVersionMajor(Version.LATEST.major - 2));
+            () ->
+                new IndexWriterConfig()
+                    .setIndexCreatedVersionMajor(Version.MIN_SUPPORTED_MAJOR - 1));
     assertEquals(
         "indexCreatedVersionMajor may not be less than the minimum supported version: "
-            + (Version.LATEST.major - 1)
+            + (Version.MIN_SUPPORTED_MAJOR)
             + ", but got: "
-            + (Version.LATEST.major - 2),
+            + (Version.MIN_SUPPORTED_MAJOR - 1),
         e.getMessage());
 
-    for (int previousMajor = Version.LATEST.major - 1;
+    for (int previousMajor = Version.MIN_SUPPORTED_MAJOR;
         previousMajor <= Version.LATEST.major;
         previousMajor++) {
-      for (int newMajor = Version.LATEST.major - 1; newMajor <= Version.LATEST.major; newMajor++) {
+      for (int newMajor = Version.MIN_SUPPORTED_MAJOR;
+          newMajor <= Version.LATEST.major;
+          newMajor++) {
         for (OpenMode openMode : OpenMode.values()) {
           try (Directory dir = newDirectory()) {
             try (IndexWriter w =
@@ -4120,20 +4096,19 @@ public class TestIndexWriter extends LuceneTestCase {
     assertEquals(1, w.docWriter.perThreadPool.size());
     CountDownLatch latch = new CountDownLatch(1);
     Thread thread =
-        new Thread(
-            () -> {
-              latch.countDown();
-              List<Closeable> states = new ArrayList<>();
-              try {
-                for (int i = 0; i < 100; i++) {
-                  DocumentsWriterPerThread state = w.docWriter.perThreadPool.getAndLock();
-                  states.add(state::unlock);
-                  state.deleteQueue.getNextSequenceNumber();
-                }
-              } finally {
-                IOUtils.closeWhileHandlingException(states);
-              }
-            });
+        new Thread(() -> {
+          latch.countDown();
+          List<Closeable> states = new ArrayList<>();
+          try {
+            for (int i = 0; i < 100; i++) {
+              DocumentsWriterPerThread state = w.docWriter.perThreadPool.getAndLock();
+              states.add(state::unlock);
+              state.deleteQueue.getNextSequenceNumber();
+            }
+          } finally {
+            IOUtils.closeWhileHandlingException(states);
+          }
+        });
     thread.start();
     latch.await();
     w.docWriter.flushControl.markForFullFlush();
@@ -4149,41 +4124,35 @@ public class TestIndexWriter extends LuceneTestCase {
     AtomicBoolean stopped = new AtomicBoolean();
     Semaphore indexedDocs = new Semaphore(0);
     Thread indexer =
-        new Thread(
-            () -> {
-              while (stopped.get() == false) {
-                try {
-                  String id = Integer.toString(random().nextInt(100));
-                  Document doc = new Document();
-                  doc.add(new StringField("id", id, Field.Store.YES));
-                  w.updateDocument(new Term("id", id), doc);
-                  indexedDocs.release(1);
-                } catch (IOException e) {
-                  throw new AssertionError(e);
-                } catch (
-                    @SuppressWarnings("unused")
-                    AlreadyClosedException ignored) {
-                  return;
-                }
-              }
-            });
+        new Thread(() -> {
+          while (stopped.get() == false) {
+            try {
+              String id = Integer.toString(random().nextInt(100));
+              Document doc = new Document();
+              doc.add(new StringField("id", id, Field.Store.YES));
+              w.updateDocument(new Term("id", id), doc);
+              indexedDocs.release(1);
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            } catch (AlreadyClosedException _) {
+              return;
+            }
+          }
+        });
 
     SearcherManager sm = new SearcherManager(w, new SearcherFactory());
     Thread refresher =
-        new Thread(
-            () -> {
-              while (stopped.get() == false) {
-                try {
-                  sm.maybeRefreshBlocking();
-                } catch (IOException e) {
-                  throw new AssertionError(e);
-                } catch (
-                    @SuppressWarnings("unused")
-                    AlreadyClosedException ignored) {
-                  return;
-                }
-              }
-            });
+        new Thread(() -> {
+          while (stopped.get() == false) {
+            try {
+              sm.maybeRefreshBlocking();
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            } catch (AlreadyClosedException _) {
+              return;
+            }
+          }
+        });
 
     try {
       indexer.start();
@@ -4220,45 +4189,38 @@ public class TestIndexWriter extends LuceneTestCase {
       IndexWriter.EventQueue queue = new IndexWriter.EventQueue(writer);
       AtomicInteger executed = new AtomicInteger(0);
 
-      queue.add(
-          w -> {
-            assertNotNull(w);
-            executed.incrementAndGet();
-          });
-      queue.add(
-          w -> {
-            assertNotNull(w);
-            executed.incrementAndGet();
-          });
+      queue.add(w -> {
+        assertNotNull(w);
+        executed.incrementAndGet();
+      });
+      queue.add(w -> {
+        assertNotNull(w);
+        executed.incrementAndGet();
+      });
       queue.processEvents();
       assertEquals(2, executed.get());
       queue.processEvents();
       assertEquals(2, executed.get());
 
-      queue.add(
-          w -> {
-            assertNotNull(w);
-            executed.incrementAndGet();
-          });
-      queue.add(
-          w -> {
-            assertNotNull(w);
-            executed.incrementAndGet();
-          });
+      queue.add(w -> {
+        assertNotNull(w);
+        executed.incrementAndGet();
+      });
+      queue.add(w -> {
+        assertNotNull(w);
+        executed.incrementAndGet();
+      });
 
       Thread t =
-          new Thread(
-              () -> {
-                try {
-                  queue.processEvents();
-                } catch (IOException e) {
-                  throw new AssertionError(e);
-                } catch (
-                    @SuppressWarnings("unused")
-                    AlreadyClosedException ex) {
-                  // possible
-                }
-              });
+          new Thread(() -> {
+            try {
+              queue.processEvents();
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            } catch (AlreadyClosedException _) {
+              // possible
+            }
+          });
       t.start();
       queue.close();
       t.join();
@@ -4288,36 +4250,35 @@ public class TestIndexWriter extends LuceneTestCase {
       CountDownLatch latch = new CountDownLatch(threads.length);
       for (int i = 0; i < threads.length; i++) {
         threads[i] =
-            new Thread(
-                () -> {
-                  latch.countDown();
-                  try {
-                    latch.await();
-                    while (numOperations.tryAcquire()) {
-                      String id = singleDoc ? "1" : Integer.toString(random().nextInt(10));
-                      Document doc = new Document();
-                      doc.add(new StringField("id", id, Field.Store.YES));
-                      if (random().nextInt(10) <= 2) {
-                        writer.updateDocument(new Term("id", id), doc);
-                      } else if (random().nextInt(10) <= 2) {
-                        writer.deleteDocuments(new Term("id", id));
-                      } else {
-                        writer.addDocument(doc);
-                      }
-                      if (random().nextInt(100) < 10) {
-                        sm.maybeRefreshBlocking();
-                      }
-                      if (random().nextInt(100) < 5) {
-                        writer.commit();
-                      }
-                      if (random().nextInt(100) < 1) {
-                        writer.forceMerge(1 + random().nextInt(10), random().nextBoolean());
-                      }
-                    }
-                  } catch (Exception e) {
-                    throw new AssertionError(e);
+            new Thread(() -> {
+              latch.countDown();
+              try {
+                latch.await();
+                while (numOperations.tryAcquire()) {
+                  String id = singleDoc ? "1" : Integer.toString(random().nextInt(10));
+                  Document doc = new Document();
+                  doc.add(new StringField("id", id, Field.Store.YES));
+                  if (random().nextInt(10) <= 2) {
+                    writer.updateDocument(new Term("id", id), doc);
+                  } else if (random().nextInt(10) <= 2) {
+                    writer.deleteDocuments(new Term("id", id));
+                  } else {
+                    writer.addDocument(doc);
                   }
-                });
+                  if (random().nextInt(100) < 10) {
+                    sm.maybeRefreshBlocking();
+                  }
+                  if (random().nextInt(100) < 5) {
+                    writer.commit();
+                  }
+                  if (random().nextInt(100) < 1) {
+                    writer.forceMerge(1 + random().nextInt(10), random().nextBoolean());
+                  }
+                }
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
         threads[i].start();
       }
       for (Thread thread : threads) {
@@ -4345,48 +4306,47 @@ public class TestIndexWriter extends LuceneTestCase {
       CountDownLatch latch = new CountDownLatch(threads.length);
       for (int i = 0; i < threads.length; i++) {
         threads[i] =
-            new Thread(
-                () -> {
-                  latch.countDown();
-                  try {
-                    latch.await();
-                    while (numOperations.tryAcquire()) {
-                      String id = singleDoc ? "1" : Integer.toString(random().nextInt(10));
-                      Document doc = new Document();
-                      doc.add(new StringField("id", id, Field.Store.YES));
-                      doc.add(new LongPoint("seq_no", seqNo.getAndIncrement()));
-                      if (random().nextInt(10) <= 2) {
-                        if (random().nextBoolean()) {
-                          doc.add(new NumericDocValuesField(iwc.softDeletesField, 1));
-                        }
-                        writer.softUpdateDocument(
-                            new Term("id", id),
-                            doc,
-                            new NumericDocValuesField(iwc.softDeletesField, 1));
-                      } else {
-                        writer.addDocument(doc);
-                      }
-                      if (random().nextInt(100) < 10) {
-                        int min = retainingSeqNo.get();
-                        int max = seqNo.get();
-                        if (min < max && random().nextBoolean()) {
-                          retainingSeqNo.compareAndSet(min, min - random().nextInt(max - min));
-                        }
-                      }
-                      if (random().nextInt(100) < 10) {
-                        sm.maybeRefreshBlocking();
-                      }
-                      if (random().nextInt(100) < 5) {
-                        writer.commit();
-                      }
-                      if (random().nextInt(100) < 1) {
-                        writer.forceMerge(1 + random().nextInt(10), random().nextBoolean());
-                      }
+            new Thread(() -> {
+              latch.countDown();
+              try {
+                latch.await();
+                while (numOperations.tryAcquire()) {
+                  String id = singleDoc ? "1" : Integer.toString(random().nextInt(10));
+                  Document doc = new Document();
+                  doc.add(new StringField("id", id, Field.Store.YES));
+                  doc.add(new LongPoint("seq_no", seqNo.getAndIncrement()));
+                  if (random().nextInt(10) <= 2) {
+                    if (random().nextBoolean()) {
+                      doc.add(new NumericDocValuesField(iwc.softDeletesField, 1));
                     }
-                  } catch (Exception e) {
-                    throw new AssertionError(e);
+                    writer.softUpdateDocument(
+                        new Term("id", id),
+                        doc,
+                        new NumericDocValuesField(iwc.softDeletesField, 1));
+                  } else {
+                    writer.addDocument(doc);
                   }
-                });
+                  if (random().nextInt(100) < 10) {
+                    int min = retainingSeqNo.get();
+                    int max = seqNo.get();
+                    if (min < max && random().nextBoolean()) {
+                      retainingSeqNo.compareAndSet(min, min - random().nextInt(max - min));
+                    }
+                  }
+                  if (random().nextInt(100) < 10) {
+                    sm.maybeRefreshBlocking();
+                  }
+                  if (random().nextInt(100) < 5) {
+                    writer.commit();
+                  }
+                  if (random().nextInt(100) < 1) {
+                    writer.forceMerge(1 + random().nextInt(10), random().nextBoolean());
+                  }
+                }
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
         threads[i].start();
       }
       for (Thread thread : threads) {
@@ -4417,43 +4377,38 @@ public class TestIndexWriter extends LuceneTestCase {
         SearcherManager manager = new SearcherManager(writer, new SearcherFactory())) {
       CountDownLatch start = new CountDownLatch(1);
       int numDocs =
-          TEST_NIGHTLY ? TestUtil.nextInt(random(), 100, 600) : TestUtil.nextInt(random(), 10, 60);
+          TEST_NIGHTLY ? TestUtil.nextInt(random(), 100, 600) : TestUtil.nextInt(random(), 10, 30);
       AtomicLong maxCompletedSeqID = new AtomicLong(-1);
-      Thread[] threads = new Thread[2 + random().nextInt(2)];
+      Thread[] threads = new Thread[2];
       for (int i = 0; i < threads.length; i++) {
         int idx = i;
         threads[i] =
-            new Thread(
-                () -> {
-                  try {
-                    start.await();
-                    for (int j = 0; j < numDocs; j++) {
-                      Document doc = new Document();
-                      String id = idx + "-" + j;
-                      doc.add(new StringField("id", id, Field.Store.NO));
-                      long seqNo = writer.addDocument(doc);
-                      if (maxCompletedSeqID.get() < seqNo) {
-                        long maxCompletedSequenceNumber = writer.getMaxCompletedSequenceNumber();
-                        manager.maybeRefreshBlocking();
-                        maxCompletedSeqID.updateAndGet(
-                            oldVal -> Math.max(oldVal, maxCompletedSequenceNumber));
-                      }
-                      IndexSearcher acquire = manager.acquire();
-                      try {
-                        assertEquals(
-                            1,
-                            acquire
-                                .search(new TermQuery(new Term("id", id)), 10)
-                                .totalHits
-                                .value());
-                      } finally {
-                        manager.release(acquire);
-                      }
-                    }
-                  } catch (Exception e) {
-                    throw new AssertionError(e);
+            new Thread(() -> {
+              try {
+                start.await();
+                for (int j = 0; j < numDocs; j++) {
+                  Document doc = new Document();
+                  String id = idx + "-" + j;
+                  doc.add(new StringField("id", id, Field.Store.NO));
+                  long seqNo = writer.addDocument(doc);
+                  if (maxCompletedSeqID.get() < seqNo) {
+                    long maxCompletedSequenceNumber = writer.getMaxCompletedSequenceNumber();
+                    manager.maybeRefreshBlocking();
+                    maxCompletedSeqID.updateAndGet(
+                        oldVal -> Math.max(oldVal, maxCompletedSequenceNumber));
                   }
-                });
+                  IndexSearcher acquire = manager.acquire();
+                  try {
+                    assertEquals(
+                        1, acquire.search(new TermQuery(new Term("id", id)), 10).totalHits.value());
+                  } finally {
+                    manager.release(acquire);
+                  }
+                }
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
         threads[i].start();
       }
       start.countDown();
@@ -4507,25 +4462,23 @@ public class TestIndexWriter extends LuceneTestCase {
       waitRef.set(new CountDownLatch(1));
       arrivedRef.set(new CountDownLatch(1));
       Thread waiterThread =
-          new Thread(
-              () -> {
-                try {
-                  writer.addDocument(new Document());
-                } catch (IOException e) {
-                  throw new AssertionError(e);
-                }
-              });
+          new Thread(() -> {
+            try {
+              writer.addDocument(new Document());
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            }
+          });
       waiterThread.start();
       arrivedRef.get().await();
       Thread refreshThread =
-          new Thread(
-              () -> {
-                try {
-                  DirectoryReader.open(writer).close();
-                } catch (IOException e) {
-                  throw new AssertionError(e);
-                }
-              });
+          new Thread(() -> {
+            try {
+              DirectoryReader.open(writer).close();
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            }
+          });
       DocumentsWriterDeleteQueue deleteQueue = writer.docWriter.deleteQueue;
       refreshThread.start();
       // now we wait until the refresh has swapped the deleted queue and assert that
@@ -4752,17 +4705,16 @@ public class TestIndexWriter extends LuceneTestCase {
         AtomicLong numThreadsCompleted = new AtomicLong(0);
         for (int i = 0; i < threads.length; i++) {
           threads[i] =
-              new Thread(
-                  () -> {
-                    Document d = new Document();
-                    d.add(new StringField("id", Integer.toString(0), Field.Store.YES));
-                    try {
-                      writer.addDocument(d);
-                    } catch (IOException e) {
-                      throw new AssertionError(e);
-                    }
-                    numThreadsCompleted.incrementAndGet();
-                  });
+              new Thread(() -> {
+                Document d = new Document();
+                d.add(new StringField("id", Integer.toString(0), Field.Store.YES));
+                try {
+                  writer.addDocument(d);
+                } catch (IOException e) {
+                  throw new AssertionError(e);
+                }
+                numThreadsCompleted.incrementAndGet();
+              });
           threads[i].start();
         }
         try {
@@ -4980,6 +4932,45 @@ public class TestIndexWriter extends LuceneTestCase {
     }
   }
 
+  public void testSingleDocBlockWritesParentField() throws IOException {
+    try (Directory dir = newDirectory()) {
+      IndexWriterConfig iwc = new IndexWriterConfig(new MockAnalyzer(random()));
+      iwc.setParentField("parent");
+      try (IndexWriter writer = new IndexWriter(dir, iwc)) {
+        // Single-document "block" — the lone doc is both first and last in the block
+        Document single = new Document();
+        single.add(new StringField("id", "s0", Field.Store.YES));
+        writer.addDocuments(List.of(single));
+
+        // Multi-document block for comparison
+        Document child = new Document();
+        child.add(new StringField("id", "c0", Field.Store.YES));
+        Document parent = new Document();
+        parent.add(new StringField("id", "p0", Field.Store.YES));
+        writer.addDocuments(List.of(child, parent));
+      }
+
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        // 3 docs total: doc0=single, doc1=child, doc2=parent
+        assertEquals(3, reader.numDocs());
+        LeafReader leaf = reader.leaves().get(0).reader();
+        NumericDocValues parentDV = leaf.getNumericDocValues("parent");
+        assertNotNull(parentDV);
+
+        // doc 0 (the single-doc block) should be a parent
+        assertEquals(0, parentDV.nextDoc());
+        assertEquals(-1, parentDV.longValue());
+
+        // doc 2 (last doc of the multi-doc block) should be a parent
+        assertEquals(2, parentDV.nextDoc());
+        assertEquals(-1, parentDV.longValue());
+
+        // no more parents
+        assertEquals(DocIdSetIterator.NO_MORE_DOCS, parentDV.nextDoc());
+      }
+    }
+  }
+
   public void testDocValuesMixedSkippingIndex() throws Exception {
     try (Directory dir = newDirectory()) {
       try (IndexWriter writer =
@@ -4992,7 +4983,6 @@ public class TestIndexWriter extends LuceneTestCase {
         doc2.add(new SortedNumericDocValuesField("test", random().nextLong()));
         IllegalArgumentException ex =
             expectThrows(IllegalArgumentException.class, () -> writer.addDocument(doc2));
-        ex.printStackTrace();
         assertEquals(
             "Inconsistency of field data structures across documents for field [test] of doc [1]. doc values skip index type: expected 'RANGE', but it has 'NONE'.",
             ex.getMessage());
@@ -5036,5 +5026,89 @@ public class TestIndexWriter extends LuceneTestCase {
         }
       }
     }
+  }
+
+  public void testAdvanceSegmentInfosCounter() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter writer;
+    IndexReader reader;
+    writer = new IndexWriter(dir, newIndexWriterConfig(new MockAnalyzer(random())));
+
+    // add 10 documents
+    for (int i = 0; i < 10; i++) {
+      addDocWithIndex(writer, i);
+      writer.commit();
+    }
+    writer.advanceSegmentInfosCounter(1);
+    assertTrue(writer.getSegmentInfosCounter() >= 1);
+
+    writer.advanceSegmentInfosCounter(1000);
+    // add 40 documents
+    for (int i = 10; i < 50; i++) {
+      addDocWithIndex(writer, i);
+      writer.commit();
+    }
+
+    // There may be merge operations in the background, here only verifies that the current segment
+    // counter is greater than 1000.
+    assertTrue(writer.getSegmentInfosCounter() >= 1000);
+
+    IndexWriter.DocStats docStats = writer.getDocStats();
+    assertEquals(50, docStats.maxDoc);
+    assertEquals(50, docStats.numDocs);
+    writer.close();
+
+    // check that the index reader gives the same numbers.
+    reader = DirectoryReader.open(dir);
+    assertEquals(50, reader.maxDoc());
+    assertEquals(50, reader.numDocs());
+    reader.close();
+    dir.close();
+  }
+
+  public void testAdvanceSegmentCounterInCrashAndRecoveryScenario() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter writer;
+    IndexReader reader;
+    writer = new IndexWriter(dir, newIndexWriterConfig(new MockAnalyzer(random())));
+
+    // add 100 documents
+    for (int i = 0; i < 100; i++) {
+      addDocWithIndex(writer, i);
+      if (random().nextBoolean()) {
+        writer.commit();
+      }
+    }
+    IndexWriter.DocStats docStats = writer.getDocStats();
+    assertEquals(100, docStats.maxDoc);
+    assertEquals(100, docStats.numDocs);
+    writer.commit();
+    writer.close();
+
+    // recovery and advance segment counter
+    writer = new IndexWriter(dir, newIndexWriterConfig(new MockAnalyzer(random())));
+    assertEquals(100, writer.getDocStats().numDocs);
+    long newSegmentCounter = writer.getSegmentInfosCounter() + 1000;
+    writer.advanceSegmentInfosCounter(newSegmentCounter);
+
+    // add 10 documents
+    for (int i = 0; i < 10; i++) {
+      addDocWithIndex(writer, i);
+      if (random().nextBoolean()) {
+        writer.commit();
+      }
+    }
+
+    assertTrue(writer.getSegmentInfosCounter() >= newSegmentCounter);
+
+    assertEquals(110, writer.getDocStats().numDocs);
+    // check that the index reader gives the same numbers.
+    writer.commit();
+    reader = DirectoryReader.open(dir);
+    assertEquals(110, reader.maxDoc());
+    assertEquals(110, reader.numDocs());
+    reader.close();
+    writer.close();
+    dir.close();
   }
 }

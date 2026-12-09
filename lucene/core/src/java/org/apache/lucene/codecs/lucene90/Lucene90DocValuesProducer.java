@@ -21,6 +21,7 @@ import static org.apache.lucene.codecs.lucene90.Lucene90DocValuesFormat.SKIP_IND
 import static org.apache.lucene.codecs.lucene90.Lucene90DocValuesFormat.TERMS_DICT_BLOCK_LZ4_SHIFT;
 
 import java.io.IOException;
+import java.util.Arrays;
 import org.apache.lucene.codecs.CodecUtil;
 import org.apache.lucene.codecs.DocValuesProducer;
 import org.apache.lucene.index.BaseTermsEnum;
@@ -33,6 +34,7 @@ import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.IndexFileNames;
+import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentReadState;
@@ -46,10 +48,11 @@ import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.store.ByteArrayDataInput;
 import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.DataInput;
+import org.apache.lucene.store.FileTypeHint;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.RandomAccessInput;
-import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.LongValues;
 import org.apache.lucene.util.compress.LZ4;
@@ -65,6 +68,10 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
   private final IntObjectHashMap<SortedNumericEntry> sortedNumerics;
   private final IntObjectHashMap<DocValuesSkipperEntry> skippers;
   private final IndexInput data;
+  private final IndexInput skipIndexData;
+  // Sparse-field presence (IndexedDISI) file. Null for pre-VERSION_DISI_SEPARATE_FILE segments,
+  // which still keep the IndexedDISI in .dvd.
+  private final IndexInput disiData;
   private final int maxDoc;
   private int version = -1;
   private final boolean merging;
@@ -75,7 +82,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       String dataCodec,
       String dataExtension,
       String metaCodec,
-      String metaExtension)
+      String metaExtension,
+      String skipIndexCodec,
+      String skipIndexExtension,
+      String disiCodec,
+      String disiExtension)
       throws IOException {
     String metaName =
         IndexFileNames.segmentFileName(state.segmentInfo.name, state.segmentSuffix, metaExtension);
@@ -104,6 +115,10 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
 
         readFields(in, state.fieldInfos);
 
+        if (version < Lucene90DocValuesFormat.VERSION_SKIPPER_MAX_VALUE_COUNT) {
+          inferMaxValueCounts(state.fieldInfos);
+        }
+
       } catch (Throwable exception) {
         priorE = exception;
       } finally {
@@ -113,11 +128,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
 
     String dataName =
         IndexFileNames.segmentFileName(state.segmentInfo.name, state.segmentSuffix, dataExtension);
-    // Doc-values have a forward-only access pattern, so pass ReadAdvice.NORMAL to perform
-    // readahead.
-    this.data =
-        state.directory.openInput(dataName, state.context.withReadAdvice(ReadAdvice.NORMAL));
-    boolean success = false;
+    // Doc-values have a forward-only access pattern
+    this.data = state.directory.openInput(dataName, state.context.withHints(FileTypeHint.DATA));
     try {
       final int version2 =
           CodecUtil.checkIndexHeader(
@@ -137,12 +149,68 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some forms of corruption
       // such as file truncation.
       CodecUtil.retrieveChecksum(data);
+    } catch (Throwable t) {
+      IOUtils.closeWhileSuppressingExceptions(t, data);
+      throw t;
+    }
 
-      success = true;
-    } finally {
-      if (!success) {
-        IOUtils.closeWhileHandlingException(this.data);
+    if (version >= Lucene90DocValuesFormat.VERSION_SKIPPER_SEPARATE_FILE) {
+      IndexInput skipIn = null;
+      try {
+        String skipIndexName =
+            IndexFileNames.segmentFileName(
+                state.segmentInfo.name, state.segmentSuffix, skipIndexExtension);
+        skipIn =
+            state.directory.openInput(skipIndexName, state.context.withHints(FileTypeHint.INDEX));
+        final int skipVersion =
+            CodecUtil.checkIndexHeader(
+                skipIn,
+                skipIndexCodec,
+                Lucene90DocValuesFormat.VERSION_SKIPPER_SEPARATE_FILE,
+                Lucene90DocValuesFormat.VERSION_CURRENT,
+                state.segmentInfo.getId(),
+                state.segmentSuffix);
+        if (version != skipVersion) {
+          throw new CorruptIndexException(
+              "Format versions mismatch: meta=" + version + ", skipIndex=" + skipVersion, skipIn);
+        }
+        CodecUtil.retrieveChecksum(skipIn);
+      } catch (Throwable t) {
+        IOUtils.closeWhileSuppressingExceptions(t, data, skipIn);
+        throw t;
       }
+      this.skipIndexData = skipIn;
+    } else {
+      this.skipIndexData = null;
+    }
+
+    if (version >= Lucene90DocValuesFormat.VERSION_DISI_SEPARATE_FILE) {
+      IndexInput disiIn = null;
+      try {
+        String disiName =
+            IndexFileNames.segmentFileName(
+                state.segmentInfo.name, state.segmentSuffix, disiExtension);
+        disiIn = state.directory.openInput(disiName, state.context.withHints(FileTypeHint.INDEX));
+        final int disiVersion =
+            CodecUtil.checkIndexHeader(
+                disiIn,
+                disiCodec,
+                Lucene90DocValuesFormat.VERSION_DISI_SEPARATE_FILE,
+                Lucene90DocValuesFormat.VERSION_CURRENT,
+                state.segmentInfo.getId(),
+                state.segmentSuffix);
+        if (version != disiVersion) {
+          throw new CorruptIndexException(
+              "Format versions mismatch: meta=" + version + ", disi=" + disiVersion, disiIn);
+        }
+        CodecUtil.retrieveChecksum(disiIn);
+      } catch (Throwable t) {
+        IOUtils.closeWhileSuppressingExceptions(t, data, skipIndexData, disiIn);
+        throw t;
+      }
+      this.disiData = disiIn;
+    } else {
+      this.disiData = null;
     }
   }
 
@@ -155,6 +223,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       IntObjectHashMap<SortedNumericEntry> sortedNumerics,
       IntObjectHashMap<DocValuesSkipperEntry> skippers,
       IndexInput data,
+      IndexInput skipIndexData,
+      IndexInput disiData,
       int maxDoc,
       int version,
       boolean merging) {
@@ -165,6 +235,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     this.sortedNumerics = sortedNumerics;
     this.skippers = skippers;
     this.data = data.clone();
+    this.skipIndexData = skipIndexData != null ? skipIndexData.clone() : null;
+    this.disiData = disiData != null ? disiData.clone() : null;
     this.maxDoc = maxDoc;
     this.version = version;
     this.merging = merging;
@@ -180,9 +252,84 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         sortedNumerics,
         skippers,
         data,
+        skipIndexData,
+        disiData,
         maxDoc,
         version,
         true);
+  }
+
+  /**
+   * Builds a sparse field's {@link IndexedDISI}.
+   *
+   * <p>Since {@link Lucene90DocValuesFormat#VERSION_DISI_SEPARATE_FILE} the bytes live in the
+   * {@code .dvp} file; for older segments they are inline in {@code .dvd}. The offset, length and
+   * shape are read from the metadata in both cases.
+   */
+  private IndexedDISI newIndexedDISI(
+      long docsWithFieldOffset,
+      long docsWithFieldLength,
+      short jumpTableEntryCount,
+      byte denseRankPower,
+      long numValues)
+      throws IOException {
+    final IndexInput in = disiData != null ? disiData : data;
+    return new IndexedDISI(
+        in,
+        docsWithFieldOffset,
+        docsWithFieldLength,
+        jumpTableEntryCount,
+        denseRankPower,
+        numValues);
+  }
+
+  private void inferMaxValueCounts(FieldInfos fieldInfos) {
+    for (var cursor : skippers) {
+      DocValuesSkipperEntry entry = cursor.value;
+      if (entry.maxValueCount == -1 && entry.docCount != 0) {
+        int fieldNumber = cursor.key;
+        FieldInfo info = fieldInfos.fieldInfo(fieldNumber);
+        int inferredMaxValueCount = -1;
+        if (info != null) {
+          switch (info.getDocValuesType()) {
+            case NUMERIC, SORTED -> inferredMaxValueCount = 1;
+            case SORTED_NUMERIC -> {
+              SortedNumericEntry sne = sortedNumerics.get(fieldNumber);
+              if (sne != null && sne.numValues == sne.numDocsWithField) {
+                inferredMaxValueCount = 1;
+              }
+            }
+            case SORTED_SET -> {
+              SortedSetEntry sse = sortedSets.get(fieldNumber);
+              if (sse != null) {
+                if (sse.singleValueEntry != null) {
+                  inferredMaxValueCount = 1;
+                } else if (sse.ordsEntry != null
+                    && sse.ordsEntry.numValues == sse.ordsEntry.numDocsWithField) {
+                  inferredMaxValueCount = 1;
+                }
+              }
+            }
+            // $CASES-OMITTED$
+            default -> {
+              // leave as -1
+            }
+          }
+        }
+        if (inferredMaxValueCount != -1) {
+          skippers.put(
+              fieldNumber,
+              new DocValuesSkipperEntry(
+                  entry.offset,
+                  entry.length,
+                  entry.minValue,
+                  entry.maxValue,
+                  entry.docCount,
+                  entry.maxDocId,
+                  inferredMaxValueCount));
+        }
+      }
+    }
   }
 
   private void readFields(IndexInput meta, FieldInfos infos) throws IOException {
@@ -192,28 +339,29 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         throw new CorruptIndexException("Invalid field number: " + fieldNumber, meta);
       }
       byte type = meta.readByte();
+      DocValuesSkipperEntry skipper = null;
       if (info.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
-        skippers.put(info.number, readDocValueSkipperMeta(meta));
+        skipper = readDocValueSkipperMeta(meta);
+        skippers.put(info.number, skipper);
       }
-      if (type == Lucene90DocValuesFormat.NUMERIC) {
-        numerics.put(info.number, readNumeric(meta));
-      } else if (type == Lucene90DocValuesFormat.BINARY) {
-        binaries.put(info.number, readBinary(meta));
-      } else if (type == Lucene90DocValuesFormat.SORTED) {
-        sorted.put(info.number, readSorted(meta));
-      } else if (type == Lucene90DocValuesFormat.SORTED_SET) {
-        sortedSets.put(info.number, readSortedSet(meta));
-      } else if (type == Lucene90DocValuesFormat.SORTED_NUMERIC) {
-        sortedNumerics.put(info.number, readSortedNumeric(meta));
-      } else {
-        throw new CorruptIndexException("invalid type: " + type, meta);
+      switch (type) {
+        case Lucene90DocValuesFormat.NUMERIC ->
+            numerics.put(info.number, readNumeric(meta, skipper));
+        case Lucene90DocValuesFormat.BINARY -> binaries.put(info.number, readBinary(meta));
+        case Lucene90DocValuesFormat.SORTED -> sorted.put(info.number, readSorted(meta, skipper));
+        case Lucene90DocValuesFormat.SORTED_SET ->
+            sortedSets.put(info.number, readSortedSet(meta, skipper));
+        case Lucene90DocValuesFormat.SORTED_NUMERIC ->
+            sortedNumerics.put(info.number, readSortedNumeric(meta, skipper));
+        default -> throw new CorruptIndexException("invalid type: " + type, meta);
       }
     }
   }
 
-  private NumericEntry readNumeric(IndexInput meta) throws IOException {
+  private NumericEntry readNumeric(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     NumericEntry entry = new NumericEntry();
-    readNumeric(meta, entry);
+    readNumeric(meta, entry, skipper);
     return entry;
   }
 
@@ -224,12 +372,30 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     long minValue = meta.readLong();
     int docCount = meta.readInt();
     int maxDocID = meta.readInt();
+    final int maxValueCount;
+    if (version >= Lucene90DocValuesFormat.VERSION_SKIPPER_MAX_VALUE_COUNT) {
+      maxValueCount = meta.readInt();
+    } else {
+      maxValueCount = docCount == 0 ? 0 : -1;
+    }
 
-    return new DocValuesSkipperEntry(offset, length, minValue, maxValue, docCount, maxDocID);
+    return new DocValuesSkipperEntry(
+        offset, length, minValue, maxValue, docCount, maxDocID, maxValueCount);
   }
 
-  private void readNumeric(IndexInput meta, NumericEntry entry) throws IOException {
+  private void readNumeric(IndexInput meta, NumericEntry entry, DocValuesSkipperEntry skipper)
+      throws IOException {
     entry.docsWithFieldOffset = meta.readLong();
+    if (entry.docsWithFieldOffset == -3) {
+      if (version < Lucene90DocValuesFormat.VERSION_VALUES_FROM_SKIPPER
+          || skipper == null
+          || skipper.docCount != maxDoc
+          || skipper.maxValueCount != 1) {
+        throw new CorruptIndexException(
+            "values can only be read from a dense single-valued skip index", meta);
+      }
+      entry.valuesSkipper = skipper;
+    }
     entry.docsWithFieldLength = meta.readLong();
     entry.jumpTableEntryCount = meta.readShort();
     entry.denseRankPower = meta.readByte();
@@ -281,21 +447,23 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     return entry;
   }
 
-  private SortedEntry readSorted(IndexInput meta) throws IOException {
+  private SortedEntry readSorted(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedEntry entry = new SortedEntry();
     entry.ordsEntry = new NumericEntry();
-    readNumeric(meta, entry.ordsEntry);
+    readNumeric(meta, entry.ordsEntry, skipper);
     entry.termsDictEntry = new TermsDictEntry();
     readTermDict(meta, entry.termsDictEntry);
     return entry;
   }
 
-  private SortedSetEntry readSortedSet(IndexInput meta) throws IOException {
+  private SortedSetEntry readSortedSet(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedSetEntry entry = new SortedSetEntry();
     byte multiValued = meta.readByte();
     switch (multiValued) {
       case 0: // singlevalued
-        entry.singleValueEntry = readSorted(meta);
+        entry.singleValueEntry = readSorted(meta, skipper);
         return entry;
       case 1: // multivalued
         break;
@@ -303,7 +471,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         throw new CorruptIndexException("Invalid multiValued flag: " + multiValued, meta);
     }
     entry.ordsEntry = new SortedNumericEntry();
-    readSortedNumeric(meta, entry.ordsEntry);
+    readSortedNumeric(meta, entry.ordsEntry, skipper);
     entry.termsDictEntry = new TermsDictEntry();
     readTermDict(meta, entry.termsDictEntry);
     return entry;
@@ -332,15 +500,16 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     entry.termsIndexAddressesLength = meta.readLong();
   }
 
-  private SortedNumericEntry readSortedNumeric(IndexInput meta) throws IOException {
+  private SortedNumericEntry readSortedNumeric(IndexInput meta, DocValuesSkipperEntry skipper)
+      throws IOException {
     SortedNumericEntry entry = new SortedNumericEntry();
-    readSortedNumeric(meta, entry);
+    readSortedNumeric(meta, entry, skipper);
     return entry;
   }
 
-  private SortedNumericEntry readSortedNumeric(IndexInput meta, SortedNumericEntry entry)
-      throws IOException {
-    readNumeric(meta, entry);
+  private SortedNumericEntry readSortedNumeric(
+      IndexInput meta, SortedNumericEntry entry, DocValuesSkipperEntry skipper) throws IOException {
+    readNumeric(meta, entry, skipper);
     entry.numDocsWithField = meta.readInt();
     if (entry.numDocsWithField != entry.numValues) {
       entry.addressesOffset = meta.readLong();
@@ -354,11 +523,186 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
 
   @Override
   public void close() throws IOException {
-    data.close();
+    IOUtils.close(data, skipIndexData, disiData);
   }
 
   private record DocValuesSkipperEntry(
-      long offset, long length, long minValue, long maxValue, int docCount, int maxDocId) {}
+      long offset,
+      long length,
+      long minValue,
+      long maxValue,
+      int docCount,
+      int maxDocId,
+      int maxValueCount) {}
+
+  // Cached VectorizationProvider instance to avoid repeated stack walks in ensureCaller()
+  private static final org.apache.lucene.internal.vectorization.DocValuesRangeSupport
+      DOC_VALUES_RANGE_SUPPORT =
+          org.apache.lucene.internal.vectorization.VectorizationProvider.getInstance()
+              .getDocValuesRangeSupport();
+  private static final org.apache.lucene.internal.vectorization.DocValuesBulkDecodeSupport
+      DOC_VALUES_BULK_DECODE_SUPPORT =
+          org.apache.lucene.internal.vectorization.VectorizationProvider.getInstance()
+              .getDocValuesBulkDecodeSupport();
+
+  static void rangeIntoBitSet(
+      org.apache.lucene.util.LongValues values,
+      int fromDoc,
+      int toDoc,
+      long minValue,
+      long maxValue,
+      FixedBitSet bitSet,
+      int offset) {
+    DOC_VALUES_RANGE_SUPPORT.rangeIntoBitSet(
+        values, fromDoc, toDoc, minValue, maxValue, bitSet, offset);
+  }
+
+  /**
+   * Transforms query bounds {@code [minValue, maxValue]} into the encoded domain where stored
+   * values satisfy {@code stored = raw * mul + delta}. Returns {@code {encodedMin, encodedMax}} or
+   * {@code null} if the range is empty (no raw value can match).
+   */
+  static long[] transformGcdBounds(
+      long minValue, long maxValue, long mul, long delta, int bitsPerValue) {
+    assert mul > 0;
+    if (maxValue < delta) {
+      return null;
+    }
+    assert canTransformGcdBounds(minValue, maxValue, delta, bitsPerValue);
+    long encodedMin = minValue <= delta ? 0 : Math.ceilDiv(minValue - delta, mul);
+    long encodedMax =
+        maxValue == Long.MAX_VALUE ? Long.MAX_VALUE : Math.floorDiv(maxValue - delta, mul);
+    if (encodedMin > encodedMax) {
+      return null;
+    }
+    return new long[] {encodedMin, encodedMax};
+  }
+
+  /** Checks whether query bounds can be safely transformed to encoded bounds. */
+  static boolean canTransformGcdBounds(long minValue, long maxValue, long delta, int bitsPerValue) {
+    if (maxValue < delta || delta >= 0) {
+      return true;
+    }
+    long highestSafeBound = Long.MAX_VALUE + delta;
+    boolean lowerSafe = minValue <= delta || minValue <= highestSafeBound;
+    boolean upperSafe =
+        maxValue <= highestSafeBound || (maxValue == Long.MAX_VALUE && bitsPerValue < Long.SIZE);
+    return lowerSafe && upperSafe;
+  }
+
+  /**
+   * Maps the raw query bounds {@code [minValue, maxValue]} into the encoded domain and runs the
+   * SIMD range scan directly on packed values.
+   */
+  private static void rangeGcdDeltaIntoBitSet(
+      LongValues values,
+      int fromDoc,
+      int toDoc,
+      long minValue,
+      long maxValue,
+      long mul,
+      long delta,
+      int bitsPerValue,
+      FixedBitSet bitSet,
+      int offset) {
+    long[] bounds = transformGcdBounds(minValue, maxValue, mul, delta, bitsPerValue);
+    if (bounds != null) {
+      rangeIntoBitSet(values, fromDoc, toDoc, bounds[0], bounds[1], bitSet, offset);
+    }
+  }
+
+  private static int fixedCardinality(
+      SortedNumericEntry entry, DocValuesSkipperEntry skipperEntry) {
+    if (skipperEntry == null
+        || skipperEntry.maxValueCount <= 1
+        || entry.numDocsWithField == 0
+        || entry.numValues % entry.numDocsWithField != 0) {
+      return -1;
+    }
+    long cardinality = entry.numValues / entry.numDocsWithField;
+    if (cardinality > Integer.MAX_VALUE || cardinality != skipperEntry.maxValueCount) {
+      return -1;
+    }
+    return (int) cardinality;
+  }
+
+  private static boolean sortedNumericMatchesRange(
+      LongValues values, long start, long end, long minValue, long maxValue) {
+    for (long valueOffset = start; valueOffset < end; valueOffset++) {
+      long value = values.get(valueOffset);
+      if (value >= minValue) {
+        return value <= maxValue;
+      }
+    }
+    return false;
+  }
+
+  private static boolean canBulkDecodeByteAligned(NumericEntry entry) {
+    return entry.blockShift < 0 && entry.bitsPerValue > 0 && (entry.bitsPerValue & 0x07) == 0;
+  }
+
+  private static boolean isContiguous(int size, int[] docs, int docsOffset) {
+    return size == 0 || docs[docsOffset + size - 1] - docs[docsOffset] == size - 1;
+  }
+
+  private static int paddingBytesNeededForBulkDecode(int bitsPerValue) {
+    if (bitsPerValue == 24) {
+      return 1;
+    } else if (bitsPerValue == 40 || bitsPerValue == 48 || bitsPerValue == 56) {
+      return Long.BYTES - bitsPerValue / Byte.SIZE;
+    }
+    return 0;
+  }
+
+  private static byte[] bulkDecodeByteAlignedValues(
+      RandomAccessInput slice,
+      NumericEntry entry,
+      int size,
+      int[] docs,
+      int docsOffset,
+      long[] values,
+      int valuesOffset,
+      byte[] bytes)
+      throws IOException {
+    if (canBulkDecodeByteAligned(entry) == false || isContiguous(size, docs, docsOffset) == false) {
+      return null;
+    }
+
+    final int bytesPerValue = entry.bitsPerValue / Byte.SIZE;
+    final long byteCountLong = (long) size * bytesPerValue;
+    if (byteCountLong > Integer.MAX_VALUE) {
+      return null;
+    }
+    final int byteCount = (int) byteCountLong;
+    final int readByteCount =
+        byteCount == 0 ? 0 : byteCount + paddingBytesNeededForBulkDecode(entry.bitsPerValue);
+    final long offset = byteCount == 0 ? 0 : (long) docs[docsOffset] * bytesPerValue;
+    if (offset + readByteCount > slice.length()) {
+      return null;
+    }
+    if (bytes.length < readByteCount) {
+      bytes = new byte[readByteCount];
+    }
+    if (byteCount != 0) {
+      slice.readBytes(offset, bytes, 0, readByteCount);
+      DOC_VALUES_BULK_DECODE_SUPPORT.decodeByteAligned(
+          bytes, 0, entry.bitsPerValue, values, valuesOffset, size);
+    }
+    return bytes;
+  }
+
+  private static void applyTable(long[] values, int valuesOffset, long[] table, int size) {
+    for (int i = valuesOffset, end = valuesOffset + size; i < end; i++) {
+      values[i] = table[(int) values[i]];
+    }
+  }
+
+  private static void applyGcdDelta(
+      long[] values, int valuesOffset, long mul, long delta, int size) {
+    for (int i = valuesOffset, end = valuesOffset + size; i < end; i++) {
+      values[i] = mul * values[i] + delta;
+    }
+  }
 
   private static class NumericEntry {
     long[] table;
@@ -374,6 +718,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     long valuesOffset;
     long valuesLength;
     long valueJumpTableOffset; // -1 if no jump-table
+    // non-null if values are read from the skip index
+    DocValuesSkipperEntry valuesSkipper;
   }
 
   private static class BinaryEntry {
@@ -470,6 +816,21 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     public long cost() {
       return maxDoc;
     }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return maxDoc;
+    }
+
+    @Override
+    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+      assert offset <= doc;
+      upTo = Math.min(upTo, maxDoc);
+      if (upTo > doc) {
+        bitSet.set(doc - offset, upTo - offset);
+        advance(upTo);
+      }
+    }
   }
 
   private abstract static class SparseNumericDocValues extends NumericDocValues {
@@ -501,8 +862,18 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
 
     @Override
+    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+      disi.intoBitSet(upTo, bitSet, offset);
+    }
+
+    @Override
     public long cost() {
       return disi.cost();
+    }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return disi.docIDRunEnd();
     }
   }
 
@@ -515,10 +886,81 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
   }
 
+  /**
+   * Dense values read from a skip index whose intervals each hold a single value and together cover
+   * all documents.
+   */
+  private final class SkipperNumericDocValues extends DenseNumericDocValues {
+
+    private final DocValuesSkipper skipper;
+
+    SkipperNumericDocValues(DocValuesSkipperEntry skipperEntry) {
+      super(Lucene90DocValuesProducer.this.maxDoc);
+      this.skipper = getSkipper(skipperEntry);
+    }
+
+    /** Positions the skipper on the interval that contains {@code target}. */
+    private void positionSkipper(int target) throws IOException {
+      if (target > skipper.maxDocID(0)) {
+        skipper.advance(target);
+      }
+      assert skipper.minDocID(0) <= target && target <= skipper.maxDocID(0);
+      assert skipper.minValue(0) == skipper.maxValue(0);
+    }
+
+    @Override
+    public long longValue() throws IOException {
+      positionSkipper(doc);
+      return skipper.minValue(0);
+    }
+
+    @Override
+    public void longValues(
+        int size, int[] docs, int docsOffset, long[] values, int valuesOffset, long defaultValue)
+        throws IOException {
+      for (int i = 0; i < size; ) {
+        final int target = docs[docsOffset + i];
+        positionSkipper(target);
+        final int intervalEnd = skipper.maxDocID(0);
+        // docs are sorted without duplicates, so at most this many of them are in the interval
+        int end = i + Math.min(size - i, intervalEnd - target + 1);
+        if (docs[docsOffset + end - 1] > intervalEnd) {
+          end = i + 1;
+          while (docs[docsOffset + end] <= intervalEnd) {
+            end++;
+          }
+        }
+        Arrays.fill(values, valuesOffset + i, valuesOffset + end, skipper.minValue(0));
+        i = end;
+      }
+      if (size != 0) {
+        doc = docs[docsOffset + size - 1];
+      }
+    }
+
+    @Override
+    public void rangeIntoBitSet(
+        int fromDoc, int toDoc, long minValue, long maxValue, FixedBitSet bitSet, int offset)
+        throws IOException {
+      for (int d = fromDoc; d < toDoc; ) {
+        positionSkipper(d);
+        final int intervalEnd = Math.min(skipper.maxDocID(0) + 1, toDoc);
+        final long value = skipper.minValue(0);
+        if (value >= minValue && value <= maxValue) {
+          bitSet.set(d - offset, intervalEnd - offset);
+        }
+        d = intervalEnd;
+      }
+    }
+  }
+
   private NumericDocValues getNumeric(NumericEntry entry) throws IOException {
     if (entry.docsWithFieldOffset == -2) {
       // empty
       return DocValues.emptyNumeric();
+    } else if (entry.docsWithFieldOffset == -3) {
+      // dense, values read from the skip index
+      return new SkipperNumericDocValues(entry.valuesSkipper);
     } else if (entry.docsWithFieldOffset == -1) {
       // dense
       if (entry.bitsPerValue == 0) {
@@ -526,6 +968,21 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           @Override
           public long longValue() throws IOException {
             return entry.minValue;
+          }
+
+          @Override
+          public void longValues(
+              int size,
+              int[] docs,
+              int docsOffset,
+              long[] values,
+              int valuesOffset,
+              long defaultValue)
+              throws IOException {
+            Arrays.fill(values, valuesOffset, valuesOffset + size, entry.minValue);
+            if (size != 0) {
+              doc = docs[docsOffset + size - 1];
+            }
           }
         };
       } else {
@@ -545,6 +1002,20 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             public long longValue() throws IOException {
               return vBPVReader.getLongValue(doc);
             }
+
+            @Override
+            public void longValues(
+                int size,
+                int[] docs,
+                int docsOffset,
+                long[] values,
+                int valuesOffset,
+                long defaultValue)
+                throws IOException {
+              // Delegate to help performance: when the super call inlines, calls to
+              // #advanceExact/#longValue become monomorphic.
+              super.longValues(size, docs, docsOffset, values, valuesOffset, defaultValue);
+            }
           };
         } else {
           final LongValues values =
@@ -552,26 +1023,149 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           if (entry.table != null) {
             final long[] table = entry.table;
             return new DenseNumericDocValues(maxDoc) {
+              private byte[] bulkBytes = new byte[0];
+
               @Override
               public long longValue() throws IOException {
                 return table[(int) values.get(doc)];
+              }
+
+              @Override
+              public void longValues(
+                  int size,
+                  int[] docs,
+                  int docsOffset,
+                  long[] values,
+                  int valuesOffset,
+                  long defaultValue)
+                  throws IOException {
+                byte[] bytes =
+                    bulkDecodeByteAlignedValues(
+                        slice, entry, size, docs, docsOffset, values, valuesOffset, bulkBytes);
+                if (bytes == null) {
+                  super.longValues(size, docs, docsOffset, values, valuesOffset, defaultValue);
+                } else {
+                  applyTable(values, valuesOffset, table, size);
+                  bulkBytes = bytes;
+                  if (size != 0) {
+                    doc = docs[docsOffset + size - 1];
+                  }
+                }
               }
             };
           } else if (entry.gcd == 1 && entry.minValue == 0) {
             // Common case for ordinals, which are encoded as numerics
             return new DenseNumericDocValues(maxDoc) {
+              private byte[] bulkBytes = new byte[0];
+
               @Override
               public long longValue() throws IOException {
                 return values.get(doc);
+              }
+
+              @Override
+              public void longValues(
+                  int size,
+                  int[] docs,
+                  int docsOffset,
+                  long[] values,
+                  int valuesOffset,
+                  long defaultValue)
+                  throws IOException {
+                byte[] bytes =
+                    bulkDecodeByteAlignedValues(
+                        slice, entry, size, docs, docsOffset, values, valuesOffset, bulkBytes);
+                if (bytes == null) {
+                  super.longValues(size, docs, docsOffset, values, valuesOffset, defaultValue);
+                } else {
+                  bulkBytes = bytes;
+                  if (size != 0) {
+                    doc = docs[docsOffset + size - 1];
+                  }
+                }
+              }
+
+              @Override
+              public void rangeIntoBitSet(
+                  int fromDoc,
+                  int toDoc,
+                  long minValue,
+                  long maxValue,
+                  FixedBitSet bitSet,
+                  int offset) {
+                // Bulk range evaluation via DocValuesRangeSupport
+                Lucene90DocValuesProducer.rangeIntoBitSet(
+                    values, fromDoc, toDoc, minValue, maxValue, bitSet, offset);
               }
             };
           } else {
             final long mul = entry.gcd;
             final long delta = entry.minValue;
             return new DenseNumericDocValues(maxDoc) {
+              private byte[] bulkBytes = new byte[0];
+              private LongValues decodedValues;
+
               @Override
               public long longValue() throws IOException {
                 return mul * values.get(doc) + delta;
+              }
+
+              @Override
+              public void longValues(
+                  int size,
+                  int[] docs,
+                  int docsOffset,
+                  long[] values,
+                  int valuesOffset,
+                  long defaultValue)
+                  throws IOException {
+                byte[] bytes =
+                    bulkDecodeByteAlignedValues(
+                        slice, entry, size, docs, docsOffset, values, valuesOffset, bulkBytes);
+                if (bytes == null) {
+                  super.longValues(size, docs, docsOffset, values, valuesOffset, defaultValue);
+                } else {
+                  applyGcdDelta(values, valuesOffset, mul, delta, size);
+                  bulkBytes = bytes;
+                  if (size != 0) {
+                    doc = docs[docsOffset + size - 1];
+                  }
+                }
+              }
+
+              @Override
+              public void rangeIntoBitSet(
+                  int fromDoc,
+                  int toDoc,
+                  long minValue,
+                  long maxValue,
+                  FixedBitSet bitSet,
+                  int offset) {
+                if (canTransformGcdBounds(minValue, maxValue, delta, entry.bitsPerValue)) {
+                  Lucene90DocValuesProducer.rangeGcdDeltaIntoBitSet(
+                      values,
+                      fromDoc,
+                      toDoc,
+                      minValue,
+                      maxValue,
+                      mul,
+                      delta,
+                      entry.bitsPerValue,
+                      bitSet,
+                      offset);
+                } else {
+                  if (decodedValues == null) {
+                    decodedValues =
+                        new LongValues() {
+                          @Override
+                          public long get(long index) {
+                            return mul * values.get(index) + delta;
+                          }
+                        };
+                  }
+                  Lucene90DocValuesProducer.rangeIntoBitSet(
+                      decodedValues, fromDoc, toDoc, minValue, maxValue, bitSet, offset);
+                }
               }
             };
           }
@@ -580,8 +1174,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     } else {
       // sparse
       final IndexedDISI disi =
-          new IndexedDISI(
-              data,
+          newIndexedDISI(
               entry.docsWithFieldOffset,
               entry.docsWithFieldLength,
               entry.jumpTableEntryCount,
@@ -747,6 +1340,21 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       doc = target;
       return true;
     }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return maxDoc;
+    }
+
+    @Override
+    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+      assert offset <= doc;
+      upTo = Math.min(upTo, maxDoc);
+      if (upTo > doc) {
+        bitSet.set(doc - offset, upTo - offset);
+        advance(upTo);
+      }
+    }
   }
 
   private abstract static class SparseBinaryDocValues extends BinaryDocValues {
@@ -781,6 +1389,16 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     public boolean advanceExact(int target) throws IOException {
       return disi.advanceExact(target);
     }
+
+    @Override
+    public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+      disi.intoBitSet(upTo, bitSet, offset);
+    }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return disi.docIDRunEnd();
+    }
   }
 
   @Override
@@ -811,6 +1429,27 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             bytesSlice.readBytes((long) doc * length, bytes.bytes, 0, length);
             return bytes;
           }
+
+          @Override
+          public void binaryValues(
+              int size, int[] docs, int docsOffset, BytesRef[] values, int valuesOffset)
+              throws IOException {
+            if (size == 0) {
+              return;
+            }
+            byte[] bulk = new byte[size * length];
+            if (isContiguous(size, docs, docsOffset)) {
+              bytesSlice.readBytes((long) docs[docsOffset] * length, bulk, 0, bulk.length);
+            } else {
+              for (int di = docsOffset, bi = 0, end = docsOffset + size; di < end; di++, bi++) {
+                bytesSlice.readBytes((long) docs[di] * length, bulk, bi * length, length);
+              }
+            }
+            for (int i = 0; i < size; i++) {
+              values[valuesOffset + i] = new BytesRef(bulk, i * length, length);
+            }
+            doc = docs[docsOffset + size - 1];
+          }
         };
       } else {
         // variable length
@@ -833,13 +1472,47 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             bytesSlice.readBytes(startOffset, bytes.bytes, 0, bytes.length);
             return bytes;
           }
+
+          @Override
+          public void binaryValues(
+              int size, int[] docs, int docsOffset, BytesRef[] values, int valuesOffset)
+              throws IOException {
+            if (size == 0) {
+              return;
+            }
+            if (isContiguous(size, docs, docsOffset)) {
+              long firstStart = addresses.get(docs[docsOffset]);
+              long lastEnd = addresses.get(docs[docsOffset + size - 1] + 1L);
+              int totalBytes = (int) (lastEnd - firstStart);
+              byte[] bulk = new byte[totalBytes];
+              bytesSlice.readBytes(firstStart, bulk, 0, totalBytes);
+              for (int di = docsOffset, vi = valuesOffset, end = docsOffset + size;
+                  di < end;
+                  di++, vi++) {
+                int offset = (int) (addresses.get(docs[di]) - firstStart);
+                int len = (int) (addresses.get(docs[di] + 1L) - addresses.get(docs[di]));
+                values[vi] = new BytesRef(bulk, offset, len);
+              }
+            } else {
+              for (int di = docsOffset, vi = valuesOffset, end = docsOffset + size;
+                  di < end;
+                  di++, vi++) {
+                int d = docs[di];
+                long startOffset = addresses.get(d);
+                int len = (int) (addresses.get(d + 1L) - startOffset);
+                byte[] b = new byte[len];
+                bytesSlice.readBytes(startOffset, b, 0, len);
+                values[vi] = new BytesRef(b, 0, len);
+              }
+            }
+            doc = docs[docsOffset + size - 1];
+          }
         };
       }
     } else {
       // sparse
       final IndexedDISI disi =
-          new IndexedDISI(
-              data,
+          newIndexedDISI(
               entry.docsWithFieldOffset,
               entry.docsWithFieldLength,
               entry.jumpTableEntryCount,
@@ -949,11 +1622,34 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           public long cost() {
             return maxDoc;
           }
+
+          @Override
+          public int docIDRunEnd() throws IOException {
+            return maxDoc;
+          }
+
+          @Override
+          public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+            assert offset <= doc;
+            upTo = Math.min(upTo, maxDoc);
+            if (upTo > doc) {
+              bitSet.set(doc - offset, upTo - offset);
+              advance(upTo);
+            }
+          }
+
+          @Override
+          public void ordinalRangeIntoBitSet(
+              int fromDoc, int toDoc, long minOrd, long maxOrd, FixedBitSet bitSet, int offset)
+              throws IOException {
+            // Dense packed ordinals: bulk evaluate via the same SIMD path as NumericDocValues
+            Lucene90DocValuesProducer.rangeIntoBitSet(
+                values, fromDoc, toDoc, minOrd, maxOrd, bitSet, offset);
+          }
         };
       } else if (ordsEntry.docsWithFieldOffset >= 0) { // sparse but non-empty
         final IndexedDISI disi =
-            new IndexedDISI(
-                data,
+            newIndexedDISI(
                 ordsEntry.docsWithFieldOffset,
                 ordsEntry.docsWithFieldLength,
                 ordsEntry.jumpTableEntryCount,
@@ -988,8 +1684,18 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           }
 
           @Override
+          public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+            disi.intoBitSet(upTo, bitSet, offset);
+          }
+
+          @Override
           public long cost() {
             return disi.cost();
+          }
+
+          @Override
+          public int docIDRunEnd() throws IOException {
+            return disi.docIDRunEnd();
           }
         };
       }
@@ -1026,6 +1732,25 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       @Override
       public long cost() {
         return ords.cost();
+      }
+
+      @Override
+      public int docIDRunEnd() throws IOException {
+        return ords.docIDRunEnd();
+      }
+
+      @Override
+      public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+        ords.intoBitSet(upTo, bitSet, offset);
+      }
+
+      @Override
+      public void ordinalRangeIntoBitSet(
+          int fromDoc, int toDoc, long minOrd, long maxOrd, FixedBitSet bitSet, int offset)
+          throws IOException {
+        // Delegate to the underlying NumericDocValues which already has a (possibly SIMD)
+        // rangeIntoBitSet override.
+        ords.rangeIntoBitSet(fromDoc, toDoc, minOrd, maxOrd, bitSet, offset);
       }
     };
   }
@@ -1362,10 +2087,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
   @Override
   public SortedNumericDocValues getSortedNumeric(FieldInfo field) throws IOException {
     SortedNumericEntry entry = sortedNumerics.get(field.number);
-    return getSortedNumeric(entry);
+    return getSortedNumeric(entry, skippers.get(field.number));
   }
 
-  private SortedNumericDocValues getSortedNumeric(SortedNumericEntry entry) throws IOException {
+  private SortedNumericDocValues getSortedNumeric(
+      SortedNumericEntry entry, DocValuesSkipperEntry skipperEntry) throws IOException {
     if (entry.numValues == entry.numDocsWithField) {
       return DocValues.singleton(getNumeric(entry));
     }
@@ -1381,6 +2107,13 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         DirectMonotonicReader.getInstance(entry.addressesMeta, addressesInput, merging);
 
     final LongValues values = getNumericValues(entry);
+    final int denseFixedCardinality = fixedCardinality(entry, skipperEntry);
+
+    final boolean hasGcdEncoding =
+        entry.bitsPerValue > 0
+            && entry.blockShift < 0
+            && entry.table == null
+            && (entry.gcd != 1 || entry.minValue != 0);
 
     if (entry.docsWithFieldOffset == -1) {
       // dense
@@ -1389,6 +2122,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         int doc = -1;
         long start, end;
         int count;
+        LongValues rawValues;
 
         @Override
         public int nextDoc() throws IOException {
@@ -1434,12 +2168,80 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         public int docValueCount() {
           return count;
         }
+
+        @Override
+        public void rangeIntoBitSet(
+            int fromDoc, int toDoc, long minValue, long maxValue, FixedBitSet bitSet, int offset)
+            throws IOException {
+          int endDoc = Math.min(toDoc, maxDoc);
+          if (fromDoc >= endDoc) {
+            return;
+          }
+          if (entry.bitsPerValue == 0) {
+            if (entry.minValue >= minValue && entry.minValue <= maxValue) {
+              bitSet.set(fromDoc - offset, endDoc - offset);
+            }
+            return;
+          }
+          LongValues v;
+          long lo, hi;
+          if (hasGcdEncoding
+              && canTransformGcdBounds(minValue, maxValue, entry.minValue, entry.bitsPerValue)) {
+            long[] bounds =
+                transformGcdBounds(
+                    minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
+            if (bounds == null) {
+              return;
+            }
+            if (rawValues == null) {
+              RandomAccessInput rawSlice =
+                  data.randomAccessSlice(entry.valuesOffset, entry.valuesLength);
+              rawValues =
+                  getDirectReaderInstance(rawSlice, entry.bitsPerValue, 0L, entry.numValues);
+            }
+            v = rawValues;
+            lo = bounds[0];
+            hi = bounds[1];
+          } else {
+            v = values;
+            lo = minValue;
+            hi = maxValue;
+          }
+          int cardinality = denseFixedCardinality;
+          if (cardinality > 1) {
+            DOC_VALUES_RANGE_SUPPORT.sortedNumericRangeIntoBitSet(
+                v, fromDoc, endDoc, cardinality, lo, hi, bitSet, offset);
+            return;
+          }
+          long startOffset = addresses.get(fromDoc);
+          for (int currentDoc = fromDoc; currentDoc < endDoc; currentDoc++) {
+            long endOffset = addresses.get(currentDoc + 1L);
+            if (sortedNumericMatchesRange(v, startOffset, endOffset, lo, hi)) {
+              bitSet.set(currentDoc - offset);
+            }
+            startOffset = endOffset;
+          }
+        }
+
+        @Override
+        public int docIDRunEnd() throws IOException {
+          return maxDoc;
+        }
+
+        @Override
+        public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+          assert offset <= doc;
+          upTo = Math.min(upTo, maxDoc);
+          if (upTo > doc) {
+            bitSet.set(doc - offset, upTo - offset);
+            advance(upTo);
+          }
+        }
       };
     } else {
       // sparse
       final IndexedDISI disi =
-          new IndexedDISI(
-              data,
+          newIndexedDISI(
               entry.docsWithFieldOffset,
               entry.docsWithFieldLength,
               entry.jumpTableEntryCount,
@@ -1450,6 +2252,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
         boolean set;
         long start, end;
         int count;
+        LongValues rawValues;
 
         @Override
         public int nextDoc() throws IOException {
@@ -1491,6 +2294,71 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           return count;
         }
 
+        @Override
+        public void rangeIntoBitSet(
+            int fromDoc, int toDoc, long minValue, long maxValue, FixedBitSet bitSet, int offset)
+            throws IOException {
+          set = false;
+          int endDoc = Math.min(toDoc, maxDoc);
+          if (fromDoc >= endDoc) {
+            return;
+          }
+          int currentDoc = disi.docID();
+          if (currentDoc < fromDoc) {
+            currentDoc = disi.advance(fromDoc);
+          }
+          if (currentDoc >= endDoc) {
+            return;
+          }
+          if (entry.bitsPerValue == 0) {
+            if (entry.minValue >= minValue && entry.minValue <= maxValue) {
+              disi.intoBitSet(endDoc, bitSet, offset);
+            }
+            set = false;
+            return;
+          }
+          LongValues v;
+          long lo, hi;
+          if (hasGcdEncoding
+              && canTransformGcdBounds(minValue, maxValue, entry.minValue, entry.bitsPerValue)) {
+            long[] bounds =
+                transformGcdBounds(
+                    minValue, maxValue, entry.gcd, entry.minValue, entry.bitsPerValue);
+            if (bounds == null) {
+              set = false;
+              return;
+            }
+            if (rawValues == null) {
+              RandomAccessInput rawSlice =
+                  data.randomAccessSlice(entry.valuesOffset, entry.valuesLength);
+              rawValues =
+                  getDirectReaderInstance(rawSlice, entry.bitsPerValue, 0L, entry.numValues);
+            }
+            v = rawValues;
+            lo = bounds[0];
+            hi = bounds[1];
+          } else {
+            v = values;
+            lo = minValue;
+            hi = maxValue;
+          }
+          for (; currentDoc < endDoc; currentDoc = disi.nextDoc()) {
+            int index = disi.index();
+            long startOffset = addresses.get(index);
+            long endOffset = addresses.get(index + 1L);
+            if (sortedNumericMatchesRange(v, startOffset, endOffset, lo, hi)) {
+              bitSet.set(currentDoc - offset);
+            }
+          }
+          set = false;
+        }
+
+        @Override
+        public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+          set = false;
+          disi.intoBitSet(upTo, bitSet, offset);
+        }
+
         private void set() {
           if (set == false) {
             final int index = disi.index();
@@ -1499,6 +2367,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             count = (int) (end - start);
             set = true;
           }
+        }
+
+        @Override
+        public int docIDRunEnd() throws IOException {
+          return disi.docIDRunEnd();
         }
       };
     }
@@ -1589,11 +2462,25 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           public long cost() {
             return maxDoc;
           }
+
+          @Override
+          public int docIDRunEnd() throws IOException {
+            return maxDoc;
+          }
+
+          @Override
+          public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+            assert offset <= doc;
+            upTo = Math.min(upTo, maxDoc);
+            if (upTo > doc) {
+              bitSet.set(doc - offset, upTo - offset);
+              advance(upTo);
+            }
+          }
         };
       } else if (ordsEntry.docsWithFieldOffset >= 0) { // sparse but non-empty
         final IndexedDISI disi =
-            new IndexedDISI(
-                data,
+            newIndexedDISI(
                 ordsEntry.docsWithFieldOffset,
                 ordsEntry.docsWithFieldLength,
                 ordsEntry.jumpTableEntryCount,
@@ -1642,6 +2529,12 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           }
 
           @Override
+          public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+            set = false;
+            disi.intoBitSet(upTo, bitSet, offset);
+          }
+
+          @Override
           public long cost() {
             return disi.cost();
           }
@@ -1655,11 +2548,16 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
               set = true;
             }
           }
+
+          @Override
+          public int docIDRunEnd() throws IOException {
+            return disi.docIDRunEnd();
+          }
         };
       }
     }
 
-    final SortedNumericDocValues ords = getSortedNumeric(ordsEntry);
+    final SortedNumericDocValues ords = getSortedNumeric(ordsEntry, null);
     return new BaseSortedSetDocValues(entry, data) {
 
       @Override
@@ -1696,12 +2594,28 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       public long cost() {
         return ords.cost();
       }
+
+      @Override
+      public int docIDRunEnd() throws IOException {
+        return ords.docIDRunEnd();
+      }
+
+      @Override
+      public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+        ords.intoBitSet(upTo, bitSet, offset);
+      }
     };
   }
 
   @Override
-  public void checkIntegrity() throws IOException {
-    CodecUtil.checksumEntireFile(data);
+  public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+    CodecUtil.checksumEntireFile(data, merge);
+    if (skipIndexData != null) {
+      CodecUtil.checksumEntireFile(skipIndexData, merge);
+    }
+    if (disiData != null) {
+      CodecUtil.checksumEntireFile(disiData, merge);
+    }
   }
 
   /**
@@ -1779,17 +2693,18 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
   }
 
   @Override
-  public DocValuesSkipper getSkipper(FieldInfo field) throws IOException {
-    final DocValuesSkipperEntry entry = skippers.get(field.number);
+  public DocValuesSkipper getSkipper(FieldInfo field) {
+    return getSkipper(skippers.get(field.number));
+  }
 
-    final IndexInput input = data.slice("doc value skipper", entry.offset, entry.length);
-    // Prefetch the first page of data. Following pages are expected to get prefetched through
-    // read-ahead.
-    if (input.length() > 0) {
-      input.prefetch(0, 1);
-    }
+  private DocValuesSkipper getSkipper(DocValuesSkipperEntry entry) {
+    final IndexInput skipperSource = skipIndexData != null ? skipIndexData : data;
+
     // TODO: should we write to disk the actual max level for this segment?
     return new DocValuesSkipper() {
+
+      IndexInput input;
+
       final int[] minDocID = new int[SKIP_INDEX_MAX_LEVEL];
       final int[] maxDocID = new int[SKIP_INDEX_MAX_LEVEL];
 
@@ -1806,6 +2721,9 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
 
       @Override
       public void advance(int target) throws IOException {
+        if (input == null) {
+          input = skipperSource.slice("doc value skipper", entry.offset, entry.length);
+        }
         if (target > entry.maxDocId) {
           // skipper is exhausted
           for (int i = 0; i < SKIP_INDEX_MAX_LEVEL; i++) {
@@ -1813,7 +2731,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           }
         } else {
           // find next interval
-          assert target > maxDocID[0] : "target must be bigger that current interval";
+          assert target > maxDocID[0]
+              : "target " + target + " must be bigger that current interval " + maxDocID[0];
           while (true) {
             levels = input.readByte();
             assert levels <= SKIP_INDEX_MAX_LEVEL && levels > 0
@@ -1885,6 +2804,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
       @Override
       public int docCount() {
         return entry.docCount;
+      }
+
+      @Override
+      public int maxValueCount() {
+        return entry.maxValueCount;
       }
     };
   }

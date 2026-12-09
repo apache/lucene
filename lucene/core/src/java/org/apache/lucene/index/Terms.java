@@ -96,6 +96,19 @@ public abstract class Terms {
   }
 
   /**
+   * Like {@link #intersect(CompiledAutomaton, BytesRef)}, but the returned enum may also check the
+   * timeout while it scans terms internally. The default implementation ignores the timeout.
+   *
+   * @param queryTimeout the timeout to check, or {@code null}
+   * @lucene.experimental
+   */
+  public TermsEnum intersect(
+      CompiledAutomaton compiled, BytesRef startTerm, QueryTimeout queryTimeout)
+      throws IOException {
+    return intersect(compiled, startTerm);
+  }
+
+  /**
    * Returns the number of terms for this field, or -1 if this measure isn't stored by the codec.
    * Note that, just like other term measures, this measure does not take deleted documents into
    * account.
@@ -106,19 +119,19 @@ public abstract class Terms {
    * Returns the sum of {@link TermsEnum#totalTermFreq} for all terms in this field. Note that, just
    * like other term measures, this measure does not take deleted documents into account.
    */
-  public abstract long getSumTotalTermFreq() throws IOException;
+  public abstract long getSumTotalTermFreq();
 
   /**
    * Returns the sum of {@link TermsEnum#docFreq()} for all terms in this field. Note that, just
    * like other term measures, this measure does not take deleted documents into account.
    */
-  public abstract long getSumDocFreq() throws IOException;
+  public abstract long getSumDocFreq();
 
   /**
    * Returns the number of documents that have at least one term for this field. Note that, just
    * like other term measures, this measure does not take deleted documents into account.
    */
-  public abstract int getDocCount() throws IOException;
+  public abstract int getDocCount();
 
   /**
    * Returns true if documents in this field store per-document term frequency ({@link
@@ -134,9 +147,6 @@ public abstract class Terms {
 
   /** Returns true if documents in this field store payloads. */
   public abstract boolean hasPayloads();
-
-  /** Zero-length array of {@link Terms}. */
-  public static final Terms[] EMPTY_ARRAY = new Terms[0];
 
   /**
    * Returns the smallest term (in lexicographic order) in the field. Note that, just like other
@@ -165,9 +175,7 @@ public abstract class Terms {
         TermsEnum iterator = iterator();
         iterator.seekExact(size - 1);
         return iterator.term();
-      } catch (
-          @SuppressWarnings("unused")
-          UnsupportedOperationException ignored) {
+      } catch (UnsupportedOperationException _) {
         // ok
       }
     }
@@ -242,17 +250,17 @@ public abstract class Terms {
         }
 
         @Override
-        public long getSumTotalTermFreq() throws IOException {
+        public long getSumTotalTermFreq() {
           return 0;
         }
 
         @Override
-        public long getSumDocFreq() throws IOException {
+        public long getSumDocFreq() {
           return 0;
         }
 
         @Override
-        public int getDocCount() throws IOException {
+        public int getDocCount() {
           return 0;
         }
 

@@ -42,7 +42,7 @@ import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.search.similarities.Similarity;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.automaton.ByteRunAutomaton;
+import org.apache.lucene.util.automaton.ByteRunnable;
 
 /**
  * Implements search over a single IndexReader.
@@ -458,13 +458,13 @@ public class IndexSearcher {
    *
    * <p>Example:
    *
-   * <pre class="prettyprint">
+   * <pre><code class="language-java">
    * TopDocs hits = searcher.search(query, 10);
    * StoredFields storedFields = searcher.storedFields();
    * for (ScoreDoc hit : hits.scoreDocs) {
    *   Document doc = storedFields.document(hit.doc);
    * }
-   * </pre>
+   * </code></pre>
    *
    * @throws IOException If there is a low-level IO error
    * @see IndexReader#storedFields()
@@ -493,28 +493,39 @@ public class IndexSearcher {
    * possible.
    */
   public int count(Query query) throws IOException {
-    // Rewrite query before optimization check
+    // CSQ.rewrite may simplify the query -- don't need scores
     query = rewrite(new ConstantScoreQuery(query));
-    if (query instanceof ConstantScoreQuery csq) {
-      query = csq.getQuery();
-    }
 
-    // Check if two clause disjunction optimization applies
-    if (query instanceof BooleanQuery booleanQuery
-        && this.reader.hasDeletions() == false
-        && booleanQuery.isTwoClausePureDisjunctionWithTerms()) {
-      Query[] queries = booleanQuery.rewriteTwoClauseDisjunctionWithTermsForCount(this);
-      int countTerm1 = count(queries[0]);
-      int countTerm2 = count(queries[1]);
-      if (countTerm1 == 0 || countTerm2 == 0) {
-        return Math.max(countTerm1, countTerm2);
-        // Only apply optimization if the intersection is significantly smaller than the union
-      } else if ((double) Math.min(countTerm1, countTerm2) / Math.max(countTerm1, countTerm2)
-          < 0.1) {
-        return countTerm1 + countTerm2 - count(queries[2]);
+    {
+      // Unwrap CSQ to check for optimizations on the inner query
+      Query innerQuery = query;
+      if (innerQuery instanceof ConstantScoreQuery csq) {
+        innerQuery = csq.getQuery();
+      }
+
+      // Check if two clause disjunction optimization applies
+      if (innerQuery instanceof BooleanQuery booleanQuery
+          && this.reader.hasDeletions() == false
+          && booleanQuery.isTwoClausePureDisjunctionWithTerms()) {
+        Query[] queries = booleanQuery.rewriteTwoClauseDisjunctionWithTermsForCount(this);
+        int countTerm1 = count(queries[0]);
+        int countTerm2 = count(queries[1]);
+        if (countTerm1 == 0 || countTerm2 == 0) {
+          return Math.max(countTerm1, countTerm2);
+          // Only apply optimization if the intersection is significantly smaller than the union
+        } else if ((double) Math.min(countTerm1, countTerm2) / Math.max(countTerm1, countTerm2)
+            < 0.1) {
+          return countTerm1 + countTerm2 - count(queries[2]);
+        }
       }
     }
-    return search(new ConstantScoreQuery(query), new TotalHitCountCollectorManager(getSlices()));
+
+    // Use the already-rewritten query directly, avoiding a redundant rewrite in search(query,
+    // collector)
+    var collectorManager = new TotalHitCountCollectorManager(getSlices());
+    var firstCollector = collectorManager.newCollector();
+    final Weight weight = createWeight(query, firstCollector.scoreMode(), 1);
+    return search(weight, collectorManager, firstCollector);
   }
 
   /**
@@ -613,26 +624,6 @@ public class IndexSearcher {
     return searchAfter(null, query, n);
   }
 
-  /**
-   * Lower-level search API.
-   *
-   * <p>{@link LeafCollector#collect(int)} is called for every matching document.
-   *
-   * @throws TooManyClauses If a query would exceed {@link IndexSearcher#getMaxClauseCount()}
-   *     clauses.
-   * @deprecated This method is being deprecated in favor of {@link IndexSearcher#search(Query,
-   *     CollectorManager)} due to its support for concurrency in IndexSearcher
-   */
-  @Deprecated
-  public void search(Query query, Collector collector) throws IOException {
-    query = rewrite(query, collector.scoreMode().needsScores());
-    Weight weight = createWeight(query, collector.scoreMode(), 1);
-    collector.setWeight(weight);
-    for (LeafReaderContext ctx : leafContexts) { // search each subreader
-      searchLeaf(ctx, 0, DocIdSetIterator.NO_MORE_DOCS, weight, collector);
-    }
-  }
-
   /** Returns true if any search hit the {@link #setTimeout(QueryTimeout) timeout}. */
   public boolean timedOut() {
     return partialResult;
@@ -729,9 +720,9 @@ public class IndexSearcher {
   }
 
   /**
-   * Lower-level search API. Search all leaves using the given {@link CollectorManager}. In contrast
-   * to {@link #search(Query, Collector)}, this method will use the searcher's {@link Executor} in
-   * order to parallelize execution of the collection on the configured {@link #getSlices()}.
+   * Lower-level search API. Search all leaves using the given {@link CollectorManager}. This method
+   * will use the searcher's {@link Executor} in order to parallelize execution of the collection on
+   * the configured {@link #getSlices()}.
    *
    * @see CollectorManager
    * @lucene.experimental
@@ -768,11 +759,10 @@ public class IndexSearcher {
       for (int i = 0; i < leafSlices.length; ++i) {
         final LeafReaderContextPartition[] leaves = leafSlices[i].partitions;
         final C collector = collectors.get(i);
-        listTasks.add(
-            () -> {
-              search(leaves, weight, collector);
-              return collector;
-            });
+        listTasks.add(() -> {
+          search(leaves, weight, collector);
+          return collector;
+        });
       }
       List<C> results = taskExecutor.invokeAll(listTasks);
       return collectorManager.reduce(results);
@@ -823,9 +813,7 @@ public class IndexSearcher {
     final LeafCollector leafCollector;
     try {
       leafCollector = collector.getLeafCollector(ctx);
-    } catch (
-        @SuppressWarnings("unused")
-        CollectionTerminatedException e) {
+    } catch (CollectionTerminatedException _) {
       // there is no doc of interest in this reader context
       // continue with the following leaf
       return;
@@ -841,14 +829,10 @@ public class IndexSearcher {
         // Optimize for the case when live docs are stored in a FixedBitSet.
         Bits acceptDocs = ScorerUtil.likelyLiveDocs(ctx.reader().getLiveDocs());
         scorer.score(leafCollector, acceptDocs, minDocId, maxDocId);
-      } catch (
-          @SuppressWarnings("unused")
-          CollectionTerminatedException e) {
+      } catch (CollectionTerminatedException _) {
         // collection was terminated prematurely
         // continue with the following leaf
-      } catch (
-          @SuppressWarnings("unused")
-          TimeLimitingBulkScorer.TimeExceededException e) {
+      } catch (TimeLimitingBulkScorer.TimeExceededException _) {
         partialResult = true;
       }
     }
@@ -917,7 +901,7 @@ public class IndexSearcher {
 
       @Override
       public void consumeTermsMatching(
-          Query query, String field, Supplier<ByteRunAutomaton> automaton) {
+          Query query, String field, Supplier<ByteRunnable> automaton) {
         if (numClauses > maxClauseCount) {
           throw new TooManyNestedClauses();
         }
@@ -964,7 +948,7 @@ public class IndexSearcher {
 
   /**
    * Creates a {@link Weight} for the given query, potentially adding caching if possible and
-   * configured.
+   * configured. The query is assumed to have been {@link #rewrite(Query)}-en already.
    *
    * @lucene.experimental
    */
@@ -1010,7 +994,7 @@ public class IndexSearcher {
     private final int maxDocs;
 
     public LeafSlice(List<LeafReaderContextPartition> partitions) {
-      this(partitions.toArray(new LeafReaderContextPartition[0]));
+      this(partitions.toArray(LeafReaderContextPartition[]::new));
     }
 
     private static LeafSlice entireSegments(List<LeafReaderContext> contexts) {
@@ -1112,32 +1096,31 @@ public class IndexSearcher {
   }
 
   /**
-   * Returns {@link TermStatistics} for a term.
+   * Returns {@link TermStats} for a term.
    *
    * <p>This can be overridden for example, to return a term's statistics across a distributed
    * collection.
    *
    * @param docFreq The document frequency of the term. It must be greater or equal to 1.
    * @param totalTermFreq The total term frequency.
-   * @return A {@link TermStatistics} (never null).
+   * @return A {@link TermStats} (never null).
    * @lucene.experimental
    */
-  public TermStatistics termStatistics(Term term, int docFreq, long totalTermFreq)
-      throws IOException {
+  public TermStats termStats(Term term, int docFreq, long totalTermFreq) throws IOException {
     // This constructor will throw an exception if docFreq <= 0.
-    return new TermStatistics(term.bytes(), docFreq, totalTermFreq);
+    return new TermStats(term.bytes(), docFreq, totalTermFreq);
   }
 
   /**
-   * Returns {@link CollectionStatistics} for a field, or {@code null} if the field does not exist
-   * (has no indexed terms)
+   * Returns {@link FieldStats} for a field, or {@code null} if the field does not exist (has no
+   * indexed terms)
    *
    * <p>This can be overridden for example, to return a field's statistics across a distributed
    * collection.
    *
    * @lucene.experimental
    */
-  public CollectionStatistics collectionStatistics(String field) throws IOException {
+  public FieldStats fieldStats(String field) throws IOException {
     assert field != null;
     long docCount = 0;
     long sumTotalTermFreq = 0;
@@ -1151,7 +1134,7 @@ public class IndexSearcher {
     if (docCount == 0) {
       return null;
     }
-    return new CollectionStatistics(field, reader.maxDoc(), docCount, sumTotalTermFreq, sumDocFreq);
+    return new FieldStats(field, reader.maxDoc(), docCount, sumTotalTermFreq, sumDocFreq);
   }
 
   /**

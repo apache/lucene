@@ -147,7 +147,6 @@ public class TestInetAddrSsDvMultiRangeQuery extends LuceneTestCase {
                 true),
             BooleanClause.Occur.SHOULD);
       }
-      // InetAddress[] addr = ranges.toArray(new InetAddress[0]);
       Query multiRange = qbuilder.build();
       long cnt;
       BooleanQuery orRanges = bq.build();
@@ -159,12 +158,12 @@ public class TestInetAddrSsDvMultiRangeQuery extends LuceneTestCase {
       boolRes = searcher.search(orRanges, reader.maxDoc()); // ).scoreDocs));
 
       Set<Integer> boolDocs =
-          Stream.of(boolRes.scoreDocs).map((sd) -> sd.doc).collect(Collectors.toSet());
+          Stream.of(boolRes.scoreDocs).map(sd -> sd.doc).collect(Collectors.toSet());
       TopDocs mulRes;
       // System.out.println(Arrays.toString((
       mulRes = searcher.search(multiRange, reader.maxDoc()); // ).scoreDocs));
       Set<Integer> mulDocs =
-          Stream.of(mulRes.scoreDocs).map((sd) -> sd.doc).collect(Collectors.toSet());
+          Stream.of(mulRes.scoreDocs).map(sd -> sd.doc).collect(Collectors.toSet());
       Set<Integer> falsePos = new HashSet<>(mulDocs);
       falsePos.removeAll(boolDocs);
       if (!falsePos.isEmpty()) {

@@ -50,7 +50,6 @@ import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOUtils;
-import org.junit.Test;
 
 public class TestAnalyzingInfixSuggester extends LuceneTestCase {
 
@@ -1332,7 +1331,6 @@ public class TestAnalyzingInfixSuggester extends LuceneTestCase {
     }
   }
 
-  @Test
   public void testAddPrefixMatch() throws IOException {
     Analyzer a = new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false);
     Directory dir = newDirectory();
@@ -1578,19 +1576,17 @@ public class TestAnalyzingInfixSuggester extends LuceneTestCase {
   }
 
   public void testCommitAfterBuild() throws Exception {
-    performOperationWithAllOptionCombinations(
-        suggester -> {
-          suggester.build(new InputArrayIterator(sharedInputs));
-          suggester.commit();
-        });
+    performOperationWithAllOptionCombinations(suggester -> {
+      suggester.build(new InputArrayIterator(sharedInputs));
+      suggester.commit();
+    });
   }
 
   public void testRefreshAfterBuild() throws Exception {
-    performOperationWithAllOptionCombinations(
-        suggester -> {
-          suggester.build(new InputArrayIterator(sharedInputs));
-          suggester.refresh();
-        });
+    performOperationWithAllOptionCombinations(suggester -> {
+      suggester.build(new InputArrayIterator(sharedInputs));
+      suggester.refresh();
+    });
   }
 
   public void testDisallowCommitBeforeBuild() throws Exception {

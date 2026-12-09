@@ -16,7 +16,10 @@
  */
 package org.apache.lucene.search.matchhighlight;
 
-import static com.carrotsearch.randomizedtesting.RandomizedTest.*;
+import static com.carrotsearch.randomizedtesting.RandomizedTest.randomAsciiLettersOfLengthBetween;
+import static com.carrotsearch.randomizedtesting.RandomizedTest.randomBoolean;
+import static com.carrotsearch.randomizedtesting.RandomizedTest.randomIntBetween;
+import static com.carrotsearch.randomizedtesting.RandomizedTest.randomRealisticUnicodeOfCodepointLengthBetween;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -280,7 +283,6 @@ public class TestPassageSelector extends LuceneTestCase {
             new OffsetRange(18, Integer.MAX_VALUE)));
   }
 
-  @Test
   public void testHighlightAcrossAllowedValueRange() {
     checkPassages(
         "012>34<|>56<789",
@@ -338,14 +340,12 @@ public class TestPassageSelector extends LuceneTestCase {
           selector.pickBest(value, highlights, charWindow, maxPassages, permittedRanges);
 
       // Make sure no empty ranges are returned.
-      passages.forEach(
-          p -> {
-            assertNotEquals(p.from, p.to);
-            p.markers.forEach(
-                _ -> {
-                  assertNotEquals(p.from, p.to);
-                });
-          });
+      passages.forEach(p -> {
+        assertNotEquals(p.from, p.to);
+        p.markers.forEach(_ -> {
+          assertNotEquals(p.from, p.to);
+        });
+      });
 
       List<String> format = formatter.format(value, passages, permittedRanges);
 

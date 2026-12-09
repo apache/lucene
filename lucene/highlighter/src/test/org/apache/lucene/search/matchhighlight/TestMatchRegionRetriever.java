@@ -69,7 +69,6 @@ import org.apache.lucene.tests.util.LuceneTestCase;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.Before;
-import org.junit.Test;
 
 public class TestMatchRegionRetriever extends LuceneTestCase {
   private static final String FLD_ID = IndexBuilder.FLD_ID;
@@ -160,12 +159,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
         }
       };
 
-  @Test
   public void testTermQueryWithOffsets() throws Exception {
     checkTermQuery(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testTermQueryWithPositions() throws Exception {
     checkTermQuery(FLD_TEXT_POS);
   }
@@ -188,12 +185,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testBooleanMultifieldQueryWithOffsets() throws Exception {
     checkBooleanMultifieldQuery(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testBooleanMultifieldQueryWithPositions() throws Exception {
     checkBooleanMultifieldQuery(FLD_TEXT_POS);
   }
@@ -221,12 +216,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testVariousQueryTypesWithOffsets() throws Exception {
     checkVariousQueryTypes(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testVariousQueryTypesWithPositions() throws Exception {
     checkVariousQueryTypes(FLD_TEXT_POS);
   }
@@ -295,7 +288,7 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
                       fmt("2: (%s: 'bar >baz< foo xyz')", field)));
 
               MatcherAssert.assertThat(
-                  highlights(reader, new MatchAllDocsQuery()), Matchers.hasSize(0));
+                  highlights(reader, MatchAllDocsQuery.INSTANCE), Matchers.hasSize(0));
             });
 
     new IndexBuilder(this::toField)
@@ -313,7 +306,6 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testIntervalQueryHighlightCrossingMultivalueBoundary() throws Exception {
     String field = FLD_TEXT_POS;
     new IndexBuilder(this::toField)
@@ -331,7 +323,6 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testIntervalQueries() throws Exception {
     String field = FLD_TEXT_POS_OFFS;
 
@@ -395,12 +386,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testDegenerateIntervalsWithPositions() throws Exception {
     testDegenerateIntervals(FLD_TEXT_POS);
   }
 
-  @Test
   public void testDegenerateIntervalsWithOffsets() throws Exception {
     testDegenerateIntervals(FLD_TEXT_POS_OFFS);
   }
@@ -425,12 +414,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testMultivaluedFieldsWithOffsets() throws Exception {
     checkMultivaluedFields(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testMultivaluedFieldsWithPositions() throws Exception {
     checkMultivaluedFields(FLD_TEXT_POS);
   }
@@ -452,7 +439,6 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testMultiFieldHighlights() throws Exception {
     for (String[] fieldPairs :
         new String[][] {
@@ -464,11 +450,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
       String field2 = fieldPairs[1];
 
       new IndexBuilder(this::toField)
-          .doc(
-              fields -> {
-                fields.add(field1, "foo bar", "baz abc");
-                fields.add(field2, "foo baz", "loo bar");
-              })
+          .doc(fields -> {
+            fields.add(field1, "foo bar", "baz abc");
+            fields.add(field2, "foo baz", "loo bar");
+          })
           .build(
               analyzer,
               reader -> {
@@ -490,22 +475,19 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
    * Rewritten Boolean queries may omit matches from {@link
    * org.apache.lucene.search.BooleanClause.Occur#SHOULD} clauses. Check that this isn't the case.
    */
-  @Test
   public void testNoRewrite() throws Exception {
     String field1 = FLD_TEXT_POS_OFFS1;
     String field2 = FLD_TEXT_POS_OFFS2;
 
     new IndexBuilder(this::toField)
-        .doc(
-            fields -> {
-              fields.add(field1, "0100");
-              fields.add(field2, "loo bar");
-            })
-        .doc(
-            fields -> {
-              fields.add(field1, "0200");
-              fields.add(field2, "foo bar");
-            })
+        .doc(fields -> {
+          fields.add(field1, "0100");
+          fields.add(field2, "loo bar");
+        })
+        .doc(fields -> {
+          fields.add(field1, "0200");
+          fields.add(field2, "foo bar");
+        })
         .build(
             analyzer,
             reader -> {
@@ -524,12 +506,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testNestedQueryHitsWithOffsets() throws Exception {
     checkNestedQueryHits(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testNestedQueryHitsWithPositions() throws Exception {
     checkNestedQueryHits(FLD_TEXT_POS);
   }
@@ -561,12 +541,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testGraphQueryWithOffsets() throws Exception {
     checkGraphQuery(FLD_TEXT_SYNONYMS_POS_OFFS);
   }
 
-  @Test
   public void testGraphQueryWithPositions() throws Exception {
     checkGraphQuery(FLD_TEXT_SYNONYMS_POS);
   }
@@ -604,12 +582,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
             });
   }
 
-  @Test
   public void testSpanQueryWithOffsets() throws Exception {
     checkSpanQueries(FLD_TEXT_POS_OFFS);
   }
 
-  @Test
   public void testSpanQueryWithPositions() throws Exception {
     checkSpanQueries(FLD_TEXT_POS);
   }
@@ -673,7 +649,6 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
    * checks the {@link OffsetsFromValues} strategy that returns highlights over entire indexed
    * values.
    */
-  @Test
   public void testTextFieldNoPositionsOffsetFromValues() throws Exception {
     String field = FLD_TEXT_NOPOS;
 
@@ -686,7 +661,7 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
               OffsetsRetrievalStrategySupplier defaults =
                   MatchRegionRetriever.computeOffsetRetrievalStrategies(reader, analyzer);
               OffsetsRetrievalStrategySupplier customSuppliers =
-                  (fld) -> {
+                  fld -> {
                     if (fld.equals(field)) {
                       return new OffsetsFromValues(field, analyzer);
                     } else {
@@ -707,16 +682,14 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
    *
    * <p>Such field structure is often useful for multivalued "keyword-like" fields.
    */
-  @Test
   public void testTextFieldNoPositionsOffsetsFromTokens() throws Exception {
     String field = FLD_TEXT_NOPOS;
 
     new IndexBuilder(this::toField)
-        .doc(
-            fields -> {
-              fields.add(FLD_TEXT_NOPOS, "foo bar");
-              fields.add(FLD_TEXT_POS, "bar bar");
-            })
+        .doc(fields -> {
+          fields.add(FLD_TEXT_NOPOS, "foo bar");
+          fields.add(FLD_TEXT_POS, "bar bar");
+        })
         .doc(FLD_TEXT_NOPOS, "foo bar", "baz bar")
         .build(
             analyzer,
@@ -754,12 +727,10 @@ public class TestMatchRegionRetriever extends LuceneTestCase {
           Document document = leafReader.storedFields().document(leafDocId);
           formatter
               .apply(document, new TreeMap<>(fieldHighlights))
-              .forEach(
-                  (field, snippets) -> {
-                    sb.append(
-                        String.format(
-                            Locale.ROOT, "(%s: '%s')", field, String.join(" | ", snippets)));
-                  });
+              .forEach((field, snippets) -> {
+                sb.append(
+                    String.format(Locale.ROOT, "(%s: '%s')", field, String.join(" | ", snippets)));
+              });
 
           if (sb.length() > 0) {
             sb.insert(0, document.get(FLD_ID) + ": ");

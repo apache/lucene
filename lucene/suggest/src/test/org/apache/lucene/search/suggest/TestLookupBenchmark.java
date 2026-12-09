@@ -81,7 +81,7 @@ public class TestLookupBenchmark extends LuceneTestCase {
     assert false : "disable assertions before running benchmarks!";
     List<Input> input = readTop50KWiki();
     Collections.shuffle(input, random);
-    TestLookupBenchmark.dictionaryInput = input.toArray(new Input[0]);
+    TestLookupBenchmark.dictionaryInput = input.toArray(Input[]::new);
     Collections.shuffle(input, random);
     TestLookupBenchmark.benchmarkInput = input;
   }
@@ -113,11 +113,10 @@ public class TestLookupBenchmark extends LuceneTestCase {
     System.err.println("-- construction time");
     for (final Class<? extends Lookup> cls : benchmarkClasses) {
       BenchmarkResult result =
-          measure(
-              () -> {
-                final Lookup lookup = buildLookup(cls, dictionaryInput);
-                return lookup.hashCode();
-              });
+          measure(() -> {
+            final Lookup lookup = buildLookup(cls, dictionaryInput);
+            return lookup.hashCode();
+          });
 
       System.err.printf(
           Locale.ROOT,
@@ -150,7 +149,7 @@ public class TestLookupBenchmark extends LuceneTestCase {
     } else {
       try {
         lookup = cls.getConstructor().newInstance();
-      } catch (@SuppressWarnings("unused") InstantiationException | NoSuchMethodException e) {
+      } catch (InstantiationException | NoSuchMethodException _) {
         Analyzer a = new MockAnalyzer(random, MockTokenizer.KEYWORD, false);
         if (cls == AnalyzingInfixSuggester.class || cls == BlendedInfixSuggester.class) {
           Constructor<? extends Lookup> ctor = cls.getConstructor(Directory.class, Analyzer.class);
@@ -220,14 +219,13 @@ public class TestLookupBenchmark extends LuceneTestCase {
       }
 
       BenchmarkResult result =
-          measure(
-              () -> {
-                int v = 0;
-                for (String term : input) {
-                  v += lookup.lookup(term, onlyMorePopular, num).size();
-                }
-                return v;
-              });
+          measure(() -> {
+            int v = 0;
+            for (String term : input) {
+              v += lookup.lookup(term, onlyMorePopular, num).size();
+            }
+            return v;
+          });
 
       System.err.printf(
           Locale.ROOT,

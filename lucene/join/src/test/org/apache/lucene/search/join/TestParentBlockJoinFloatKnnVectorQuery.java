@@ -22,6 +22,7 @@ import static org.apache.lucene.index.VectorSimilarityFunction.COSINE;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.KnnFloatVectorField;
@@ -69,6 +70,15 @@ public class TestParentBlockJoinFloatKnnVectorQuery extends ParentBlockJoinKnnVe
             new DiversifyingChildrenByteKnnVectorQuery(
                 "field", new byte[] {1, 2}, null, 2, parentFilter);
         assertThrows(IllegalStateException.class, () -> searcher.search(kvq, 3));
+
+        Query float16Kvq =
+            new DiversifyingChildrenFloat16KnnVectorQuery(
+                "field",
+                new short[] {Float.floatToFloat16(1), Float.floatToFloat16(2)},
+                null,
+                2,
+                parentFilter);
+        assertThrows(IllegalStateException.class, () -> searcher.search(float16Kvq, 3));
       }
     }
   }
@@ -139,5 +149,15 @@ public class TestParentBlockJoinFloatKnnVectorQuery extends ParentBlockJoinKnnVe
   Field getKnnVectorField(
       String name, float[] vector, VectorSimilarityFunction vectorSimilarityFunction) {
     return new KnnFloatVectorField(name, vector, vectorSimilarityFunction);
+  }
+
+  @Override
+  float[] randomVector(int dim) {
+    float[] v = new float[dim];
+    Random random = random();
+    for (int i = 0; i < dim; i++) {
+      v[i] = random.nextFloat();
+    }
+    return v;
   }
 }

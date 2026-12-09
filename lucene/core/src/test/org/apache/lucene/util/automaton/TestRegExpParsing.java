@@ -57,7 +57,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testChar() {
     RegExp re = new RegExp("c");
-    assertEquals("\\c", re.toString());
+    assertEquals("c", re.toString());
     assertEquals("REGEXP_CHAR char=c\n", re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -68,8 +68,8 @@ public class TestRegExpParsing extends LuceneTestCase {
   }
 
   public void testCaseInsensitiveChar() {
-    RegExp re = new RegExp("c", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
-    assertEquals("\\c", re.toString());
+    RegExp re = new RegExp("c", RegExp.NONE, RegExp.CASE_INSENSITIVE);
+    assertEquals("c", re.toString());
     assertEquals("REGEXP_CHAR char=c\n", re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -81,7 +81,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   // individual characters (only) inside a class are treated as case insensitive.
   public void testCaseInsensitiveClassChar() {
-    RegExp re = new RegExp("[c]", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
+    RegExp re = new RegExp("[c]", RegExp.NONE, RegExp.CASE_INSENSITIVE);
     assertEquals(
         "REGEXP_CHAR_CLASS starts=[U+0043 U+0063] ends=[U+0043 U+0063]\n", re.toStringTree());
     AutomatonTestUtil.assertMinimalDFA(re.toAutomaton());
@@ -89,7 +89,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   // ranges aren't treated as case-insensitive, unless special flag is provided
   public void testCaseInsensitiveClassRangeDisabled() {
-    RegExp re = new RegExp("[c-d]", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
+    RegExp re = new RegExp("[c-d]", RegExp.NONE, RegExp.CASE_INSENSITIVE);
     assertEquals("REGEXP_CHAR_RANGE from=c to=d\n", re.toStringTree());
     AutomatonTestUtil.assertMinimalDFA(re.toAutomaton());
   }
@@ -112,8 +112,8 @@ public class TestRegExpParsing extends LuceneTestCase {
   }
 
   public void testCaseInsensitiveCharUpper() {
-    RegExp re = new RegExp("C", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
-    assertEquals("\\C", re.toString());
+    RegExp re = new RegExp("C", RegExp.NONE, RegExp.CASE_INSENSITIVE);
+    assertEquals("C", re.toString());
     assertEquals("REGEXP_CHAR char=C\n", re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -124,7 +124,7 @@ public class TestRegExpParsing extends LuceneTestCase {
   }
 
   public void testCaseInsensitiveCharNotSensitive() {
-    RegExp re = new RegExp("4", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
+    RegExp re = new RegExp("4", RegExp.NONE, RegExp.CASE_INSENSITIVE);
     assertEquals("\\4", re.toString());
     assertEquals("REGEXP_CHAR char=4\n", re.toStringTree());
 
@@ -136,7 +136,7 @@ public class TestRegExpParsing extends LuceneTestCase {
   }
 
   public void testCaseInsensitiveCharNonAscii() {
-    RegExp re = new RegExp("Ж", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
+    RegExp re = new RegExp("Ж", RegExp.NONE, RegExp.CASE_INSENSITIVE);
     assertEquals("\\Ж", re.toString());
     assertEquals("REGEXP_CHAR char=Ж\n", re.toStringTree());
 
@@ -174,7 +174,7 @@ public class TestRegExpParsing extends LuceneTestCase {
   public void testNegatedChar() {
     RegExp re = new RegExp("[^c]");
     // TODO: would be nice to emit negated class rather than this
-    assertEquals("(.&~(\\c))", re.toString());
+    assertEquals("(.&~(c))", re.toString());
     assertEquals(
         String.join(
             "\n",
@@ -211,7 +211,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testCharRange() {
     RegExp re = new RegExp("[b-d]");
-    assertEquals("[\\b-\\d]", re.toString());
+    assertEquals("[b-d]", re.toString());
     assertEquals("REGEXP_CHAR_RANGE from=b to=d\n", re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -224,7 +224,7 @@ public class TestRegExpParsing extends LuceneTestCase {
   public void testNegatedCharRange() {
     RegExp re = new RegExp("[^b-d]");
     // TODO: would be nice to emit negated class rather than this
-    assertEquals("(.&~([\\b-\\d]))", re.toString());
+    assertEquals("(.&~([b-d]))", re.toString());
     assertEquals(
         String.join(
             "\n",
@@ -273,7 +273,7 @@ public class TestRegExpParsing extends LuceneTestCase {
     AutomatonTestUtil.assertMinimalDFA(actual);
 
     Automaton expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             Automata.makeAnyChar(),
             Automata.makeCharRange('0', '9'),
             Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
@@ -310,16 +310,16 @@ public class TestRegExpParsing extends LuceneTestCase {
 
     Automaton expected = Automata.makeAnyChar();
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeChar(' '), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeChar('\n'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeChar('\r'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeChar('\t'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     assertSameLanguage(expected, actual);
   }
@@ -355,16 +355,16 @@ public class TestRegExpParsing extends LuceneTestCase {
 
     Automaton expected = Automata.makeAnyChar();
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeCharRange('a', 'z'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeCharRange('A', 'Z'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeCharRange('0', '9'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     expected =
-        Operations.minus(
+        AutomatonTestUtil.minus(
             expected, Automata.makeChar('_'), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
     assertSameLanguage(expected, actual);
   }
@@ -395,7 +395,7 @@ public class TestRegExpParsing extends LuceneTestCase {
         });
   }
 
-  public void testExcapedNotCharClass() {
+  public void testEscapedNotCharClass() {
     RegExp re = new RegExp("[\\?]");
     assertEquals("\\?", re.toString());
     assertEquals("REGEXP_CHAR char=?\n", re.toStringTree());
@@ -407,7 +407,7 @@ public class TestRegExpParsing extends LuceneTestCase {
     assertSameLanguage(expected, actual);
   }
 
-  public void testExcapedSlashNotCharClass() {
+  public void testEscapedSlashNotCharClass() {
     RegExp re = new RegExp("[\\\\]");
     assertEquals("\\\\", re.toString());
     assertEquals("REGEXP_CHAR char=\\\n", re.toStringTree());
@@ -514,7 +514,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testOptional() {
     RegExp re = new RegExp("a?");
-    assertEquals("(\\a)?", re.toString());
+    assertEquals("(a)?", re.toString());
     assertEquals(String.join("\n", "REGEXP_OPTIONAL", "  REGEXP_CHAR char=a\n"), re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -526,7 +526,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testRepeat0() {
     RegExp re = new RegExp("a*");
-    assertEquals("(\\a)*", re.toString());
+    assertEquals("(a)*", re.toString());
     assertEquals(String.join("\n", "REGEXP_REPEAT", "  REGEXP_CHAR char=a\n"), re.toStringTree());
 
     Automaton actual = re.toAutomaton();
@@ -538,7 +538,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testRepeat1() {
     RegExp re = new RegExp("a+");
-    assertEquals("(\\a){1,}", re.toString());
+    assertEquals("(a){1,}", re.toString());
     assertEquals(
         String.join("\n", "REGEXP_REPEAT_MIN min=1", "  REGEXP_CHAR char=a\n"), re.toStringTree());
 
@@ -553,7 +553,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testRepeatN() {
     RegExp re = new RegExp("a{5}");
-    assertEquals("(\\a){5,5}", re.toString());
+    assertEquals("(a){5,5}", re.toString());
     assertEquals(
         String.join("\n", "REGEXP_REPEAT_MINMAX min=5 max=5", "  REGEXP_CHAR char=a\n"),
         re.toStringTree());
@@ -567,7 +567,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testRepeatNPlus() {
     RegExp re = new RegExp("a{5,}");
-    assertEquals("(\\a){5,}", re.toString());
+    assertEquals("(a){5,}", re.toString());
     assertEquals(
         String.join("\n", "REGEXP_REPEAT_MIN min=5", "  REGEXP_CHAR char=a\n"), re.toStringTree());
 
@@ -582,7 +582,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testRepeatMN() {
     RegExp re = new RegExp("a{5,8}");
-    assertEquals("(\\a){5,8}", re.toString());
+    assertEquals("(a){5,8}", re.toString());
     assertEquals(
         String.join("\n", "REGEXP_REPEAT_MINMAX min=5 max=8", "  REGEXP_CHAR char=a\n"),
         re.toStringTree());
@@ -623,7 +623,7 @@ public class TestRegExpParsing extends LuceneTestCase {
   }
 
   public void testCaseInsensitiveString() {
-    RegExp re = new RegExp("boo", RegExp.NONE, RegExp.ASCII_CASE_INSENSITIVE);
+    RegExp re = new RegExp("boo", RegExp.NONE, RegExp.CASE_INSENSITIVE);
     assertEquals("\"boo\"", re.toString());
     assertEquals("REGEXP_STRING string=boo\n", re.toStringTree());
 
@@ -659,7 +659,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testConcatenation() {
     RegExp re = new RegExp("[b-c][e-f]");
-    assertEquals("[\\b-\\c][\\e-\\f]", re.toString());
+    assertEquals("[b-c][e-f]", re.toString());
     assertEquals(
         String.join(
             "\n",
@@ -679,7 +679,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testIntersection() {
     RegExp re = new RegExp("[b-f]&[e-f]");
-    assertEquals("([\\b-\\f]&[\\e-\\f])", re.toString());
+    assertEquals("([b-f]&[e-f])", re.toString());
     assertEquals(
         String.join(
             "\n",
@@ -714,7 +714,7 @@ public class TestRegExpParsing extends LuceneTestCase {
 
   public void testUnion() {
     RegExp re = new RegExp("[b-c]|[e-f]");
-    assertEquals("([\\b-\\c]|[\\e-\\f])", re.toString());
+    assertEquals("([b-c]|[e-f])", re.toString());
     assertEquals(
         String.join(
             "\n",

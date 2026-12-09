@@ -42,8 +42,8 @@ public abstract class FilterCodecReader extends CodecReader {
    * FilterCodecReader}.
    */
   public static CodecReader unwrap(CodecReader reader) {
-    while (reader instanceof FilterCodecReader) {
-      reader = ((FilterCodecReader) reader).getDelegate();
+    while (reader instanceof FilterCodecReader fcr) {
+      reader = fcr.getDelegate();
     }
     return reader;
   }
@@ -128,6 +128,11 @@ public abstract class FilterCodecReader extends CodecReader {
   @Override
   public void checkIntegrity() throws IOException {
     in.checkIntegrity();
+  }
+
+  @Override
+  void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+    in.checkIntegrity(merge);
   }
 
   /** Returns the wrapped {@link CodecReader}. */

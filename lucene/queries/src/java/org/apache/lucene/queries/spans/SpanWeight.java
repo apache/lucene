@@ -19,15 +19,17 @@ package org.apache.lucene.queries.spans;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.TermStates;
-import org.apache.lucene.search.CollectionStatistics;
 import org.apache.lucene.search.Explanation;
+import org.apache.lucene.search.FieldStats;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Matches;
 import org.apache.lucene.search.MatchesIterator;
@@ -35,7 +37,7 @@ import org.apache.lucene.search.MatchesUtils;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScorerSupplier;
 import org.apache.lucene.search.TermQuery;
-import org.apache.lucene.search.TermStatistics;
+import org.apache.lucene.search.TermStats;
 import org.apache.lucene.search.Weight;
 import org.apache.lucene.search.similarities.Similarity;
 import org.apache.lucene.search.similarities.Similarity.SimScorer;
@@ -102,22 +104,74 @@ public abstract class SpanWeight extends Weight {
       SpanQuery query, IndexSearcher searcher, Map<Term, TermStates> termStates, float boost)
       throws IOException {
     if (termStates == null || termStates.size() == 0 || query.getField() == null) return null;
-    TermStatistics[] termStats = new TermStatistics[termStates.size()];
+    TermStats[] termStats = new TermStats[termStates.size()];
     int termUpTo = 0;
     for (Map.Entry<Term, TermStates> entry : termStates.entrySet()) {
       TermStates ts = entry.getValue();
       if (ts.docFreq() > 0) {
         termStats[termUpTo++] =
-            searcher.termStatistics(entry.getKey(), ts.docFreq(), ts.totalTermFreq());
+            searcher.termStats(entry.getKey(), ts.docFreq(), ts.totalTermFreq());
       }
     }
-    CollectionStatistics collectionStats = searcher.collectionStatistics(query.getField());
     if (termUpTo > 0) {
-      return similarity.scorer(
-          boost, collectionStats, ArrayUtil.copyOfSubArray(termStats, 0, termUpTo));
+      termStats = ArrayUtil.copyOfSubArray(termStats, 0, termUpTo);
+      FieldStats fieldStats = searcher.fieldStats(query.getField());
+      if (fieldStats == null) {
+        // the query field and term fields can be different (see FieldMaskingSpanQuery);
+        // if the query field has no indexed documents then the stats will be missing.
+        // Use the stats of the fields the terms come from, as the query field stands in for those.
+        fieldStats = fieldStatsFromTermFields(query.getField(), searcher, termStates);
+      }
+      if (fieldStats == null) {
+        // an IndexSearcher subclass can return null stats for the term fields too,
+        // so calculate some stats that are roughly right from the term stats
+        fieldStats = fieldStatsFromTerms(query.getField(), searcher, termStats);
+      }
+      return similarity.scorer(boost, fieldStats, termStats);
     } else {
       return null; // no terms at all exist, we won't use similarity
     }
+  }
+
+  private static FieldStats fieldStatsFromTermFields(
+      String field, IndexSearcher searcher, Map<Term, TermStates> termStates) throws IOException {
+    long maxDoc = 0;
+    long docCount = 0;
+    long sumTotalTermFreq = 0;
+    long sumDocFreq = 0;
+    Set<String> termFields = new HashSet<>();
+    for (var entry : termStates.entrySet()) {
+      // process each field once, if it actually has docs
+      FieldStats fs;
+      if (entry.getValue().docFreq() > 0
+          && termFields.add(entry.getKey().field())
+          && (fs = searcher.fieldStats(entry.getKey().field())) != null) {
+        maxDoc = Math.max(maxDoc, fs.maxDoc());
+        docCount = Math.max(docCount, fs.docCount());
+        sumTotalTermFreq = Math.max(sumTotalTermFreq, fs.sumTotalTermFreq());
+        sumDocFreq = Math.max(sumDocFreq, fs.sumDocFreq());
+      }
+    }
+    if (docCount == 0) {
+      return null;
+    }
+    return new FieldStats(field, maxDoc, docCount, sumTotalTermFreq, sumDocFreq);
+  }
+
+  private static FieldStats fieldStatsFromTerms(
+      String field, IndexSearcher searcher, TermStats[] termStats) {
+    long docCount = 0;
+    long sumDocFreq = 0;
+    long sumTotalTermFreq = 0;
+    for (TermStats ts : termStats) {
+      docCount = Math.max(docCount, ts.docFreq());
+      sumDocFreq += ts.docFreq();
+      sumTotalTermFreq += ts.totalTermFreq();
+    }
+    // term stats might be overridden, so need to make sure the doc count is within the index reader
+    // docs
+    long maxDoc = Math.max(searcher.getIndexReader().maxDoc(), docCount);
+    return new FieldStats(field, maxDoc, docCount, sumTotalTermFreq, sumDocFreq);
   }
 
   /**
@@ -331,7 +385,7 @@ public abstract class SpanWeight extends Weight {
             void collectInnerTerms() throws IOException {
               termCollector.reset();
               spans.collect(termCollector);
-              Arrays.sort(innerTerms, 0, innerTermCount, Comparator.comparing(a -> a.position));
+              Arrays.sort(innerTerms, 0, innerTermCount, Comparator.comparingInt(a -> a.position));
             }
           };
         });

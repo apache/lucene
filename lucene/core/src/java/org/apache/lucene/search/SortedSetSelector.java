@@ -131,6 +131,11 @@ public class SortedSetSelector {
     }
 
     @Override
+    public int docIDRunEnd() throws IOException {
+      return in.docIDRunEnd();
+    }
+
+    @Override
     public int ordValue() {
       return ord;
     }
@@ -197,6 +202,11 @@ public class SortedSetSelector {
     @Override
     public long cost() {
       return in.cost();
+    }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return in.docIDRunEnd();
     }
 
     @Override
@@ -273,6 +283,11 @@ public class SortedSetSelector {
     }
 
     @Override
+    public int docIDRunEnd() throws IOException {
+      return in.docIDRunEnd();
+    }
+
+    @Override
     public int ordValue() {
       return ord;
     }
@@ -344,6 +359,11 @@ public class SortedSetSelector {
     @Override
     public long cost() {
       return in.cost();
+    }
+
+    @Override
+    public int docIDRunEnd() throws IOException {
+      return in.docIDRunEnd();
     }
 
     @Override

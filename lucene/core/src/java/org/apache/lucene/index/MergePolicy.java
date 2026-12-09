@@ -18,8 +18,10 @@ package org.apache.lucene.index;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
@@ -68,6 +70,14 @@ import org.apache.lucene.util.ThreadInterruptedException;
  * @lucene.experimental
  */
 public abstract class MergePolicy {
+
+  /** Enum representing the unit of measurement used by a merge policy for segment size. */
+  public enum SizeUnit {
+    /** Size measured in bytes */
+    BYTES,
+    /** Size measured in document count */
+    DOCS
+  }
 
   /**
    * Progress and state for an executing merge. This class encapsulates the logic to pause and
@@ -163,7 +173,7 @@ public abstract class MergePolicy {
     /** Returns pause reasons and associated times in nanoseconds. */
     public Map<PauseReason, Long> getPauseTimes() {
       Set<Entry<PauseReason, AtomicLong>> entries = pauseTimesNS.entrySet();
-      return entries.stream().collect(Collectors.toMap(Entry::getKey, (e) -> e.getValue().get()));
+      return entries.stream().collect(Collectors.toMap(Entry::getKey, e -> e.getValue().get()));
     }
 
     final void setMergeThread(Thread owner) {
@@ -181,7 +191,10 @@ public abstract class MergePolicy {
    */
   public static class OneMerge {
     private final CompletableFuture<Boolean> mergeCompleted = new CompletableFuture<>();
-    SegmentCommitInfo info; // used by IndexWriter
+    SegmentCommitInfo info; // used by IndexWriter; the sole output of a normal merge
+    // Non-null only for a partitioned merge (getDocRangePartitions() != null), in
+    // which case it holds one SegmentCommitInfo per output. `info` stays null.
+    List<SegmentCommitInfo> infos; // used by IndexWriter
     boolean registerDone; // used by IndexWriter
     long mergeGen; // used by IndexWriter
     boolean isExternal; // used by IndexWriter
@@ -203,6 +216,32 @@ public abstract class MergePolicy {
     private final OneMergeProgress mergeProgress;
 
     volatile long mergeStartNS = -1;
+
+    private volatile boolean inputsVerified;
+
+    /**
+     * Whether this merge has already verified the checksums of every file of every input, so that a
+     * pass over them need only check that the footer is intact.
+     *
+     * <p>Each codec opens its merge by checksumming the input files it is about to read, which
+     * costs a full read of them; an ordinary merge therefore reads its inputs twice to write them
+     * once. A merge that runs several passes over the same inputs -- one per output of a
+     * partitioned merge -- would pay that once per pass, and a second verification of the same
+     * bytes cannot find anything the first one missed.
+     *
+     * @lucene.internal
+     */
+    public boolean areInputsVerified() {
+      return inputsVerified;
+    }
+
+    /**
+     * Records that every input of this merge has been verified. Only {@link IndexWriter} sets this,
+     * and only after verifying all of them, so it can never suppress a check that has not happened.
+     */
+    void markInputsVerified() {
+      inputsVerified = true;
+    }
 
     /** Total number of documents in segments to be merged, not accounting for deletions. */
     final int totalMaxDoc;
@@ -319,11 +358,99 @@ public abstract class MergePolicy {
     }
 
     /**
+     * Expert: split this merge into several output segments, each holding a contiguous doc range of
+     * every input.
+     *
+     * <p>Returns {@code null} (the default) for the usual behaviour of producing exactly one
+     * segment. Called once, <b>after</b> merge readers have been opened, so an implementation may
+     * inspect {@link #getMergeReader()} to place boundaries on real key values rather than on doc
+     * counts.
+     *
+     * <p><b>Cost:</b> bytes written are unaffected -- every document is written exactly once, into
+     * whichever output owns it. Reads depend on whether a format can skip by document range. The
+     * inputs are verified once for the whole merge rather than once per output, and doc values seek
+     * to the range an output owns, so those cost about what an ordinary merge costs.
+     *
+     * <p>Two formats cannot skip, and each output reads them in full: a terms dictionary is ordered
+     * by term, so a term's postings are spread across every output and masking documents saves
+     * nothing; and a block k-d tree is ordered by value, so no leaf can be skipped by document
+     * range. Both are linear in the output count. Stored fields and term vectors are read by random
+     * access per document, so an output touches only the chunks its own range falls in, plus the
+     * two it straddles -- a constant penalty rather than one that grows with the output count.
+     *
+     * <p>Note that splitting a merge does not reduce the segment count the way an ordinary merge
+     * does, so a policy that partitions also has to choose merges whose inputs belong to the same
+     * part of the key space; otherwise the same data is merged apart and back together repeatedly.
+     *
+     * <p>Expressing the split as boundaries rather than arbitrary doc sets makes the two properties
+     * {@link IndexWriter} depends on structural rather than a caller obligation: the outputs are
+     * <b>disjoint</b> and together <b>cover every document</b>. {@link DocRangePartitions} checks
+     * the shape, and {@link IndexWriter} checks it against the inputs.
+     *
+     * <p><b>Wrapping policies must delegate this method and {@link #isPartitioned()}.</b> Extend
+     * {@link FilterOneMerge}, which forwards both; a wrapper that forgets them downgrades the merge
+     * to a single output, with no error unless it goes through {@link OneMergeWrappingMergePolicy}.
+     *
+     * <p>An index sort is not required, but it is what makes an output mean something: because
+     * every input is then sorted by the same key, a contiguous doc range is a contiguous key range,
+     * so each output holds a range of keys and is itself correctly sorted. Without one the split is
+     * still well defined -- the documents are simply distributed by position.
+     *
+     * @lucene.experimental
+     */
+    public DocRangePartitions getDocRangePartitions(List<CodecReader> readers) throws IOException {
+      return null;
+    }
+
+    /**
+     * Whether this merge produces several segments. Must be cheap: {@link IndexWriter} calls it to
+     * pick a code path, before merge readers exist.
+     *
+     * @lucene.experimental
+     */
+    public boolean isPartitioned() {
+      return false;
+    }
+
+    /** Set by IndexWriter once {@link #getDocRangePartitions(List)} has been resolved. */
+    int outputCount = 1;
+
+    /** Number of segments this merge produces; 1 unless it is partitioned. */
+    public final int getOutputCount() {
+      return outputCount;
+    }
+
+    /**
      * Expert: Sets the {@link SegmentCommitInfo} of the merged segment. Allows sub-classes to e.g.
      * {@link SegmentInfo#addDiagnostics(Map) add diagnostic} properties.
      */
     public void setMergeInfo(SegmentCommitInfo info) {
       this.info = info;
+    }
+
+    /**
+     * Expert: sets the {@link SegmentCommitInfo} of one output of a partitioned merge.
+     *
+     * @lucene.experimental
+     */
+    public void setMergeInfo(int output, SegmentCommitInfo info) {
+      if (infos == null) {
+        infos = new ArrayList<>();
+      }
+      while (infos.size() <= output) {
+        infos.add(null);
+      }
+      infos.set(output, info);
+    }
+
+    /**
+     * Returns every {@link SegmentCommitInfo} this merge produced: a singleton for a normal merge,
+     * one per output for a partitioned merge. Entries may be null before the merge has run.
+     *
+     * @lucene.experimental
+     */
+    public List<SegmentCommitInfo> getMergeInfos() {
+      return infos != null ? infos : Collections.singletonList(info);
     }
 
     /**
@@ -427,7 +554,7 @@ public abstract class MergePolicy {
         return true;
       } catch (InterruptedException e) {
         throw new ThreadInterruptedException(e);
-      } catch (@SuppressWarnings("unused") ExecutionException | TimeoutException e) {
+      } catch (ExecutionException | TimeoutException _) {
         return false;
       }
     }
@@ -471,9 +598,50 @@ public abstract class MergePolicy {
       }
     }
 
-    /** Returns the merge readers or an empty list if the readers were not initialized yet. */
     List<MergeReader> getMergeReader() {
       return mergeReaders;
+    }
+  }
+
+  /**
+   * A {@link OneMerge} that forwards every behavioural method to another merge.
+   *
+   * <p>Wrapping a merge by hand is error-prone: a wrapper that forgets to forward {@link
+   * OneMerge#isPartitioned()} and {@link OneMerge#getDocRangePartitions(List)} silently turns a
+   * partitioned merge back into a single-output one. Extend this instead of {@link OneMerge} when
+   * wrapping, and new behaviour is inherited automatically.
+   *
+   * @lucene.experimental
+   */
+  public static class FilterOneMerge extends OneMerge {
+    /** The merge being wrapped. */
+    protected final OneMerge in;
+
+    /** Wrap {@code in}. */
+    public FilterOneMerge(OneMerge in) {
+      super(in);
+      this.in = in;
+    }
+
+    @Override
+    public boolean isPartitioned() {
+      return in.isPartitioned();
+    }
+
+    @Override
+    public DocRangePartitions getDocRangePartitions(List<CodecReader> readers) throws IOException {
+      return in.getDocRangePartitions(readers);
+    }
+
+    @Override
+    public CodecReader wrapForMerge(CodecReader reader) throws IOException {
+      return in.wrapForMerge(reader);
+    }
+
+    @Override
+    public Sorter.DocMap reorder(CodecReader reader, Directory dir, Executor executor)
+        throws IOException {
+      return in.reorder(reader, dir, executor);
     }
   }
 
@@ -492,18 +660,6 @@ public abstract class MergePolicy {
     /** Adds the provided {@link OneMerge} to this specification. */
     public void add(OneMerge merge) {
       merges.add(merge);
-    }
-
-    // TODO: deprecate me (dir is never used!  and is sometimes difficult to provide!)
-    /** Returns a description of the merges in this specification. */
-    public String segString(Directory dir) {
-      StringBuilder b = new StringBuilder();
-      b.append("MergeSpec:\n");
-      final int count = merges.size();
-      for (int i = 0; i < count; i++) {
-        b.append("  ").append(1 + i).append(": ").append(merges.get(i).segString());
-      }
-      return b.toString();
     }
 
     @Override
@@ -530,7 +686,7 @@ public abstract class MergePolicy {
         return true;
       } catch (InterruptedException e) {
         throw new ThreadInterruptedException(e);
-      } catch (@SuppressWarnings("unused") ExecutionException | CancellationException e) {
+      } catch (ExecutionException | CancellationException _) {
         return false;
       }
     }
@@ -543,7 +699,7 @@ public abstract class MergePolicy {
         return true;
       } catch (InterruptedException e) {
         throw new ThreadInterruptedException(e);
-      } catch (@SuppressWarnings("unused") ExecutionException | TimeoutException e) {
+      } catch (ExecutionException | TimeoutException _) {
         return false;
       }
     }
@@ -578,40 +734,17 @@ public abstract class MergePolicy {
     }
   }
 
-  /**
-   * Default ratio for compound file system usage. Set to <code>1.0</code>, always use compound file
-   * system.
-   */
-  protected static final double DEFAULT_NO_CFS_RATIO = 1.0;
-
-  /**
-   * Default max segment size in order to use compound file system. Set to {@link Long#MAX_VALUE}.
-   */
-  protected static final long DEFAULT_MAX_CFS_SEGMENT_SIZE = Long.MAX_VALUE;
-
-  /**
-   * If the size of the merge segment exceeds this ratio of the total index size then it will remain
-   * in non-compound format
-   */
-  protected double noCFSRatio;
-
-  /**
-   * If the size of the merged segment exceeds this value then it will not use compound file format.
-   */
-  protected long maxCFSSegmentSize;
-
   /** Creates a new merge policy instance. */
-  protected MergePolicy() {
-    this(DEFAULT_NO_CFS_RATIO, DEFAULT_MAX_CFS_SEGMENT_SIZE);
-  }
+  protected MergePolicy() {}
 
   /**
-   * Creates a new merge policy instance with default settings for noCFSRatio and maxCFSSegmentSize.
-   * This ctor should be used by subclasses using different defaults than the {@link MergePolicy}
+   * Returns the unit of measurement used by this merge policy for segment size. This is used to
+   * determine which threshold to apply when deciding whether to use compound files.
+   *
+   * @return the size unit (BYTES or DOCS)
    */
-  protected MergePolicy(double defaultNoCFSRatio, long defaultMaxCFSSegmentSize) {
-    this.noCFSRatio = defaultNoCFSRatio;
-    this.maxCFSSegmentSize = defaultMaxCFSSegmentSize;
+  public SizeUnit getSizeUnit() {
+    return SizeUnit.BYTES;
   }
 
   /**
@@ -729,32 +862,6 @@ public abstract class MergePolicy {
   }
 
   /**
-   * Returns true if a new segment (regardless of its origin) should use the compound file format.
-   * The default implementation returns <code>true</code> iff the size of the given mergedInfo is
-   * less or equal to {@link #getMaxCFSSegmentSizeMB()} and the size is less or equal to the
-   * TotalIndexSize * {@link #getNoCFSRatio()} otherwise <code>false</code>.
-   */
-  public boolean useCompoundFile(
-      SegmentInfos infos, SegmentCommitInfo mergedInfo, MergeContext mergeContext)
-      throws IOException {
-    if (getNoCFSRatio() == 0.0) {
-      return false;
-    }
-    long mergedInfoSize = size(mergedInfo, mergeContext);
-    if (mergedInfoSize > maxCFSSegmentSize) {
-      return false;
-    }
-    if (getNoCFSRatio() >= 1.0) {
-      return true;
-    }
-    long totalSize = 0;
-    for (SegmentCommitInfo info : infos) {
-      totalSize += size(info, mergeContext);
-    }
-    return mergedInfoSize <= getNoCFSRatio() * totalSize;
-  }
-
-  /**
    * Return the byte size of the provided {@link SegmentCommitInfo}, prorated by percentage of
    * non-deleted documents.
    */
@@ -794,47 +901,8 @@ public abstract class MergePolicy {
     int delCount = mergeContext.numDeletesToMerge(info);
     assert assertDelCount(delCount, info);
     return delCount == 0
-        && useCompoundFile(infos, info, mergeContext) == info.info.getUseCompoundFile();
-  }
-
-  /**
-   * Returns current {@code noCFSRatio}.
-   *
-   * @see #setNoCFSRatio
-   */
-  public double getNoCFSRatio() {
-    return noCFSRatio;
-  }
-
-  /**
-   * If a merged segment will be more than this percentage of the total size of the index, leave the
-   * segment as non-compound file even if compound file is enabled. Set to 1.0 to always use CFS
-   * regardless of merge size.
-   */
-  public void setNoCFSRatio(double noCFSRatio) {
-    if (noCFSRatio < 0.0 || noCFSRatio > 1.0) {
-      throw new IllegalArgumentException(
-          "noCFSRatio must be 0.0 to 1.0 inclusive; got " + noCFSRatio);
-    }
-    this.noCFSRatio = noCFSRatio;
-  }
-
-  /** Returns the largest size allowed for a compound file segment */
-  public double getMaxCFSSegmentSizeMB() {
-    return maxCFSSegmentSize / 1024. / 1024.;
-  }
-
-  /**
-   * If a merged segment will be more than this value, leave the segment as non-compound file even
-   * if compound file is enabled. Set this to Double.POSITIVE_INFINITY (default) and noCFSRatio to
-   * 1.0 to always use CFS regardless of merge size.
-   */
-  public void setMaxCFSSegmentSizeMB(double v) {
-    if (v < 0.0) {
-      throw new IllegalArgumentException("maxCFSSegmentSizeMB must be >=0 (got " + v + ")");
-    }
-    v *= 1024 * 1024;
-    this.maxCFSSegmentSize = v > Long.MAX_VALUE ? Long.MAX_VALUE : (long) v;
+        && info.info.getCodec().compoundFormat().useCompoundFile(size(info, mergeContext), this)
+            == info.info.getUseCompoundFile();
   }
 
   /**
@@ -938,6 +1006,96 @@ public abstract class MergePolicy {
       }
       this.codecReader = reader;
       this.hardLiveDocs = hardLiveDocs;
+    }
+  }
+
+  /**
+   * Observer for merge operations returned by {@link IndexWriter#forceMergeDeletes(boolean)}.
+   * Provides methods to query merge status and wait for completion.
+   *
+   * <p>When no merges are needed, {@link #numMerges()} returns 0. In this case, {@link #await()}
+   * returns {@code true} immediately since there is nothing to wait for.
+   *
+   * @lucene.experimental
+   */
+  public static final class MergeObserver {
+    private final MergePolicy.MergeSpecification spec;
+
+    MergeObserver(MergePolicy.MergeSpecification spec) {
+      this.spec = spec;
+    }
+
+    /**
+     * Returns the number of merges in this specification.
+     *
+     * @return number of merges, or 0 if no merges were scheduled
+     */
+    public int numMerges() {
+      return spec == null ? 0 : spec.merges.size();
+    }
+
+    /**
+     * Returns the number of completed merges in this specification. Useful for tracking merge
+     * progress: {@code numCompletedMerges() / numMerges()}.
+     *
+     * @return number of completed merges
+     */
+    public int numCompletedMerges() {
+      if (spec == null) {
+        return 0;
+      }
+      int completed = 0;
+      for (OneMerge merge : spec.merges) {
+        if (merge.mergeCompleted.isDone()) {
+          completed++;
+        }
+      }
+      return completed;
+    }
+
+    /**
+     * Waits for all merges in this specification to complete. Returns immediately if no merges were
+     * scheduled.
+     *
+     * @return {@code true} if all merges completed successfully or no merges were needed, {@code
+     *     false} on error
+     */
+    public boolean await() {
+      return spec == null || spec.await();
+    }
+
+    /**
+     * Waits for all merges in this specification to complete, with timeout. Returns immediately if
+     * no merges were scheduled.
+     *
+     * @param timeout maximum time to wait
+     * @param unit time unit for timeout
+     * @return {@code true} if all merges completed within timeout or no merges were needed, {@code
+     *     false} on timeout or error
+     */
+    public boolean await(long timeout, TimeUnit unit) {
+      return spec == null || spec.await(timeout, unit);
+    }
+
+    /**
+     * Returns a {@link CompletableFuture} that completes when all merges finish. Returns an
+     * already-completed future if no merges were scheduled.
+     *
+     * @return future that completes when merges finish
+     */
+    public CompletableFuture<Void> awaitAsync() {
+      return spec == null
+          ? CompletableFuture.completedFuture(null)
+          : spec.getMergeCompletedFutures();
+    }
+
+    @Override
+    public String toString() {
+      if (spec == null) {
+        return "MergeObserver: no merges";
+      }
+      return String.format(
+          Locale.ROOT, "MergeObserver: %d merges\n%s", numMerges(), spec.toString());
     }
   }
 }

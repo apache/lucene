@@ -65,7 +65,7 @@ import org.apache.lucene.util.bkd.BKDConfig;
  * addition to indexing support, point classes also contain static methods (such as {@link
  * IntPoint#newRangeQuery(String, int, int)}) for creating common queries. For example:
  *
- * <pre class="prettyprint">
+ * <pre><code class="language-java">
  *   // add year 1970 to document
  *   document.add(new IntPoint("year", 1970));
  *   // index document
@@ -74,7 +74,7 @@ import org.apache.lucene.util.bkd.BKDConfig;
  *   // issue range query of 1960-1980
  *   Query query = IntPoint.newRangeQuery("year", 1960, 1980);
  *   TopDocs docs = searcher.search(query, ...);
- * </pre>
+ * </code></pre>
  *
  * <h2>Geospatial Point Types</h2>
  *
@@ -118,7 +118,7 @@ public abstract class PointValues {
    *
    * @see PointValues#size()
    */
-  public static long size(IndexReader reader, String field) throws IOException {
+  public static long size(IndexReader reader, String field) {
     long size = 0;
     for (LeafReaderContext ctx : reader.leaves()) {
       PointValues values = ctx.reader().getPointValues(field);
@@ -135,7 +135,7 @@ public abstract class PointValues {
    *
    * @see PointValues#getDocCount()
    */
-  public static int getDocCount(IndexReader reader, String field) throws IOException {
+  public static int getDocCount(IndexReader reader, String field) {
     int count = 0;
     for (LeafReaderContext ctx : reader.leaves()) {
       PointValues values = ctx.reader().getPointValues(field);
@@ -152,7 +152,7 @@ public abstract class PointValues {
    *
    * @see PointValues#getMinPackedValue()
    */
-  public static byte[] getMinPackedValue(IndexReader reader, String field) throws IOException {
+  public static byte[] getMinPackedValue(IndexReader reader, String field) {
     byte[] minValue = null;
     for (LeafReaderContext ctx : reader.leaves()) {
       PointValues values = ctx.reader().getPointValues(field);
@@ -187,7 +187,7 @@ public abstract class PointValues {
    *
    * @see PointValues#getMaxPackedValue()
    */
-  public static byte[] getMaxPackedValue(IndexReader reader, String field) throws IOException {
+  public static byte[] getMaxPackedValue(IndexReader reader, String field) {
     byte[] maxValue = null;
     for (LeafReaderContext ctx : reader.leaves()) {
       PointValues values = ctx.reader().getPointValues(field);
@@ -227,7 +227,7 @@ public abstract class PointValues {
     CELL_OUTSIDE_QUERY,
     /** Return this if the cell partially overlaps the query */
     CELL_CROSSES_QUERY
-  };
+  }
 
   /** Create a new {@link PointTree} to navigate the index */
   public abstract PointTree getPointTree() throws IOException;
@@ -315,7 +315,10 @@ public abstract class PointValues {
     /**
      * Called for all documents in a leaf cell that crosses the query. The consumer should
      * scrutinize the packedValue to decide whether to accept it. In the 1D case, values are visited
-     * in increasing order, and in the case of ties, in increasing docID order.
+     * in increasing order, and in the case of ties, in increasing docID order. Wrappers that
+     * combine or remap other readers, such as {@link SortingCodecReader}, do not preserve this
+     * order, so consumers that read from arbitrary {@link CodecReader}s, such as merges, must not
+     * rely on it.
      */
     void visit(int docID, byte[] packedValue) throws IOException;
 
@@ -473,21 +476,21 @@ public abstract class PointValues {
   /**
    * Returns minimum value for each dimension, packed, or null if {@link #size} is <code>0</code>
    */
-  public abstract byte[] getMinPackedValue() throws IOException;
+  public abstract byte[] getMinPackedValue();
 
   /**
    * Returns maximum value for each dimension, packed, or null if {@link #size} is <code>0</code>
    */
-  public abstract byte[] getMaxPackedValue() throws IOException;
+  public abstract byte[] getMaxPackedValue();
 
   /** Returns how many dimensions are represented in the values */
-  public abstract int getNumDimensions() throws IOException;
+  public abstract int getNumDimensions();
 
   /** Returns how many dimensions are used for the index */
-  public abstract int getNumIndexDimensions() throws IOException;
+  public abstract int getNumIndexDimensions();
 
   /** Returns the number of bytes per dimension */
-  public abstract int getBytesPerDimension() throws IOException;
+  public abstract int getBytesPerDimension();
 
   /** Returns the total number of indexed points across all documents. */
   public abstract long size();

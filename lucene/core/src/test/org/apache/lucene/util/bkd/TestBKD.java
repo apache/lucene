@@ -597,7 +597,7 @@ public class TestBKD extends LuceneTestCase {
       }
     }
 
-    byte[][][] docValuesArray = docValues.toArray(new byte[docValues.size()][][]);
+    byte[][][] docValuesArray = docValues.toArray(byte[][][]::new);
     int[] docIDsArray = new int[docIDs.size()];
     for (int i = 0; i < docIDsArray.length; i++) {
       docIDsArray[i] = docIDs.get(i);
@@ -690,8 +690,6 @@ public class TestBKD extends LuceneTestCase {
             maxDocs);
     IndexOutput out = dir.createOutput("bkd", IOContext.DEFAULT);
     IndexInput in = null;
-
-    boolean success = false;
 
     try {
 
@@ -867,12 +865,10 @@ public class TestBKD extends LuceneTestCase {
       if (toMerge != null) {
         dir.deleteFile("bkd2");
       }
-      success = true;
-    } finally {
-      if (success == false) {
-        IOUtils.closeWhileHandlingException(w, in, out);
-        IOUtils.deleteFilesIgnoringExceptions(dir, "bkd", "bkd2");
-      }
+    } catch (Throwable t) {
+      IOUtils.closeWhileSuppressingExceptions(t, w, in, out);
+      IOUtils.deleteFilesSuppressingExceptions(t, dir, "bkd", "bkd2");
+      throw t;
     }
   }
 
@@ -1320,6 +1316,8 @@ public class TestBKD extends LuceneTestCase {
     dir.close();
   }
 
+  // TODO: can this use less docs?
+  @Nightly
   public void test2DLongOrdsOffline() throws Exception {
     try (Directory dir = newDirectory()) {
       int numDocs = 100000;

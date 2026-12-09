@@ -52,6 +52,7 @@ import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefBuilder;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.LongsRef;
 import org.apache.lucene.util.MathUtil;
@@ -63,7 +64,7 @@ import org.apache.lucene.util.packed.DirectWriter;
 /** writer for {@link Lucene90DocValuesFormat} */
 final class Lucene90DocValuesConsumer extends DocValuesConsumer {
 
-  IndexOutput data, meta;
+  IndexOutput data, meta, skipIndex, disiData;
   final int maxDoc;
   private byte[] termsDictBuffer;
   private final int skipIndexIntervalSize;
@@ -75,10 +76,13 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       String dataCodec,
       String dataExtension,
       String metaCodec,
-      String metaExtension)
+      String metaExtension,
+      String skipIndexCodec,
+      String skipIndexExtension,
+      String disiCodec,
+      String disiExtension)
       throws IOException {
     this.termsDictBuffer = new byte[1 << 14];
-    boolean success = false;
     try {
       String dataName =
           IndexFileNames.segmentFileName(
@@ -100,36 +104,73 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
           Lucene90DocValuesFormat.VERSION_CURRENT,
           state.segmentInfo.getId(),
           state.segmentSuffix);
+      String skipIndexName =
+          IndexFileNames.segmentFileName(
+              state.segmentInfo.name, state.segmentSuffix, skipIndexExtension);
+      skipIndex = state.directory.createOutput(skipIndexName, state.context);
+      CodecUtil.writeIndexHeader(
+          skipIndex,
+          skipIndexCodec,
+          Lucene90DocValuesFormat.VERSION_CURRENT,
+          state.segmentInfo.getId(),
+          state.segmentSuffix);
+      String disiName =
+          IndexFileNames.segmentFileName(
+              state.segmentInfo.name, state.segmentSuffix, disiExtension);
+      disiData = state.directory.createOutput(disiName, state.context);
+      CodecUtil.writeIndexHeader(
+          disiData,
+          disiCodec,
+          Lucene90DocValuesFormat.VERSION_CURRENT,
+          state.segmentInfo.getId(),
+          state.segmentSuffix);
       maxDoc = state.segmentInfo.maxDoc();
       this.skipIndexIntervalSize = skipIndexIntervalSize;
-      success = true;
-    } finally {
-      if (!success) {
-        IOUtils.closeWhileHandlingException(this);
-      }
+    } catch (Throwable t) {
+      IOUtils.closeWhileSuppressingExceptions(t, this);
+      throw t;
     }
   }
 
   @Override
   public void close() throws IOException {
-    boolean success = false;
     try {
-      if (meta != null) {
-        meta.writeInt(-1); // write EOF marker
-        CodecUtil.writeFooter(meta); // write checksum
+      try {
+        if (meta != null) {
+          meta.writeInt(-1); // write EOF marker
+          CodecUtil.writeFooter(meta); // write checksum
+        }
+        if (data != null) {
+          CodecUtil.writeFooter(data); // write checksum
+        }
+        if (skipIndex != null) {
+          CodecUtil.writeFooter(skipIndex); // write checksum
+        }
+        if (disiData != null) {
+          CodecUtil.writeFooter(disiData); // write checksum
+        }
+      } catch (Throwable t) {
+        IOUtils.closeWhileSuppressingExceptions(t, data, meta, skipIndex, disiData);
+        throw t;
       }
-      if (data != null) {
-        CodecUtil.writeFooter(data); // write checksum
-      }
-      success = true;
+      IOUtils.close(data, meta, skipIndex, disiData);
     } finally {
-      if (success) {
-        IOUtils.close(data, meta);
-      } else {
-        IOUtils.closeWhileHandlingException(data, meta);
-      }
-      meta = data = null;
+      meta = data = skipIndex = disiData = null;
     }
+  }
+
+  /**
+   * Writes a sparse field's {@link IndexedDISI} to the {@code .dvp} file and records its offset,
+   * length and shape in the metadata.
+   */
+  private void writeDISI(DocIdSetIterator values) throws IOException {
+    final long offset = disiData.getFilePointer();
+    meta.writeLong(offset); // docsWithFieldOffset (into .dvp)
+    final short jumpTableEntryCount =
+        IndexedDISI.writeBitSet(values, disiData, IndexedDISI.DEFAULT_DENSE_RANK_POWER);
+    meta.writeLong(disiData.getFilePointer() - offset); // docsWithFieldLength (region in .dvp)
+    meta.writeShort(jumpTableEntryCount);
+    meta.writeByte(IndexedDISI.DEFAULT_DENSE_RANK_POWER);
   }
 
   @Override
@@ -144,10 +185,11 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
             return DocValues.singleton(valuesProducer.getNumeric(field));
           }
         };
+    boolean valuesFromSkipper = false;
     if (field.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
-      writeSkipIndex(field, producer);
+      valuesFromSkipper = writeSkipIndex(field, producer);
     }
-    writeValues(field, producer, false);
+    writeValues(field, producer, false, valuesFromSkipper);
   }
 
   private static class MinMaxTracker {
@@ -247,22 +289,31 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
     }
   }
 
-  private void writeSkipIndex(FieldInfo field, DocValuesProducer valuesProducer)
+  /**
+   * Writes the skip index of the field and returns whether its values can be read back from the
+   * skip index, i.e. every document has exactly one value and every interval holds a single value.
+   */
+  private boolean writeSkipIndex(FieldInfo field, DocValuesProducer valuesProducer)
       throws IOException {
     assert field.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE;
-    final long start = data.getFilePointer();
+    final long start = skipIndex.getFilePointer();
     final SortedNumericDocValues values = valuesProducer.getSortedNumeric(field);
     long globalMaxValue = Long.MIN_VALUE;
     long globalMinValue = Long.MAX_VALUE;
     int globalDocCount = 0;
+    int globalMaxValueCount = 0;
     int maxDocId = -1;
+    boolean singleValueIntervals = true;
     final List<SkipAccumulator> accumulators = new ArrayList<>();
     SkipAccumulator accumulator = null;
     final int maxAccumulators = 1 << (SKIP_INDEX_LEVEL_SHIFT * (SKIP_INDEX_MAX_LEVEL - 1));
     for (int doc = values.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = values.nextDoc()) {
+      final int valueCount = values.docValueCount();
       final long firstValue = values.nextValue();
+      globalMaxValueCount = Math.max(globalMaxValueCount, valueCount);
       if (accumulator != null
-          && accumulator.isDone(skipIndexIntervalSize, values.docValueCount(), firstValue, doc)) {
+          && accumulator.isDone(skipIndexIntervalSize, valueCount, firstValue, doc)) {
+        singleValueIntervals &= accumulator.minValue == accumulator.maxValue;
         globalMaxValue = Math.max(globalMaxValue, accumulator.maxValue);
         globalMinValue = Math.min(globalMinValue, accumulator.minValue);
         globalDocCount += accumulator.docCount;
@@ -279,12 +330,13 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       }
       accumulator.nextDoc(doc);
       accumulator.accumulate(firstValue);
-      for (int i = 1, end = values.docValueCount(); i < end; ++i) {
+      for (int i = 1; i < valueCount; ++i) {
         accumulator.accumulate(values.nextValue());
       }
     }
 
     if (accumulators.isEmpty() == false) {
+      singleValueIntervals &= accumulator.minValue == accumulator.maxValue;
       globalMaxValue = Math.max(globalMaxValue, accumulator.maxValue);
       globalMinValue = Math.min(globalMinValue, accumulator.minValue);
       globalDocCount += accumulator.docCount;
@@ -292,13 +344,19 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       writeLevels(accumulators);
     }
     meta.writeLong(start); // record the start in meta
-    meta.writeLong(data.getFilePointer() - start); // record the length
+    meta.writeLong(skipIndex.getFilePointer() - start); // record the length
     assert globalDocCount == 0 || globalMaxValue >= globalMinValue;
     meta.writeLong(globalMaxValue);
     meta.writeLong(globalMinValue);
     assert globalDocCount <= maxDocId + 1;
     meta.writeInt(globalDocCount);
     meta.writeInt(maxDocId);
+    meta.writeInt(globalMaxValueCount);
+    // A constant field is already encoded without per-document data, and it is cheaper to read.
+    return singleValueIntervals
+        && globalDocCount == maxDoc
+        && globalMaxValueCount == 1
+        && globalMinValue != globalMaxValue;
   }
 
   private void writeLevels(List<SkipAccumulator> accumulators) throws IOException {
@@ -312,17 +370,17 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       // compute how many levels we need to write for the current accumulator
       final int levels = getLevels(index, totalAccumulators);
       // write the number of levels
-      data.writeByte((byte) levels);
+      skipIndex.writeByte((byte) levels);
       // write intervals in reverse order. This is done so we don't
       // need to read all of them in case of slipping
       for (int level = levels - 1; level >= 0; level--) {
         final SkipAccumulator accumulator =
             accumulatorsLevels.get(level).get(index >> (SKIP_INDEX_LEVEL_SHIFT * level));
-        data.writeInt(accumulator.maxDocID);
-        data.writeInt(accumulator.minDocID);
-        data.writeLong(accumulator.maxValue);
-        data.writeLong(accumulator.minValue);
-        data.writeInt(accumulator.docCount);
+        skipIndex.writeInt(accumulator.maxDocID);
+        skipIndex.writeInt(accumulator.minDocID);
+        skipIndex.writeLong(accumulator.maxValue);
+        skipIndex.writeLong(accumulator.minValue);
+        skipIndex.writeInt(accumulator.docCount);
       }
     }
   }
@@ -350,8 +408,24 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
     return 1;
   }
 
-  private long[] writeValues(FieldInfo field, DocValuesProducer valuesProducer, boolean ords)
+  private long[] writeValues(
+      FieldInfo field, DocValuesProducer valuesProducer, boolean ords, boolean valuesFromSkipper)
       throws IOException {
+    if (valuesFromSkipper) {
+      meta.writeLong(-3); // docsWithFieldOffset
+      meta.writeLong(0L); // docsWithFieldLength
+      meta.writeShort((short) -1); // jumpTableEntryCount
+      meta.writeByte((byte) -1); // denseRankPower
+      meta.writeLong(maxDoc); // numValues
+      meta.writeInt(-1); // tablesize
+      meta.writeByte((byte) 0); // numBitsPerValue
+      meta.writeLong(0L); // min
+      meta.writeLong(1L); // gcd
+      meta.writeLong(data.getFilePointer()); // valueOffset
+      meta.writeLong(0L); // valuesLength
+      meta.writeLong(-1L); // jumpTableOffset
+      return new long[] {maxDoc, maxDoc};
+    }
     SortedNumericDocValues values = valuesProducer.getSortedNumeric(field);
     final long firstValue;
     if (values.nextDoc() != DocIdSetIterator.NO_MORE_DOCS) {
@@ -424,15 +498,9 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       meta.writeLong(0L); // docsWithFieldLength
       meta.writeShort((short) -1); // jumpTableEntryCount
       meta.writeByte((byte) -1); // denseRankPower
-    } else { // meta[data.offset, data.length]: IndexedDISI structure for documents with values
-      long offset = data.getFilePointer();
-      meta.writeLong(offset); // docsWithFieldOffset
+    } else { // meta[disi.offset, disi.length]: IndexedDISI region in .dvp for documents with values
       values = valuesProducer.getSortedNumeric(field);
-      final short jumpTableEntryCount =
-          IndexedDISI.writeBitSet(values, data, IndexedDISI.DEFAULT_DENSE_RANK_POWER);
-      meta.writeLong(data.getFilePointer() - offset); // docsWithFieldLength
-      meta.writeShort(jumpTableEntryCount);
-      meta.writeByte(IndexedDISI.DEFAULT_DENSE_RANK_POWER);
+      writeDISI(values);
     }
 
     meta.writeLong(numValues);
@@ -617,14 +685,8 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
       meta.writeShort((short) -1); // jumpTableEntryCount
       meta.writeByte((byte) -1); // denseRankPower
     } else {
-      long offset = data.getFilePointer();
-      meta.writeLong(offset); // docsWithFieldOffset
       values = valuesProducer.getBinary(field);
-      final short jumpTableEntryCount =
-          IndexedDISI.writeBitSet(values, data, IndexedDISI.DEFAULT_DENSE_RANK_POWER);
-      meta.writeLong(data.getFilePointer() - offset); // docsWithFieldLength
-      meta.writeShort(jumpTableEntryCount);
-      meta.writeByte(IndexedDISI.DEFAULT_DENSE_RANK_POWER);
+      writeDISI(values);
     }
 
     meta.writeInt(numDocsWithField);
@@ -697,17 +759,29 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
                   public long cost() {
                     return sorted.cost();
                   }
+
+                  @Override
+                  public void intoBitSet(int upTo, FixedBitSet bitSet, int offset)
+                      throws IOException {
+                    sorted.intoBitSet(upTo, bitSet, offset);
+                  }
+
+                  @Override
+                  public int docIDRunEnd() throws IOException {
+                    return sorted.docIDRunEnd();
+                  }
                 };
             return DocValues.singleton(sortedOrds);
           }
         };
+    boolean valuesFromSkipper = false;
     if (field.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
-      writeSkipIndex(field, producer);
+      valuesFromSkipper = writeSkipIndex(field, producer);
     }
     if (addTypeByte) {
       meta.writeByte((byte) 0); // multiValued (0 = singleValued)
     }
-    writeValues(field, producer, true);
+    writeValues(field, producer, true, valuesFromSkipper);
     addTermsDict(DocValues.singleton(valuesProducer.getSorted(field)));
   }
 
@@ -874,13 +948,14 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
 
   private void doAddSortedNumericField(
       FieldInfo field, DocValuesProducer valuesProducer, boolean ords) throws IOException {
+    boolean valuesFromSkipper = false;
     if (field.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
-      writeSkipIndex(field, valuesProducer);
+      valuesFromSkipper = writeSkipIndex(field, valuesProducer);
     }
     if (ords) {
       meta.writeByte((byte) 1); // multiValued (1 = multiValued)
     }
-    long[] stats = writeValues(field, valuesProducer, ords);
+    long[] stats = writeValues(field, valuesProducer, ords, valuesFromSkipper);
     int numDocsWithField = Math.toIntExact(stats[0]);
     long numValues = stats[1];
     assert numValues >= numDocsWithField;
@@ -998,6 +1073,16 @@ final class Lucene90DocValuesConsumer extends DocValuesConsumer {
               @Override
               public long cost() {
                 return values.cost();
+              }
+
+              @Override
+              public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+                values.intoBitSet(upTo, bitSet, offset);
+              }
+
+              @Override
+              public int docIDRunEnd() throws IOException {
+                return values.docIDRunEnd();
               }
             };
           }

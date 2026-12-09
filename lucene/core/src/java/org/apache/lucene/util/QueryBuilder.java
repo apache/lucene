@@ -45,12 +45,12 @@ import org.apache.lucene.util.graph.GraphTokenStreamFiniteStrings;
  *
  * <p>Example usage:
  *
- * <pre class="prettyprint">
+ * <pre><code class="language-java">
  *   QueryBuilder builder = new QueryBuilder(analyzer);
  *   Query a = builder.createBooleanQuery("body", "just a test");
  *   Query b = builder.createPhraseQuery("body", "another test");
  *   Query c = builder.createMinShouldMatchQuery("body", "another test", 0.5f);
- * </pre>
+ * </code></pre>
  *
  * <p>This can also be used as a subclass for query parsers to make it easier to interact with the
  * analysis chain. Factory methods such as {@code newTermQuery} are provided so that the generated
@@ -155,8 +155,8 @@ public class QueryBuilder {
 
     Query query =
         createFieldQuery(analyzer, BooleanClause.Occur.SHOULD, field, queryText, false, 0);
-    if (query instanceof BooleanQuery) {
-      query = addMinShouldMatchToBoolean((BooleanQuery) query, fraction);
+    if (query instanceof BooleanQuery bq) {
+      query = addMinShouldMatchToBoolean(bq, fraction);
     }
     return query;
   }
@@ -220,6 +220,11 @@ public class QueryBuilder {
   /**
    * Set to <code>true</code> if phrase queries should be automatically generated for multi terms
    * synonyms. Default: false.
+   *
+   * <p>This applies to every multi-term path of a token graph, not only to synonyms: for example
+   * the parts of a word split by {@code WordDelimiterGraphFilter} next to the preserved original.
+   * When false, the terms of such a path become required clauses that may match anywhere in the
+   * field, even with {@link org.apache.lucene.search.BooleanClause.Occur#SHOULD}.
    */
   public void setAutoGenerateMultiTermSynonymsPhraseQuery(boolean enable) {
     this.autoGenerateMultiTermSynonymsPhraseQuery = enable;
@@ -478,9 +483,9 @@ public class QueryBuilder {
 
       if (positionIncrement > 0 && multiTerms.size() > 0) {
         if (enablePositionIncrements) {
-          mpqb.add(multiTerms.toArray(new Term[0]), position);
+          mpqb.add(multiTerms.toArray(Term[]::new), position);
         } else {
-          mpqb.add(multiTerms.toArray(new Term[0]));
+          mpqb.add(multiTerms.toArray(Term[]::new));
         }
         multiTerms.clear();
       }
@@ -489,9 +494,9 @@ public class QueryBuilder {
     }
 
     if (enablePositionIncrements) {
-      mpqb.add(multiTerms.toArray(new Term[0]), position);
+      mpqb.add(multiTerms.toArray(Term[]::new), position);
     } else {
-      mpqb.add(multiTerms.toArray(new Term[0]));
+      mpqb.add(multiTerms.toArray(Term[]::new));
     }
     return mpqb.build();
   }
@@ -541,12 +546,11 @@ public class QueryBuilder {
         List<AttributeSource> attributes = graph.getTerms(start);
         TermAndBoost[] terms =
             attributes.stream()
-                .map(
-                    s -> {
-                      TermToBytesRefAttribute t = s.addAttribute(TermToBytesRefAttribute.class);
-                      BoostAttribute b = s.addAttribute(BoostAttribute.class);
-                      return new TermAndBoost(t.getBytesRef(), b.getBoost());
-                    })
+                .map(s -> {
+                  TermToBytesRefAttribute t = s.addAttribute(TermToBytesRefAttribute.class);
+                  BoostAttribute b = s.addAttribute(BoostAttribute.class);
+                  return new TermAndBoost(t.getBytesRef(), b.getBoost());
+                })
                 .toArray(TermAndBoost[]::new);
         assert terms.length > 0;
         if (terms.length == 1) {

@@ -29,7 +29,6 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.text.ParseException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -62,7 +61,6 @@ import org.junit.Before;
 public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
 
   static final Set<String> OLD_VERSIONS;
-  protected static final Set<Version> BINARY_SUPPORTED_VERSIONS;
 
   private static final Version LATEST_PREVIOUS_MAJOR = getLatestPreviousMajorVersion();
 
@@ -84,22 +82,14 @@ public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
     } catch (IOException exception) {
       throw new RuntimeException("failed to load resource", exception);
     }
-    Set<Version> binaryVersions = new HashSet<>();
     for (String version : OLD_VERSIONS) {
       try {
         Version v = Version.parse(version);
-        assertTrue("Unsupported binary version: " + v, v.major >= Version.MIN_SUPPORTED_MAJOR - 1);
-        binaryVersions.add(v);
+        assertTrue("Unsupported version: " + v, v.major >= Version.MIN_SUPPORTED_MAJOR);
       } catch (ParseException ex) {
         throw new RuntimeException(ex);
       }
     }
-
-    for (Version version : getAllCurrentReleasedVersions()) {
-      // make sure we never miss a version.
-      assertTrue("Version: " + version + " missing", binaryVersions.remove(version));
-    }
-    BINARY_SUPPORTED_VERSIONS = Collections.unmodifiableSet(binaryVersions);
   }
 
   /**
@@ -126,13 +116,14 @@ public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
   public void setUp() throws Exception {
     super.setUp();
     assertNull(
-        "Index name " + version + " should not exist found",
-        TestAncientIndicesCompatibility.class.getResourceAsStream(
-            indexName(LATEST_PREVIOUS_MAJOR)));
+        "Index name "
+            + LATEST_PREVIOUS_MAJOR
+            + " for latest previous major (not yet released, so may need to be added to Version.java) should not exist, but found",
+        BackwardsCompatibilityTestBase.class.getResource(indexName(LATEST_PREVIOUS_MAJOR)));
     if (supportsVersion(version) == false) {
       assertNull(
-          "Index name " + version + " should not exist found",
-          TestAncientIndicesCompatibility.class.getResourceAsStream(indexName(version)));
+          "Index name " + version + " should not exist as it is not supported, but found",
+          BackwardsCompatibilityTestBase.class.getResource(indexName(version)));
     }
     assumeTrue("This test doesn't support version: " + version, supportsVersion(version));
     if (version.equals(Version.LATEST)) {
@@ -141,7 +132,7 @@ public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
     } else {
       Path dir = createTempDir();
       InputStream resource =
-          TestAncientIndicesCompatibility.class.getResourceAsStream(indexName(version));
+          BackwardsCompatibilityTestBase.class.getResourceAsStream(indexName(version));
       assertNotNull("Index name " + version + " not found: " + indexName(version), resource);
       TestUtil.unzip(resource, dir);
       directory = newFSDirectory(dir);
@@ -215,7 +206,7 @@ public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
     for (Iterator<Version> it = currentReleasedVersions.iterator(); it.hasNext(); ) {
       Version version = it.next();
       String indexName = String.format(Locale.ROOT, "index.%s-cfs.zip", version);
-      if (TestAncientIndicesCompatibility.class.getResource(indexName) == null) {
+      if (BackwardsCompatibilityTestBase.class.getResource(indexName) == null) {
         missingVersions.add(version);
         it.remove();
       }
@@ -243,6 +234,65 @@ public abstract class BackwardsCompatibilityTestBase extends LuceneTestCase {
     List<Object[]> versionAndPatterns = new ArrayList<>();
     List<Version> versionList = getAllCurrentReleasedVersionsAndCurrent();
     for (Version v : versionList) {
+      for (Object p : patterns) {
+        versionAndPatterns.add(new Object[] {v, p});
+      }
+    }
+    return versionAndPatterns;
+  }
+
+  /**
+   * Like {@link #allVersion}, but only the first release of each supported major ({@code X.0.0}).
+   *
+   * <p>Used by tests whose indexes are generated only at major releases. The current major uses
+   * {@link Version#LATEST} when that release is itself {@code X.0.0}, so the index is created on
+   * the fly. The latest version of the previous major is still under development, so it is omitted
+   * until its BWC index is checked in after that release.
+   *
+   * <p>Every major from {@link Version#MIN_SUPPORTED_MAJOR} through {@link Version#LATEST} must be
+   * present as a {@link Version} constant, so dropping a supported major cannot happen silently.
+   */
+  public static Iterable<Object[]> allInitialMajorVersion(String name, String... suffixes) {
+    List<Object> patterns = new ArrayList<>();
+    for (String suffix : suffixes) {
+      patterns.add(createPattern(name, suffix));
+    }
+
+    List<Version> versions = new ArrayList<>();
+    Set<Integer> majors = new HashSet<>();
+    for (Version v : getAllCurrentVersions()) {
+      if (v.major >= Version.MIN_SUPPORTED_MAJOR
+          && v.minor == 0
+          && v.bugfix == 0
+          && v.prerelease == 0) {
+        versions.add(v);
+        majors.add(v.major);
+      }
+    }
+
+    List<Integer> missing = new ArrayList<>();
+    for (int major = Version.MIN_SUPPORTED_MAJOR; major <= Version.LATEST.major; major++) {
+      if (majors.contains(major) == false) {
+        missing.add(major);
+      }
+    }
+    if (missing.isEmpty() == false) {
+      throw new AssertionError(
+          "Missing first-release BWC index coverage for major version(s) "
+              + missing
+              + " (supported majors are "
+              + Version.MIN_SUPPORTED_MAJOR
+              + " through "
+              + Version.LATEST.major
+              + ")");
+    }
+
+    List<Object[]> versionAndPatterns = new ArrayList<>();
+    for (Version v : versions) {
+      if (v.equals(LATEST_PREVIOUS_MAJOR)) {
+        // Same as allVersion: previous major is still under development, no zip yet.
+        continue;
+      }
       for (Object p : patterns) {
         versionAndPatterns.add(new Object[] {v, p});
       }

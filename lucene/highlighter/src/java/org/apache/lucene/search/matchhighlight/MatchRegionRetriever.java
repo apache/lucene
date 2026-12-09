@@ -43,6 +43,7 @@ import org.apache.lucene.search.FilterMatchesIterator;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Matches;
 import org.apache.lucene.search.MatchesIterator;
+import org.apache.lucene.search.MatchesUtils;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.QueryVisitor;
 import org.apache.lucene.search.ScoreMode;
@@ -197,7 +198,7 @@ public class MatchRegionRetriever {
     }
 
     shouldLoadStoredField =
-        (field) -> {
+        field -> {
           return fieldsToLoadUnconditionally.test(field)
               || queryAffectedHighlightedFields.contains(field);
         };
@@ -288,7 +289,7 @@ public class MatchRegionRetriever {
     if (maxBlocksProcessedInParallel == 1) {
       // Sequential, own-thread processing.
       drainQueue =
-          (queue) -> {
+          queue -> {
             for (var callable : queue) {
               try {
                 processBlock(callable.call(), consumer);
@@ -301,7 +302,7 @@ public class MatchRegionRetriever {
     } else {
       // Potentially concurrent processing via IndexSearcher's TaskExecutor.
       drainQueue =
-          (queue) -> {
+          queue -> {
             for (var highlightData : taskExecutor.invokeAll(queue)) {
               processBlock(highlightData, consumer);
             }
@@ -397,6 +398,10 @@ public class MatchRegionRetriever {
       ToIntFunction<String> maxHitsPerField,
       Map<String, List<OffsetRange>> outputHighlights)
       throws IOException {
+    if (queryAffectedHighlightedFields.isEmpty()) {
+      return;
+    }
+
     Matches matches = weight.matches(leafReaderContext, contextDocId);
     if (matches == null) {
       return;
@@ -404,7 +409,7 @@ public class MatchRegionRetriever {
 
     for (String field : queryAffectedHighlightedFields) {
       MatchesIterator matchesIterator = matches.getMatches(field);
-      if (matchesIterator == null) {
+      if (matchesIterator == null || matchesIterator == MatchesUtils.MATCH_WITH_NO_TERMS) {
         // No matches on this field, even though the field was part of the query. This may be
         // possible
         // with complex queries that source non-text fields (have no "hit regions" in any textual
@@ -472,7 +477,7 @@ public class MatchRegionRetriever {
   public static OffsetsRetrievalStrategySupplier computeOffsetRetrievalStrategies(
       IndexReader reader, Analyzer analyzer) {
     FieldInfos fieldInfos = FieldInfos.getMergedFieldInfos(reader);
-    return (field) -> {
+    return field -> {
       FieldInfo fieldInfo = fieldInfos.fieldInfo(field);
       if (fieldInfo == null) {
         return (_, _) -> {
@@ -487,6 +492,7 @@ public class MatchRegionRetriever {
         case DOCS_AND_FREQS_AND_POSITIONS:
           return new OffsetsFromPositions(field, analyzer);
 
+        case DOCS_AND_CUSTOM_FREQS:
         case DOCS_AND_FREQS:
         case DOCS:
           // By default retrieve offsets from individual tokens

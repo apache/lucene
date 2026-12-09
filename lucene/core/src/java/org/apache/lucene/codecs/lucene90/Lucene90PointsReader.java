@@ -22,12 +22,13 @@ import org.apache.lucene.codecs.PointsReader;
 import org.apache.lucene.index.CorruptIndexException;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.IndexFileNames;
+import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.index.PointValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.internal.hppc.IntObjectHashMap;
 import org.apache.lucene.store.ChecksumIndexInput;
+import org.apache.lucene.store.FileTypeHint;
 import org.apache.lucene.store.IndexInput;
-import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.bkd.BKDReader;
 
@@ -57,11 +58,10 @@ public class Lucene90PointsReader extends PointsReader {
             readState.segmentSuffix,
             Lucene90PointsFormat.DATA_EXTENSION);
 
-    boolean success = false;
     try {
       indexIn =
           readState.directory.openInput(
-              indexFileName, readState.context.withReadAdvice(ReadAdvice.RANDOM_PRELOAD));
+              indexFileName, readState.context.withHints(FileTypeHint.INDEX));
       CodecUtil.checkIndexHeader(
           indexIn,
           Lucene90PointsFormat.INDEX_CODEC_NAME,
@@ -72,9 +72,10 @@ public class Lucene90PointsReader extends PointsReader {
       CodecUtil.retrieveChecksum(indexIn);
 
       // Points read whole ranges of bytes at once, so pass ReadAdvice.NORMAL to perform readahead.
+      // DATA
       dataIn =
           readState.directory.openInput(
-              dataFileName, readState.context.withReadAdvice(ReadAdvice.NORMAL));
+              dataFileName, readState.context.withHints(FileTypeHint.DATA));
       CodecUtil.checkIndexHeader(
           dataIn,
           Lucene90PointsFormat.DATA_CODEC_NAME,
@@ -118,11 +119,9 @@ public class Lucene90PointsReader extends PointsReader {
       // know that indexLength and dataLength are very likely correct.
       CodecUtil.retrieveChecksum(indexIn, indexLength);
       CodecUtil.retrieveChecksum(dataIn, dataLength);
-      success = true;
-    } finally {
-      if (success == false) {
-        IOUtils.closeWhileHandlingException(this);
-      }
+    } catch (Throwable t) {
+      IOUtils.closeWhileSuppressingExceptions(t, this);
+      throw t;
     }
   }
 
@@ -145,9 +144,9 @@ public class Lucene90PointsReader extends PointsReader {
   }
 
   @Override
-  public void checkIntegrity() throws IOException {
-    CodecUtil.checksumEntireFile(indexIn);
-    CodecUtil.checksumEntireFile(dataIn);
+  public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+    CodecUtil.checksumEntireFile(indexIn, merge);
+    CodecUtil.checksumEntireFile(dataIn, merge);
   }
 
   @Override

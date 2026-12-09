@@ -16,9 +16,13 @@
  */
 package org.apache.lucene.store;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
-import org.apache.lucene.util.Constants;
+import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * IOContext holds additional details on the merge/search context. An IOContext object can never be
@@ -26,32 +30,32 @@ import org.apache.lucene.util.Constants;
  * org.apache.lucene.store.Directory#openInput(String, IOContext)} or {@link
  * org.apache.lucene.store.Directory#createOutput(String, IOContext)}
  *
- * @param context An object of a enumerator Context type
- * @param mergeInfo must be given when {@code context == MERGE}
- * @param flushInfo must be given when {@code context == FLUSH}
- * @param readAdvice Advice regarding the read access pattern
+ * <p>Implementations of IOContext are immutable and thread-safe.
  */
-public record IOContext(
-    Context context, MergeInfo mergeInfo, FlushInfo flushInfo, ReadAdvice readAdvice) {
+public interface IOContext {
 
   /** Context is an enumerator which specifies the context in which the Directory is being used. */
-  public enum Context {
+  enum Context {
     /** Context for reads and writes that are associated with a merge. */
     MERGE,
     /** Context for writes that are associated with a segment flush. */
     FLUSH,
     /** Default context, can be used for reading or writing. */
     DEFAULT
-  };
+  }
+
+  /** Implemented by classes that can specify hints on how the file will be used */
+  interface FileOpenHint {}
 
   /**
-   * A default context for normal reads/writes. Use {@link #withReadAdvice(ReadAdvice)} to specify
-   * another {@link ReadAdvice}.
+   * A default context for normal reads/writes. Use {@link #withHints} to specify additional
+   * information on how the file is to be used.
    *
    * <p>It will use {@link ReadAdvice#RANDOM} by default, unless set by system property {@code
    * org.apache.lucene.store.defaultReadAdvice}.
    */
-  public static final IOContext DEFAULT = new IOContext(Constants.DEFAULT_READADVICE);
+  @SuppressWarnings("ClassInitializationDeadlock") // FIXME: may cause hangs!
+  IOContext DEFAULT = new DefaultIOContext();
 
   /**
    * A default context for reads with {@link ReadAdvice#SEQUENTIAL}.
@@ -59,56 +63,159 @@ public record IOContext(
    * <p>This context should only be used when the read operations will be performed in the same
    * thread as the thread that opens the underlying storage.
    */
-  public static final IOContext READONCE = new IOContext(ReadAdvice.SEQUENTIAL);
-
-  @SuppressWarnings("incomplete-switch")
-  public IOContext {
-    Objects.requireNonNull(context, "context must not be null");
-    Objects.requireNonNull(readAdvice, "readAdvice must not be null");
-    switch (context) {
-      case MERGE ->
-          Objects.requireNonNull(mergeInfo, "mergeInfo must not be null if context is MERGE");
-      case FLUSH ->
-          Objects.requireNonNull(flushInfo, "flushInfo must not be null if context is FLUSH");
-    }
-    if ((context == Context.FLUSH || context == Context.MERGE)
-        && readAdvice != ReadAdvice.SEQUENTIAL) {
-      throw new IllegalArgumentException(
-          "The FLUSH and MERGE contexts must use the SEQUENTIAL read access advice");
-    }
-  }
-
-  /** Creates a default {@link IOContext} for reading/writing with the given {@link ReadAdvice} */
-  private IOContext(ReadAdvice accessAdvice) {
-    this(Context.DEFAULT, null, null, accessAdvice);
-  }
-
-  /** Creates an {@link IOContext} for flushing. */
-  public IOContext(FlushInfo flushInfo) {
-    this(Context.FLUSH, null, flushInfo, ReadAdvice.SEQUENTIAL);
-  }
-
-  /** Creates an {@link IOContext} for merging. */
-  public IOContext(MergeInfo mergeInfo) {
-    // Merges read input segments sequentially.
-    this(Context.MERGE, mergeInfo, null, ReadAdvice.SEQUENTIAL);
-  }
-
-  private static final IOContext[] READADVICE_TO_IOCONTEXT =
-      Arrays.stream(ReadAdvice.values()).map(IOContext::new).toArray(IOContext[]::new);
+  @SuppressWarnings("ClassInitializationDeadlock") // FIXME: may cause hangs!
+  IOContext READONCE = new DefaultIOContext(DataAccessHint.SEQUENTIAL, ReadOnceHint.INSTANCE);
 
   /**
-   * Return an updated {@link IOContext} that has the provided {@link ReadAdvice} if the {@link
-   * Context} is a {@link Context#DEFAULT} context, otherwise return this existing instance. This
-   * helps preserve a {@link ReadAdvice#SEQUENTIAL} advice for merging, which is always the right
-   * choice, while allowing {@link IndexInput}s open for searching to use arbitrary {@link
-   * ReadAdvice}s.
+   * A default context for reads that are all performed in the same thread as the one that opens the
+   * underlying storage, which lets the directory confine the input to that thread. It carries no
+   * {@link DataAccessHint}, so callers can set the access pattern with {@link #overrideHints}.
    */
-  public IOContext withReadAdvice(ReadAdvice advice) {
-    if (context == Context.DEFAULT) {
-      return READADVICE_TO_IOCONTEXT[advice.ordinal()];
-    } else {
-      return this;
+  @SuppressWarnings("ClassInitializationDeadlock") // FIXME: may cause hangs!
+  IOContext READONCE_SINGLETHREAD = new DefaultIOContext(ReadOnceHint.INSTANCE);
+
+  /** Returns an {@link IOContext} for merging with the specified {@link MergeInfo} */
+  static IOContext merge(MergeInfo mergeInfo) {
+    Objects.requireNonNull(mergeInfo);
+    return merge(mergeInfo, Set.of());
+  }
+
+  /**
+   * Returns an {@link IOContext} for merging when the caller does not know how large the merge is.
+   * Unlike {@link #merge(MergeInfo)}, {@link #mergeInfo()} on the returned context is {@code null}.
+   */
+  static IOContext merge() {
+    return merge(null, Set.of());
+  }
+
+  private static IOContext merge(MergeInfo mergeInfo, Set<FileOpenHint> hints) {
+    Set<FileOpenHint> copy = DefaultIOContext.checkOneHintPerType(hints);
+    return new IOContext() {
+      @Override
+      public Context context() {
+        return Context.MERGE;
+      }
+
+      @Override
+      public MergeInfo mergeInfo() {
+        return mergeInfo;
+      }
+
+      @Override
+      public FlushInfo flushInfo() {
+        return null;
+      }
+
+      @Override
+      public Set<FileOpenHint> hints() {
+        return copy;
+      }
+
+      @Override
+      public IOContext withHints(FileOpenHint... hints) {
+        return merge(mergeInfo, Set.of(hints));
+      }
+    };
+  }
+
+  /** Returns an {@link IOContext} for flushing with the specified {@link FlushInfo} */
+  static IOContext flush(FlushInfo flushInfo) {
+    return flush(flushInfo, Set.of());
+  }
+
+  private static IOContext flush(FlushInfo flushInfo, Set<FileOpenHint> hints) {
+    Objects.requireNonNull(flushInfo);
+    Set<FileOpenHint> copy = DefaultIOContext.checkOneHintPerType(hints);
+    return new IOContext() {
+      @Override
+      public Context context() {
+        return Context.FLUSH;
+      }
+
+      @Override
+      public MergeInfo mergeInfo() {
+        return null;
+      }
+
+      @Override
+      public FlushInfo flushInfo() {
+        return flushInfo;
+      }
+
+      @Override
+      public Set<FileOpenHint> hints() {
+        return copy;
+      }
+
+      @Override
+      public IOContext withHints(FileOpenHint... hints) {
+        return flush(flushInfo, Set.of(hints));
+      }
+    };
+  }
+
+  /** The {@link Context} this context is for */
+  Context context();
+
+  /**
+   * Merge info, or {@code null} if {@link #context()} is not {@link Context#MERGE}, or if it is but
+   * the caller does not know how large the merge is (see {@link #merge()}).
+   */
+  MergeInfo mergeInfo();
+
+  /** Flush info, if {@link #context()} is {@link Context#FLUSH} */
+  FlushInfo flushInfo();
+
+  /** Any hints on how the file will be opened */
+  Set<FileOpenHint> hints();
+
+  /** Finds all hints of type {@code cls} */
+  default <T extends FileOpenHint> Stream<T> hints(Class<T> cls) {
+    return hints().stream().filter(cls::isInstance).map(cls::cast);
+  }
+
+  /** Returns all the hints that are not of type {@code cls} */
+  default Stream<FileOpenHint> removeHints(Class<? extends FileOpenHint> cls) {
+    return hints().stream().filter(h -> !cls.isInstance(h));
+  }
+
+  /**
+   * Returns an IOContext with the given hints.
+   *
+   * <p>The returned context has the same {@link #context()}, {@link #mergeInfo()}, and {@link
+   * #flushInfo()} as this context.
+   *
+   * <p>This instance is immutable and unaffected by this method call.
+   */
+  IOContext withHints(FileOpenHint... hints);
+
+  /**
+   * Returns an IOContext with the given hints added to the ones it already has. A hint it already
+   * has is added once.
+   *
+   * @throws IllegalArgumentException if that would give it two different hints of the same type
+   */
+  default IOContext union(FileOpenHint... hints) {
+    Set<FileOpenHint> merged = new HashSet<>(hints());
+    Collections.addAll(merged, hints);
+    return withHints(merged.toArray(FileOpenHint[]::new));
+  }
+
+  /**
+   * Returns an IOContext with the given hints added to the ones it already has. A hint type that is
+   * already present is overridden by a hint of the same type passed in here.
+   *
+   * <p>Unlike {@link #union}, a hint of the same type as a given hint is replaced rather than
+   * rejected, and unlike {@link #withHints}, existing hints of other types are preserved.
+   *
+   * @throws IllegalArgumentException if two of the given hints are of the same type
+   */
+  default IOContext overrideHints(FileOpenHint... hints) {
+    List<FileOpenHint> merged = new ArrayList<>(hints());
+    for (FileOpenHint hint : hints) {
+      merged.removeIf(existing -> existing.getClass() == hint.getClass());
     }
+    Collections.addAll(merged, hints);
+    return withHints(merged.toArray(FileOpenHint[]::new));
   }
 }

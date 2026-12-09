@@ -38,11 +38,11 @@ public final class UserDictionary implements Dictionary<UserMorphData> {
   private final TokenInfoFST fst;
 
   // NNG right
-  private static final short RIGHT_ID = 3533;
+  private static final short RIGHT_ID = 3532;
   // NNG right with hangul and a coda on the last char
-  private static final short RIGHT_ID_T = 3535;
+  private static final short RIGHT_ID_T = 3534;
   // NNG right with hangul and no coda on the last char
-  private static final short RIGHT_ID_F = 3534;
+  private static final short RIGHT_ID_F = 3533;
 
   private UserMorphData morphAtts;
 
@@ -137,7 +137,7 @@ public final class UserDictionary implements Dictionary<UserMorphData> {
     }
     this.fst =
         new TokenInfoFST(FST.fromFSTReader(fstCompiler.compile(), fstCompiler.getFSTReader()));
-    int[][] segmentations = _segmentations.toArray(new int[_segmentations.size()][]);
+    int[][] segmentations = _segmentations.toArray(int[][]::new);
     this.morphAtts = new UserMorphData(segmentations, rightIds);
   }
 

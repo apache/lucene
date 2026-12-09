@@ -26,9 +26,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -37,11 +39,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
 import org.apache.lucene.codecs.hnsw.DefaultFlatVectorScorer;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsReader;
-import org.apache.lucene.codecs.perfield.PerFieldKnnVectorsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.NumericDocValuesField;
@@ -50,6 +52,8 @@ import org.apache.lucene.document.StringField;
 import org.apache.lucene.index.ByteVectorValues;
 import org.apache.lucene.index.CodecReader;
 import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.Float16VectorValues;
 import org.apache.lucene.index.FloatVectorValues;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
@@ -57,10 +61,13 @@ import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.KnnVectorValues;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.MergeState;
+import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.StoredFields;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.VectorEncoding;
 import org.apache.lucene.index.VectorSimilarityFunction;
+import org.apache.lucene.internal.hppc.IntHashSet;
 import org.apache.lucene.search.AbstractKnnCollector;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.IndexSearcher;
@@ -81,6 +88,7 @@ import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BitSet;
 import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.FixedBitSet;
+import org.apache.lucene.util.InfoStream;
 import org.apache.lucene.util.NamedThreadFactory;
 import org.apache.lucene.util.RamUsageEstimator;
 import org.apache.lucene.util.VectorUtil;
@@ -90,7 +98,7 @@ import org.apache.lucene.util.hnsw.HnswGraph.NodesIterator;
 abstract class HnswGraphTestCase<T> extends LuceneTestCase {
 
   VectorSimilarityFunction similarityFunction;
-  DefaultFlatVectorScorer flatVectorScorer = new DefaultFlatVectorScorer();
+  DefaultFlatVectorScorer flatVectorScorer = DefaultFlatVectorScorer.INSTANCE;
 
   abstract VectorEncoding getVectorEncoding();
 
@@ -123,6 +131,8 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     return switch (getVectorEncoding()) {
       case BYTE ->
           flatVectorScorer.getRandomVectorScorer(similarityFunction, vectorsCopy, (byte[]) query);
+      case FLOAT16 ->
+          flatVectorScorer.getRandomVectorScorer(similarityFunction, vectorsCopy, (short[]) query);
       case FLOAT32 ->
           flatVectorScorer.getRandomVectorScorer(similarityFunction, vectorsCopy, (float[]) query);
     };
@@ -175,6 +185,13 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
                         (T) ((ByteVectorValues) vectors).vectorValue(ord),
                         similarityFunction));
               }
+              case FLOAT16 -> {
+                doc.add(
+                    knnVectorField(
+                        "field",
+                        (T) ((Float16VectorValues) vectors).vectorValue(ord),
+                        similarityFunction));
+              }
               case FLOAT32 -> {
                 doc.add(
                     knnVectorField(
@@ -207,10 +224,91 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
   }
 
   @SuppressWarnings("unchecked")
+  public void testGraphMergeWithDeletes() throws IOException {
+
+    int M = 4;
+    int beamWidth = 20;
+    String vectorFieldName = "vec1";
+    int numVectors = random().nextInt(1000) + 1;
+    int deletionProbaility = random().nextInt(100);
+    int dim = random().nextInt(64) + 1;
+    if (dim % 2 == 1) {
+      dim++;
+    }
+    KnnVectorValues vectors = vectorValues(numVectors, dim);
+    int deleteCount = 0;
+
+    try (Directory dir = newDirectory()) {
+      IndexWriterConfig iwc =
+          new IndexWriterConfig()
+              .setCodec(
+                  TestUtil.alwaysKnnVectorsFormat(new Lucene99HnswVectorsFormat(M, beamWidth, 0)))
+              // set a random merge policy
+              .setMergePolicy(newMergePolicy(random()));
+      try (IndexWriter w = new IndexWriter(dir, iwc)) {
+
+        for (int i = 0; i < numVectors; i++) {
+          Document doc = new Document();
+          switch (vectors.getEncoding()) {
+            case BYTE -> {
+              doc.add(
+                  knnVectorField(
+                      vectorFieldName,
+                      (T) ((ByteVectorValues) vectors).vectorValue(i),
+                      similarityFunction));
+            }
+            case FLOAT16 -> {
+              doc.add(
+                  knnVectorField(
+                      vectorFieldName,
+                      (T) ((Float16VectorValues) vectors).vectorValue(i),
+                      similarityFunction));
+            }
+            case FLOAT32 -> {
+              doc.add(
+                  knnVectorField(
+                      vectorFieldName,
+                      (T) ((FloatVectorValues) vectors).vectorValue(i),
+                      similarityFunction));
+            }
+          }
+          doc.add(new StringField("id", Integer.toString(i), Field.Store.NO));
+          w.addDocument(doc);
+        }
+        w.commit();
+
+        for (int d = 0; d < numVectors; d++) {
+          if (random().nextInt(100) < deletionProbaility) {
+            deleteCount++;
+            w.deleteDocuments(new Term("id", Integer.toString(d)));
+          }
+        }
+        w.commit();
+        w.forceMerge(1);
+      }
+
+      try (IndexReader reader = DirectoryReader.open(dir)) {
+        for (LeafReaderContext ctx : reader.leaves()) {
+          HnswGraph graphValues =
+              ((Lucene99HnswVectorsReader)
+                      ((CodecReader) ctx.reader())
+                          .getVectorReader()
+                          .unwrapReaderForField(vectorFieldName))
+                  .getGraph(vectorFieldName);
+          assertEquals(numVectors - deleteCount, graphValues.size());
+        }
+      }
+    }
+  }
+
+  @SuppressWarnings("unchecked")
   private T vectorValue(KnnVectorValues vectors, int ord) throws IOException {
     switch (vectors.getEncoding()) {
       case BYTE -> {
         return (T) ((ByteVectorValues) vectors).vectorValue(ord);
+      }
+      case FLOAT16 -> {
+        return (T) ((Float16VectorValues) vectors).vectorValue(ord);
       }
       case FLOAT32 -> {
         return (T) ((FloatVectorValues) vectors).vectorValue(ord);
@@ -242,7 +340,7 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
       IndexWriterConfig iwc =
           new IndexWriterConfig()
               .setCodec(
-                  TestUtil.alwaysKnnVectorsFormat(new Lucene99HnswVectorsFormat(M, beamWidth)));
+                  TestUtil.alwaysKnnVectorsFormat(new Lucene99HnswVectorsFormat(M, beamWidth, 0)));
       try (IndexWriter iw = new IndexWriter(dir, iwc)) {
         KnnVectorValues.DocIndexIterator it2 = v2.iterator();
         while (it2.nextDoc() != NO_MORE_DOCS) {
@@ -269,9 +367,7 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
           assertVectorsEqual(v3, values);
           HnswGraph graphValues =
               ((Lucene99HnswVectorsReader)
-                      ((PerFieldKnnVectorsFormat.FieldsReader)
-                              ((CodecReader) ctx.reader()).getVectorReader())
-                          .getFieldReader("field"))
+                      ((CodecReader) ctx.reader()).getVectorReader().unwrapReaderForField("field"))
                   .getGraph("field");
           assertGraphEqual(hnsw, graphValues);
         }
@@ -376,6 +472,32 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     }
     Collections.sort(nodes);
     return nodes;
+  }
+
+  // both sets must give the same graph; the other tests only use the bit set
+  public void testHashSetVisitedSetBuildsSameGraph() throws IOException {
+    int size = atLeast(300);
+    int M = random().nextInt(14) + 2;
+    int beamWidth = random().nextInt(50) + 20;
+    long seed = random().nextLong();
+    KnnVectorValues vectors = vectorValues(size, random().nextInt(32) + 2);
+    HnswGraph[] graphs = new HnswGraph[2];
+    // a bit set for the graph, and a hash set as for a graph of any size
+    VisitedSet[] visitedSets = {
+      VisitedSet.create(size, size), VisitedSet.create(16, Integer.MAX_VALUE)
+    };
+    for (int i = 0; i < 2; i++) {
+      graphs[i] =
+          new HnswGraphBuilder(
+                  buildScorerSupplier(vectors),
+                  beamWidth,
+                  seed,
+                  new OnHeapHnswGraph(M, -1),
+                  null,
+                  new HnswGraphSearcher(new NeighborQueue(beamWidth, true), visitedSets[i]))
+              .build(size);
+    }
+    assertGraphEqual(graphs[0], graphs[1]);
   }
 
   void assertGraphEqual(HnswGraph g, HnswGraph h) throws IOException {
@@ -537,7 +659,7 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     HnswGraphBuilder builder = HnswGraphBuilder.create(scorerSupplier, M, beamWidth, seed);
     HnswGraph graph = builder.build(vectors.size());
 
-    Set<Integer> j = UpdateGraphsUtils.computeJoinSet(graph);
+    IntHashSet j = UpdateGraphsUtils.computeJoinSet(graph);
     assertTrue(
         "Join set size [" + j.size() + "] is not less than graph size [" + graph.size() + "]",
         j.size() < graph.size());
@@ -548,12 +670,13 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     int initializerSize = random().nextInt(5, totalSize);
     int docIdOffset = 0;
     int dim = atLeast(10);
+    int beamWidth = 30;
     long seed = random().nextLong();
 
     KnnVectorValues initializerVectors = vectorValues(initializerSize, dim);
     RandomVectorScorerSupplier initialscorerSupplier = buildScorerSupplier(initializerVectors);
     HnswGraphBuilder initializerBuilder =
-        HnswGraphBuilder.create(initialscorerSupplier, 10, 30, seed);
+        HnswGraphBuilder.create(initialscorerSupplier, 10, beamWidth, seed);
 
     OnHeapHnswGraph initializerGraph = initializerBuilder.build(initializerVectors.size());
     KnnVectorValues finalVectorValues =
@@ -568,7 +691,11 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     // another graph to do the assertion
     OnHeapHnswGraph graphAfterInit =
         InitializedHnswGraphBuilder.initGraph(
-            initializerGraph, initializerOrdMap, initializerGraph.size());
+            initializerGraph,
+            initializerOrdMap,
+            initializerGraph.size(),
+            beamWidth,
+            initialscorerSupplier);
 
     HnswGraphBuilder finalBuilder =
         InitializedHnswGraphBuilder.fromGraph(
@@ -735,6 +862,9 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
             case BYTE ->
                 similarityFunction.compare(
                     ((ByteVectorValues) vectorValues).vectorValue(i), (byte[]) target);
+            case FLOAT16 ->
+                similarityFunction.compare(
+                    ((Float16VectorValues) vectorValues).vectorValue(i), (short[]) target);
             case FLOAT32 ->
                 similarityFunction.compare(
                     ((FloatVectorValues) vectorValues).vectorValue(i), (float[]) target);
@@ -786,6 +916,16 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
         IllegalArgumentException.class, () -> HnswGraphBuilder.create(scorerSupplier, 10, 0, 0));
   }
 
+  public void testAbortCheckSetAtMostOnce() throws IOException {
+    RandomVectorScorerSupplier scorerSupplier = buildScorerSupplier(vectorValues(1, 1));
+    HnswGraphBuilder builder = HnswGraphBuilder.create(scorerSupplier, 10, 10, 0);
+    expectThrows(NullPointerException.class, () -> builder.setAbortCheck(null));
+    builder.setAbortCheck(() -> {});
+    expectThrows(IllegalStateException.class, () -> builder.setAbortCheck(() -> {}));
+  }
+
+  // TODO: incredibly slow
+  @Nightly
   public void testRamUsageEstimate() throws IOException {
     int size = atLeast(2000);
     int dim = randomIntBetween(100, 1024);
@@ -958,6 +1098,9 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
           if (getVectorEncoding() == VectorEncoding.BYTE) {
             expected.add(
                 j, similarityFunction.compare((byte[]) query, (byte[]) vectorValue(vectors, j)));
+          } else if (getVectorEncoding() == VectorEncoding.FLOAT16) {
+            expected.add(
+                j, similarityFunction.compare((short[]) query, (short[]) vectorValue(vectors, j)));
           } else {
             expected.add(
                 j, similarityFunction.compare((float[]) query, (float[]) vectorValue(vectors, j)));
@@ -1007,18 +1150,17 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     List<Future<KnnCollector>> futures = new ArrayList<>();
     for (T query : queries) {
       futures.add(
-          exec.submit(
-              () -> {
-                KnnCollector actual;
-                try {
-                  actual =
-                      HnswGraphSearcher.search(
-                          buildScorer(vectors, query), 100, hnsw, acceptOrds, Integer.MAX_VALUE);
-                } catch (IOException ioe) {
-                  throw new RuntimeException(ioe);
-                }
-                return actual;
-              }));
+          exec.submit(() -> {
+            KnnCollector actual;
+            try {
+              actual =
+                  HnswGraphSearcher.search(
+                      buildScorer(vectors, query), 100, hnsw, acceptOrds, Integer.MAX_VALUE);
+            } catch (IOException ioe) {
+              throw new RuntimeException(ioe);
+            }
+            return actual;
+          }));
     }
     List<KnnCollector> actuals = new ArrayList<>();
     for (Future<KnnCollector> future : futures) {
@@ -1068,6 +1210,357 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     }
     // cannot build twice
     expectThrows(IllegalStateException.class, () -> builder.build(size));
+  }
+
+  private static final int MERGE_DIM = 16;
+  private static final int MERGE_M = 16;
+  private static final int MERGE_BEAM_WIDTH = 100;
+  private static final String MERGE_FIELD = "vector";
+  private static final String MERGE_ID_FIELD = "id";
+
+  /**
+   * The concurrent merger must reuse the structure of every graph without deletions, as the serial
+   * merger does, rather than only the structure of the largest one. Rebuilding the other graphs
+   * from scratch shows up as many more vector comparisons than the serial merge.
+   */
+  public void testConcurrentMergeScoresAboutAsManyVectorsAsSerialMerge() throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 1500, 2000),
+      TestUtil.nextInt(random(), 1000, 1500),
+      TestUtil.nextInt(random(), 500, 1000)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, Set.of());
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        MergeResult<T> serial = merge(reader, vectors, 0);
+        MergeResult<T> concurrent = merge(reader, vectors, TestUtil.nextInt(random(), 1, 4));
+        String message =
+            String.format(
+                Locale.ROOT,
+                "serial merge scored %d vectors, concurrent merge scored %d",
+                serial.scoreCount,
+                concurrent.scoreCount);
+        if (VERBOSE) {
+          System.out.println(message);
+        }
+        assertTrue(message, concurrent.scoreCount < serial.scoreCount * 1.25);
+      }
+    }
+  }
+
+  /**
+   * With one worker the concurrent join inserts the same nodes in the same order, from the same
+   * entry points, as the serial merger, so it must build exactly the same graph.
+   */
+  public void testConcurrentMergeWithOneWorkerBuildsSameGraphAsSerialMerge() throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 500, 1000),
+      TestUtil.nextInt(random(), 200, 500),
+      TestUtil.nextInt(random(), 50, 200)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, Set.of());
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        OnHeapHnswGraph serial = merge(reader, vectors, 0).graph;
+        OnHeapHnswGraph concurrent = merge(reader, vectors, 1).graph;
+        assertEquals(serial.numLevels(), concurrent.numLevels());
+        assertEquals(serial.entryNode(), concurrent.entryNode());
+        for (int level = 0; level < serial.numLevels(); level++) {
+          assertEquals(neighborsByNode(serial, level), neighborsByNode(concurrent, level));
+        }
+      }
+    }
+  }
+
+  /** The concurrent merge must not trade graph quality for its speed. */
+  public void testConcurrentMergeRecallComparableToSerialMerge() throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 1000, 1500),
+      TestUtil.nextInt(random(), 500, 1000),
+      TestUtil.nextInt(random(), 200, 500),
+      TestUtil.nextInt(random(), 50, 200)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, Set.of());
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        MergeResult<T> serial = merge(reader, vectors, 0);
+        MergeResult<T> concurrent = merge(reader, vectors, TestUtil.nextInt(random(), 2, 4));
+        assertEquals(vectors.size(), concurrent.graph.size());
+        assertNoIsolatedNodes(concurrent.graph);
+        assertRecallComparable(serial, concurrent);
+      }
+    }
+  }
+
+  /**
+   * When the base graph has deletions, the concurrent merger repairs it with all workers before it
+   * joins the other graphs into it.
+   */
+  public void testConcurrentMergeRecallWithDeletesInBaseGraph() throws IOException {
+    int[] segmentSizes = {
+      TestUtil.nextInt(random(), 1500, 2000),
+      TestUtil.nextInt(random(), 500, 800),
+      TestUtil.nextInt(random(), 200, 400)
+    };
+    List<T> vectors = randomVectors(Arrays.stream(segmentSizes).sum());
+    // a fifth of the largest segment: few enough for it to stay the base graph
+    Set<Integer> deleted = new HashSet<>();
+    while (deleted.size() < segmentSizes[0] / 5) {
+      deleted.add(random().nextInt(segmentSizes[0]));
+    }
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, segmentSizes, deleted);
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        assertEquals(deleted.size(), reader.leaves().get(0).reader().numDeletedDocs());
+        MergeResult<T> serial = merge(reader, vectors, 0);
+        MergeResult<T> concurrent = merge(reader, vectors, TestUtil.nextInt(random(), 2, 4));
+        assertEquals(vectors.size() - deleted.size(), concurrent.graph.size());
+        assertNoIsolatedNodes(concurrent.graph);
+        assertRecallComparable(serial, concurrent);
+      }
+    }
+  }
+
+  private void assertRecallComparable(MergeResult<T> serial, MergeResult<T> concurrent)
+      throws IOException {
+    List<T> queries = randomVectors(100);
+    double serialRecall = recall(serial.graph, serial.vectors, queries);
+    double concurrentRecall = recall(concurrent.graph, concurrent.vectors, queries);
+    String message =
+        String.format(
+            Locale.ROOT,
+            "%s %s: serial recall %.3f, concurrent recall %.3f",
+            getVectorEncoding(),
+            similarityFunction,
+            serialRecall,
+            concurrentRecall);
+    if (VERBOSE) {
+      System.out.println(message);
+    }
+    assertTrue(message, concurrentRecall > 0.8);
+    assertTrue(message, concurrentRecall > serialRecall - 0.05);
+  }
+
+  /** The merged graph, the vectors it was built from, and how many vectors the merge scored. */
+  private record MergeResult<V>(OnHeapHnswGraph graph, List<V> vectors, long scoreCount) {}
+
+  /**
+   * Merges every segment of the reader, dropping deleted documents; uses the serial merger when
+   * {@code numWorkers} is 0. {@code vectors} holds the vector of every document, in doc ID order.
+   */
+  private MergeResult<T> merge(DirectoryReader reader, List<T> vectors, int numWorkers)
+      throws IOException {
+    List<T> liveVectors = new ArrayList<>();
+    MergeState.DocMap[] docMaps = new MergeState.DocMap[reader.leaves().size()];
+    for (LeafReaderContext ctx : reader.leaves()) {
+      Bits liveDocs = ctx.reader().getLiveDocs();
+      int[] newDocIds = new int[ctx.reader().maxDoc()];
+      for (int doc = 0; doc < newDocIds.length; doc++) {
+        if (liveDocs == null || liveDocs.get(doc)) {
+          newDocIds[doc] = liveVectors.size();
+          liveVectors.add(vectors.get(ctx.docBase + doc));
+        } else {
+          newDocIds[doc] = -1;
+        }
+      }
+      docMaps[ctx.ord] = doc -> newDocIds[doc];
+    }
+    KnnVectorValues mergedVectors = vectorValues(liveVectors);
+    LongAdder scoreCount = new LongAdder();
+    RandomVectorScorerSupplier scorerSupplier =
+        new CountingScorerSupplier(buildScorerSupplier(mergedVectors), scoreCount);
+    FieldInfo fieldInfo = reader.leaves().get(0).reader().getFieldInfos().fieldInfo(MERGE_FIELD);
+    ExecutorService exec = null;
+    try {
+      IncrementalHnswGraphMerger merger;
+      if (numWorkers == 0) {
+        merger =
+            new IncrementalHnswGraphMerger(fieldInfo, scorerSupplier, MERGE_M, MERGE_BEAM_WIDTH);
+      } else {
+        exec = Executors.newFixedThreadPool(numWorkers, new NamedThreadFactory("hnswMerge"));
+        merger =
+            new ConcurrentHnswMerger(
+                fieldInfo,
+                scorerSupplier,
+                MERGE_M,
+                MERGE_BEAM_WIDTH,
+                new TaskExecutor(exec),
+                numWorkers);
+      }
+      for (LeafReaderContext ctx : reader.leaves()) {
+        CodecReader segment = (CodecReader) ctx.reader();
+        merger.addReader(segment.getVectorReader(), docMaps[ctx.ord], segment.getLiveDocs());
+      }
+      OnHeapHnswGraph graph =
+          merger.merge(mergedVectors, InfoStream.NO_OUTPUT, mergedVectors.size());
+      return new MergeResult<>(graph, liveVectors, scoreCount.sum());
+    } finally {
+      if (exec != null) {
+        TestUtil.shutdownExecutorService(exec);
+      }
+    }
+  }
+
+  /** The sorted neighbors of every node on a level, keyed by node. */
+  private static Map<Integer, List<Integer>> neighborsByNode(OnHeapHnswGraph graph, int level)
+      throws IOException {
+    Map<Integer, List<Integer>> neighborsByNode = new HashMap<>();
+    NodesIterator nodes = graph.getNodesOnLevel(level);
+    while (nodes.hasNext()) {
+      int node = nodes.nextInt();
+      List<Integer> neighbors = new ArrayList<>();
+      graph.seek(level, node);
+      for (int n = graph.nextNeighbor(); n != NO_MORE_DOCS; n = graph.nextNeighbor()) {
+        neighbors.add(n);
+      }
+      Collections.sort(neighbors);
+      neighborsByNode.put(node, neighbors);
+    }
+    return neighborsByNode;
+  }
+
+  private static void assertNoIsolatedNodes(OnHeapHnswGraph graph) throws IOException {
+    for (int node = 0; node < graph.size(); node++) {
+      graph.seek(0, node);
+      assertNotEquals("node " + node + " has no neighbors", NO_MORE_DOCS, graph.nextNeighbor());
+    }
+  }
+
+  /** Recall of the top 10, searching with a beam of 50. */
+  private double recall(OnHeapHnswGraph graph, List<T> vectors, List<T> queries)
+      throws IOException {
+    int topK = 10;
+    int beamWidth = 50;
+    KnnVectorValues values = vectorValues(vectors);
+    int matches = 0;
+    for (T query : queries) {
+      ScoreDoc[] actual =
+          HnswGraphSearcher.search(
+                  buildScorer(values, query), beamWidth, graph, null, Integer.MAX_VALUE)
+              .topDocs()
+              .scoreDocs;
+      NeighborQueue expected = new NeighborQueue(topK, false);
+      for (int ord = 0; ord < vectors.size(); ord++) {
+        expected.add(ord, compare(query, vectors.get(ord)));
+        if (expected.size() > topK) {
+          expected.pop();
+        }
+      }
+      for (int ord : expected.nodes()) {
+        for (int i = 0; i < Math.min(topK, actual.length); i++) {
+          if (actual[i].doc == ord) {
+            matches++;
+            break;
+          }
+        }
+      }
+    }
+    return matches / (double) (topK * queries.size());
+  }
+
+  private List<T> randomVectors(int count) {
+    List<T> vectors = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      vectors.add(randomVector(MERGE_DIM));
+    }
+    return vectors;
+  }
+
+  /**
+   * Flushes one segment per entry of {@code segmentSizes}, in order, then deletes the documents
+   * whose position in {@code vectors} is in {@code deleted}.
+   */
+  private void buildMergeIndex(
+      Directory dir, List<T> vectors, int[] segmentSizes, Set<Integer> deleted) throws IOException {
+    IndexWriterConfig cfg = new IndexWriterConfig();
+    cfg.setCodec(
+        TestUtil.alwaysKnnVectorsFormat(
+            new Lucene99HnswVectorsFormat(MERGE_M, MERGE_BEAM_WIDTH, 0)));
+    cfg.setMergePolicy(NoMergePolicy.INSTANCE);
+    try (IndexWriter w = new IndexWriter(dir, cfg)) {
+      int ord = 0;
+      for (int size : segmentSizes) {
+        for (int i = 0; i < size; i++) {
+          Document doc = new Document();
+          doc.add(new StringField(MERGE_ID_FIELD, Integer.toString(ord), Field.Store.NO));
+          doc.add(knnVectorField(MERGE_FIELD, vectors.get(ord++), similarityFunction));
+          w.addDocument(doc);
+        }
+        w.flush();
+      }
+      for (int deletedOrd : deleted) {
+        w.deleteDocuments(new Term(MERGE_ID_FIELD, Integer.toString(deletedOrd)));
+      }
+      w.commit();
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private KnnVectorValues vectorValues(List<T> vectors) {
+    return switch (getVectorEncoding()) {
+      case BYTE -> ByteVectorValues.fromBytes((List<byte[]>) vectors, MERGE_DIM);
+      case FLOAT16 -> Float16VectorValues.fromFloats16((List<short[]>) vectors, MERGE_DIM);
+      case FLOAT32 -> FloatVectorValues.fromFloats((List<float[]>) vectors, MERGE_DIM);
+    };
+  }
+
+  private float compare(T a, T b) throws IOException {
+    return switch (getVectorEncoding()) {
+      case BYTE -> similarityFunction.compare((byte[]) a, (byte[]) b);
+      case FLOAT16 -> similarityFunction.compare((short[]) a, (short[]) b);
+      case FLOAT32 -> similarityFunction.compare((float[]) a, (float[]) b);
+    };
+  }
+
+  /** Counts how many vectors the scorers it creates have scored, across all copies. */
+  private record CountingScorerSupplier(RandomVectorScorerSupplier in, LongAdder count)
+      implements RandomVectorScorerSupplier {
+
+    @Override
+    public UpdateableRandomVectorScorer scorer() throws IOException {
+      UpdateableRandomVectorScorer scorer = in.scorer();
+      return new UpdateableRandomVectorScorer() {
+        @Override
+        public void setScoringOrdinal(int node) throws IOException {
+          scorer.setScoringOrdinal(node);
+        }
+
+        @Override
+        public float score(int node) throws IOException {
+          count.increment();
+          return scorer.score(node);
+        }
+
+        @Override
+        public float bulkScore(int[] nodes, float[] scores, int numNodes) throws IOException {
+          count.add(numNodes);
+          return scorer.bulkScore(nodes, scores, numNodes);
+        }
+
+        @Override
+        public int maxOrd() {
+          return scorer.maxOrd();
+        }
+
+        @Override
+        public int ordToDoc(int ord) {
+          return scorer.ordToDoc(ord);
+        }
+
+        @Override
+        public Bits getAcceptOrds(Bits acceptDocs) {
+          return scorer.getAcceptOrds(acceptDocs);
+        }
+      };
+    }
+
+    @Override
+    public RandomVectorScorerSupplier copy() throws IOException {
+      return new CountingScorerSupplier(in.copy(), count);
+    }
   }
 
   public void testAllNodesVisitedInSingleLevel() throws IOException {
@@ -1179,6 +1672,71 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
   }
 
   /** Returns vectors evenly distributed around the upper unit semicircle. */
+  static class CircularFloat16VectorValues extends Float16VectorValues {
+    private final int size;
+    private final short[] value;
+
+    int doc = -1;
+
+    CircularFloat16VectorValues(int size) {
+      this.size = size;
+      value = new short[2];
+    }
+
+    @Override
+    public CircularFloat16VectorValues copy() {
+      return new CircularFloat16VectorValues(size);
+    }
+
+    @Override
+    public int dimension() {
+      return 2;
+    }
+
+    @Override
+    public int size() {
+      return size;
+    }
+
+    public short[] vectorValue() {
+      return vectorValue(doc);
+    }
+
+    public int docID() {
+      return doc;
+    }
+
+    public int nextDoc() {
+      return advance(doc + 1);
+    }
+
+    public int advance(int target) {
+      if (target >= 0 && target < size) {
+        doc = target;
+      } else {
+        doc = NO_MORE_DOCS;
+      }
+      return doc;
+    }
+
+    @Override
+    public short[] vectorValue(int ord) {
+      return unitVector2d(ord / (double) size, value);
+    }
+
+    private static short[] unitVector2d(double piRadians, short[] value) {
+      value[0] = Float.floatToFloat16((float) Math.cos(Math.PI * piRadians));
+      value[1] = Float.floatToFloat16((float) Math.sin(Math.PI * piRadians));
+      return value;
+    }
+
+    @Override
+    public VectorScorer scorer(short[] target) {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  /** Returns vectors evenly distributed around the upper unit semicircle. */
   static class CircularByteVectorValues extends ByteVectorValues {
     private final int size;
     private final float[] value;
@@ -1275,6 +1833,11 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
                 "vectors do not match for doc=" + uDoc,
                 (byte[]) vectorValue(u, ord),
                 (byte[]) vectorValue(v, ord));
+        case FLOAT16 ->
+            assertArrayEquals(
+                "vectors do not match for doc=" + uDoc,
+                (short[]) vectorValue(u, ord),
+                (short[]) vectorValue(v, ord));
         case FLOAT32 ->
             assertArrayEquals(
                 "vectors do not match for doc=" + uDoc,
@@ -1291,6 +1854,14 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     float[][] vectors = new float[size][];
     for (int offset = 0; offset < size; offset++) {
       vectors[offset] = randomVector(random, dimension);
+    }
+    return vectors;
+  }
+
+  static short[][] createRandomFloat16Vectors(int size, int dimension, Random random) {
+    short[][] vectors = new short[size][];
+    for (int offset = 0; offset < size; offset++) {
+      vectors[offset] = randomFloat16Vector(random, dimension);
     }
     return vectors;
   }
@@ -1332,6 +1903,15 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
     }
     VectorUtil.l2normalize(vec);
     return vec;
+  }
+
+  static short[] randomFloat16Vector(Random random, int dim) {
+    float[] vec = randomVector(random, dim);
+    short[] v = new short[vec.length];
+    for (int i = 0; i < dim; i++) {
+      v[i] = Float.floatToFloat16(vec[i]);
+    }
+    return v;
   }
 
   static byte[] randomVector8(Random random, int dim) {

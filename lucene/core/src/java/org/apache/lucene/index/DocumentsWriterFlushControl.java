@@ -17,12 +17,14 @@
 package org.apache.lucene.index;
 
 import java.io.Closeable;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.lucene.store.AlreadyClosedException;
@@ -40,7 +42,15 @@ import org.apache.lucene.util.ThreadInterruptedException;
  * {@link IndexWriterConfig#getRAMPerThreadHardLimitMB()} to prevent address space exhaustion.
  */
 final class DocumentsWriterFlushControl implements Accountable, Closeable {
+  /**
+   * Hard limit on bytes of buffered deletes/updates held by the global delete queue. The underlying
+   * byte pools are addressed with 32-bit offsets, so they can never exceed 2048 MB.
+   */
+  static final long DEFAULT_MAX_DELETE_BYTES = 1945L * 1024 * 1024;
+
   private final long hardMaxBytesPerDWPT;
+  // visible for testing
+  volatile long maxDeleteBytes = DEFAULT_MAX_DELETE_BYTES;
   private long activeBytes = 0;
   private volatile long flushBytes = 0;
   private volatile int numPending = 0;
@@ -55,16 +65,16 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
   // eligible DWPTs and
   // mark them as flushable putting them in the flushQueue ready for other threads (ie. indexing
   // threads) to help flushing
-  private final Queue<DocumentsWriterPerThread> flushQueue = new LinkedList<>();
+  private final Queue<DocumentsWriterPerThread> flushQueue = new ArrayDeque<>();
   // only for safety reasons if a DWPT is close to the RAM limit
-  private final Queue<DocumentsWriterPerThread> blockedFlushes = new LinkedList<>();
+  private final Queue<DocumentsWriterPerThread> blockedFlushes = new ArrayDeque<>();
   // flushingWriters holds all currently flushing writers. There might be writers in this list that
   // are also in the flushQueue which means that writers in the flushingWriters list are not
   // necessarily
   // already actively flushing. They are only in the state of flushing and might be picked up in the
   // future by
   // polling the flushQueue
-  private final List<DocumentsWriterPerThread> flushingWriters = new ArrayList<>();
+  private final Set<DocumentsWriterPerThread> flushingWriters = new HashSet<>();
 
   private double maxConfiguredRamBuffer = 0;
   private long peakActiveBytes = 0; // only with assert
@@ -313,7 +323,10 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
      * that we don't stall/block if an ongoing or pending flush can
      * not free up enough memory to release the stall lock.
      */
-    final boolean stall = (activeBytes + flushBytes) > limit && activeBytes < limit && !closed;
+    boolean stall = (activeBytes + flushBytes) > limit && activeBytes < limit && !closed;
+    // Deletes cannot be applied during a full flush, so if the buffer fed by the new delete queue
+    // reaches its hard limit we must block indexing until the full flush completes.
+    stall |= fullFlush && !closed && getDeleteBytesUsed() >= maxDeleteBytes;
 
     if (infoStream.isEnabled("DWFC")) {
       if (stall != stallControl.anyStalledThreads()) {
@@ -484,6 +497,7 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
   synchronized void doOnDelete() {
     // pass null this is a global delete no update
     flushPolicy.onChange(this, null);
+    updateStallState();
   }
 
   /**
@@ -673,6 +687,7 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
       abortPendingFlushes();
     } finally {
       fullFlushMarkDone = fullFlush = false;
+      updateStallState();
     }
   }
 
@@ -682,9 +697,7 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
         try {
           documentsWriter.subtractFlushedNumDocs(dwpt.getNumDocsInRAM());
           dwpt.abort();
-        } catch (
-            @SuppressWarnings("unused")
-            Exception ex) {
+        } catch (Exception _) {
           // that's fine we just abort everything here this is best effort
         } finally {
           doAfterFlush(dwpt);
@@ -696,9 +709,7 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
               blockedFlush); // add the blockedFlushes for correct accounting in doAfterFlush
           documentsWriter.subtractFlushedNumDocs(blockedFlush.getNumDocsInRAM());
           blockedFlush.abort();
-        } catch (
-            @SuppressWarnings("unused")
-            Exception ex) {
+        } catch (Exception _) {
           // that's fine we just abort everything here this is best effort
         } finally {
           doAfterFlush(blockedFlush);
@@ -775,7 +786,7 @@ final class DocumentsWriterFlushControl implements Accountable, Closeable {
   }
 
   /** Returns the largest non-pending flushable DWPT or <code>null</code> if there is none. */
-  final DocumentsWriterPerThread checkoutLargestNonPendingWriter() {
+  DocumentsWriterPerThread checkoutLargestNonPendingWriter() {
     DocumentsWriterPerThread largestNonPendingWriter = findLargestNonPendingWriter();
     if (largestNonPendingWriter != null) {
       // we only lock this very briefly to swap it's DWPT out - we don't go through the DWPTPool and

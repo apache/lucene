@@ -42,8 +42,7 @@ public final class MultiTerms extends Terms {
    * @param subSlices A parallel array (matching {@code subs}) describing the sub-reader slices.
    * @lucene.internal
    */
-  public MultiTerms(Terms[] subs, ReaderSlice[] subSlices)
-      throws IOException { // TODO make private?
+  public MultiTerms(Terms[] subs, ReaderSlice[] subSlices) { // TODO make private?
     this.subs = subs;
     this.subSlices = subSlices;
 
@@ -89,7 +88,7 @@ public final class MultiTerms extends Terms {
       return null;
     } else {
       return new MultiTerms(
-          termsPerLeaf.toArray(EMPTY_ARRAY), slicePerLeaf.toArray(ReaderSlice.EMPTY_ARRAY));
+          termsPerLeaf.toArray(Terms[]::new), slicePerLeaf.toArray(ReaderSlice[]::new));
     }
   }
 
@@ -136,16 +135,23 @@ public final class MultiTerms extends Terms {
 
   @Override
   public TermsEnum intersect(CompiledAutomaton compiled, BytesRef startTerm) throws IOException {
+    return intersect(compiled, startTerm, null);
+  }
+
+  @Override
+  public TermsEnum intersect(
+      CompiledAutomaton compiled, BytesRef startTerm, QueryTimeout queryTimeout)
+      throws IOException {
     final List<TermsEnumIndex> termsEnums = new ArrayList<>();
     for (int i = 0; i < subs.length; i++) {
-      final TermsEnum termsEnum = subs[i].intersect(compiled, startTerm);
+      final TermsEnum termsEnum = subs[i].intersect(compiled, startTerm, queryTimeout);
       if (termsEnum != null) {
         termsEnums.add(new TermsEnumIndex(termsEnum, i));
       }
     }
 
     if (termsEnums.size() > 0) {
-      return new MultiTermsEnum(subSlices).reset(termsEnums.toArray(TermsEnumIndex.EMPTY_ARRAY));
+      return new MultiTermsEnum(subSlices).reset(termsEnums.toArray(TermsEnumIndex[]::new));
     } else {
       return TermsEnum.EMPTY;
     }
@@ -189,7 +195,7 @@ public final class MultiTerms extends Terms {
     }
 
     if (termsEnums.size() > 0) {
-      return new MultiTermsEnum(subSlices).reset(termsEnums.toArray(TermsEnumIndex.EMPTY_ARRAY));
+      return new MultiTermsEnum(subSlices).reset(termsEnums.toArray(TermsEnumIndex[]::new));
     } else {
       return TermsEnum.EMPTY;
     }
@@ -201,7 +207,7 @@ public final class MultiTerms extends Terms {
   }
 
   @Override
-  public long getSumTotalTermFreq() throws IOException {
+  public long getSumTotalTermFreq() {
     long sum = 0;
     for (Terms terms : subs) {
       final long v = terms.getSumTotalTermFreq();
@@ -212,7 +218,7 @@ public final class MultiTerms extends Terms {
   }
 
   @Override
-  public long getSumDocFreq() throws IOException {
+  public long getSumDocFreq() {
     long sum = 0;
     for (Terms terms : subs) {
       final long v = terms.getSumDocFreq();
@@ -223,7 +229,7 @@ public final class MultiTerms extends Terms {
   }
 
   @Override
-  public int getDocCount() throws IOException {
+  public int getDocCount() {
     int sum = 0;
     for (Terms terms : subs) {
       final int v = terms.getDocCount();

@@ -21,17 +21,19 @@ import static java.util.stream.Collectors.toList;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.apache.lucene.tests.store.BaseDirectoryTestCase;
 import org.apache.lucene.util.Constants;
 import org.apache.lucene.util.NamedThreadFactory;
@@ -53,7 +55,7 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
 
     try (Directory dir = getDirectory(createTempDir("testAceWithThreads"))) {
       try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
-        final Random random = random();
+        final Random random = nonAssertingRandom(random());
         for (int i = 0; i < nInts; i++) {
           out.writeInt(random.nextInt());
         }
@@ -66,22 +68,19 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
         final byte[] accum = new byte[nInts * Integer.BYTES];
         final CountDownLatch shotgun = new CountDownLatch(1);
         final Thread t1 =
-            new Thread(
-                () -> {
-                  try {
-                    shotgun.await();
-                    for (int i = 0; i < 10; i++) {
-                      clone.seek(0);
-                      clone.readBytes(accum, 0, accum.length);
-                    }
-                  } catch (
-                      @SuppressWarnings("unused")
-                      AlreadyClosedException ok) {
-                    // OK
-                  } catch (InterruptedException | IOException e) {
-                    throw new RuntimeException(e);
-                  }
-                });
+            new Thread(() -> {
+              try {
+                shotgun.await();
+                for (int i = 0; i < 10; i++) {
+                  clone.seek(0);
+                  clone.readBytes(accum, 0, accum.length);
+                }
+              } catch (AlreadyClosedException _) {
+                // OK
+              } catch (InterruptedException | IOException e) {
+                throw new RuntimeException(e);
+              }
+            });
         t1.start();
         shotgun.countDown();
         // this triggers "bad behaviour": closing input while other threads are running
@@ -106,24 +105,155 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
 
   public void testMadviseAvail() throws Exception {
     assertEquals(
-        "madvise should be supported on Linux and Macos",
-        Constants.LINUX || Constants.MAC_OS_X,
+        "madvise should be supported on Linux and Macos (64 bit)",
+        Constants.JRE_IS_64BIT && (Constants.LINUX || Constants.MAC_OS_X),
         MMapDirectory.supportsMadvise());
   }
 
-  // Opens the input with ReadAdvice.NORMAL to ensure basic code path coverage.
+  // RANDOM is the default (see Constants.DEFAULT_READADVICE), so test with NORMAL too
   public void testWithNormal() throws Exception {
     final int size = 8 * 1024;
     byte[] bytes = new byte[size];
     random().nextBytes(bytes);
 
-    try (Directory dir = new MMapDirectory(createTempDir("testWithRandom"))) {
+    try (MMapDirectory dir = new MMapDirectory(createTempDir("testWithRandom"))) {
       try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
         out.writeBytes(bytes, 0, bytes.length);
       }
 
+      dir.setReadAdvice((_, _) -> Optional.of(ReadAdvice.NORMAL));
+      try (final IndexInput in = dir.openInput("test", IOContext.DEFAULT)) {
+        final byte[] readBytes = new byte[size];
+        in.readBytes(readBytes, 0, readBytes.length);
+        assertArrayEquals(bytes, readBytes);
+      }
+    }
+  }
+
+  public void testAdviseByContextFunc() throws IOException {
+    var func = MMapDirectory.ADVISE_BY_CONTEXT;
+    var flush = IOContext.flush(new FlushInfo(1, 2));
+    var merge = IOContext.merge(new MergeInfo(1, 2, true, 4));
+    var random = new DefaultIOContext(DataAccessHint.RANDOM);
+    var sequential = new DefaultIOContext(DataAccessHint.SEQUENTIAL);
+    assertEquals(ReadAdvice.SEQUENTIAL, func.apply("a", merge).get());
+    assertEquals(ReadAdvice.SEQUENTIAL, func.apply("b", flush).get());
+    assertEquals(ReadAdvice.SEQUENTIAL, func.apply("c", sequential).get());
+    assertEquals(ReadAdvice.RANDOM, func.apply("d", random).get());
+
+    // hint types other than DataAccessHint
+    List<IOContext.FileOpenHint> hints = new ArrayList<>();
+    hints.addAll(Arrays.asList(FileDataHint.values()));
+    hints.addAll(Arrays.asList(FileTypeHint.values()));
+    hints.addAll(Arrays.asList(PreloadHint.values()));
+    hints.addAll(Arrays.asList(ReadOnceHint.values()));
+    hints.addAll(Arrays.asList(NoReuseHint.values()));
+    for (var hint : hints) {
+      var context = new DefaultIOContext(hint);
+      assertEquals(Constants.DEFAULT_READADVICE, func.apply("e", context).get());
+    }
+
+    var l1 = List.of(flush, merge, random, sequential, IOContext.DEFAULT, IOContext.READONCE);
+    var l2 = hints.stream().map(DefaultIOContext::new);
+    testWithAdviseByContext(Stream.concat(l1.stream(), l2).toList());
+  }
+
+  // trivially exercises MMapDirectory.ADVISE_BY_CONTEXT with different contexts
+  void testWithAdviseByContext(List<IOContext> contexts) throws IOException {
+    final int size = 8 * 1024;
+    byte[] bytes = new byte[size];
+    random().nextBytes(bytes);
+
+    try (MMapDirectory dir = new MMapDirectory(createTempDir("testWithAdviseByContext"))) {
+      try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
+        out.writeBytes(bytes, 0, bytes.length);
+      }
+      dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
+
+      for (var context : contexts) {
+        try (final IndexInput in = dir.openInput("test", context)) {
+          final byte[] readBytes = new byte[size];
+          in.readBytes(readBytes, 0, readBytes.length);
+          assertArrayEquals(bytes, readBytes);
+        }
+      }
+    }
+  }
+
+  /** Only random and sequential reads get inputs of their own. */
+  public void testIsEfficientFor() throws IOException {
+    var random = new DefaultIOContext(DataAccessHint.RANDOM);
+    var sequential = new DefaultIOContext(DataAccessHint.SEQUENTIAL);
+    // larger than a page, so that slices get advised
+    final int size = 1 << 17;
+    try (MMapDirectory dir = new MMapDirectory(createTempDir("testIsEfficientFor"))) {
+      try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
+        out.writeBytes(new byte[size], 0, size);
+      }
+      try (IndexInput in = dir.openInput("test", random)) {
+        assertTrue("one advice for every context", in.isEfficientFor(sequential));
+      }
+
+      dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
+      boolean advises = MMapDirectory.supportsMadvise();
+      try (IndexInput in = dir.openInput("test", random)) {
+        assertTrue(in.isEfficientFor(random));
+        assertTrue("normal reads share a random input", in.isEfficientFor(IOContext.DEFAULT));
+        assertEquals(advises == false, in.isEfficientFor(sequential));
+        assertEquals(
+            "a clone reads the same pages",
+            advises == false,
+            in.clone().isEfficientFor(sequential));
+        assertEquals(
+            "a slice reads the same pages",
+            advises == false,
+            in.slice("slice", 0, size).isEfficientFor(sequential));
+        dir.setReadAdvice((_, _) -> Optional.of(ReadAdvice.NORMAL));
+        assertEquals(
+            "an input keeps the function it was opened with",
+            advises == false,
+            in.isEfficientFor(sequential));
+        dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
+
+        IndexInput advised = in.slice("advised", 0, size, sequential);
+        assertTrue(advised.isEfficientFor(sequential));
+        assertEquals(advises == false, advised.isEfficientFor(random));
+        assertTrue(
+            "too small to be advised", in.slice("small", 0, 1, sequential).isEfficientFor(random));
+      }
+
+      try (IndexOutput out = dir.createOutput("small", IOContext.DEFAULT)) {
+        out.writeByte((byte) 0);
+      }
+      try (IndexInput in = dir.openInput("small", random)) {
+        assertTrue("a file within a page is not opened again", in.isEfficientFor(sequential));
+      }
+
+      dir.setPreload((_, _) -> true);
+      try (IndexInput in = dir.openInput("test", random)) {
+        assertTrue("preloaded pages are resident", in.isEfficientFor(sequential));
+      }
+    }
+  }
+
+  public void testPreload() throws Exception {
+    assumeTrue("madvise for preloading only works on linux/mac", MMapDirectory.supportsMadvise());
+
+    final int size = 8 * 1024;
+    byte[] bytes = new byte[size];
+    random().nextBytes(bytes);
+
+    try (MMapDirectory dir = new MMapDirectory(createTempDir("testPreload"))) {
+      dir.setPreload(MMapDirectory.PRELOAD_HINT);
+      try (IndexOutput out =
+          dir.createOutput("test", IOContext.DEFAULT.withHints(PreloadHint.INSTANCE))) {
+        out.writeBytes(bytes, 0, bytes.length);
+      }
+
       try (final IndexInput in =
-          dir.openInput("test", IOContext.DEFAULT.withReadAdvice(ReadAdvice.NORMAL))) {
+          dir.openInput("test", IOContext.DEFAULT.withHints(PreloadHint.INSTANCE))) {
+        // the data should be loaded in memory
+        assertTrue(in.isLoaded().orElse(false));
         final byte[] readBytes = new byte[size];
         in.readBytes(readBytes, 0, readBytes.length);
         assertArrayEquals(bytes, readBytes);
@@ -212,10 +342,9 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
       int perListSize = (names.size() + nThreads) / nThreads;
       List<List<String>> nameLists =
           IntStream.range(0, nThreads)
-              .mapToObj(
-                  i ->
-                      names.subList(
-                          perListSize * i, Math.min(perListSize * i + perListSize, names.size())))
+              .mapToObj(i ->
+                  names.subList(
+                      perListSize * i, Math.min(perListSize * i + perListSize, names.size())))
               .toList();
 
       var threadFactory = new NamedThreadFactory("testArenas");
@@ -227,10 +356,7 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
         }
       }
 
-      if (!(dir.attachment instanceof ConcurrentHashMap<?, ?> map)) {
-        throw new AssertionError("unexpected attachment: " + dir.attachment);
-      }
-      assertEquals(0, map.size());
+      assertEquals(0, dir.arenas.size());
     }
   }
 
@@ -279,10 +405,59 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
         closeable.close();
       }
 
-      if (!(dir.attachment instanceof ConcurrentHashMap<?, ?> map)) {
-        throw new AssertionError("unexpected attachment: " + dir.attachment);
+      assertEquals(0, dir.arenas.size());
+    }
+  }
+
+  // When the permits of a group's arena are exhausted, a newer arena replaces it in the arenas map
+  // while the older one is still alive. Closing the older arena must not evict the newer one.
+  public void testArenasOldArenaCloseKeepsNewerArena() throws Exception {
+    final String name = "_1.dat";
+    byte[] bytes = new byte[4];
+    random().nextBytes(bytes);
+
+    try (var dir = new MMapDirectory(createTempDir("testArenasOldArenaCloseKeepsNewerArena"))) {
+      try (IndexOutput out = dir.createOutput(name, IOContext.DEFAULT)) {
+        out.writeBytes(bytes, 0, bytes.length);
       }
-      assertEquals(0, map.size());
+      final String key = MMapDirectory.GROUP_BY_SEGMENT.apply(name).orElseThrow();
+
+      // Open the same file until the permits of the first arena are exhausted, and the arenas map
+      // holds a newer arena for the group. The number of permits is at most MAX_PERMITS, so the
+      // loop is bounded by one more open than that.
+      List<IndexInput> oldInputs = new ArrayList<>();
+      oldInputs.add(dir.openInput(name, IOContext.DEFAULT));
+      final RefCountedSharedArena oldArena = dir.arenas.get(key);
+      assertNotNull(oldArena);
+
+      IndexInput newInput = null;
+      for (int i = 0; i <= RefCountedSharedArena.MAX_PERMITS && newInput == null; i++) {
+        IndexInput in = dir.openInput(name, IOContext.DEFAULT);
+        if (dir.arenas.get(key) == oldArena) {
+          oldInputs.add(in);
+        } else {
+          newInput = in;
+        }
+      }
+      assertNotNull("permits were never exhausted", newInput);
+      final RefCountedSharedArena newArena = dir.arenas.get(key);
+      assertNotNull(newArena);
+      assertNotSame(oldArena, newArena);
+
+      // Closing all inputs of the old arena closes it, but the newer arena is still live
+      for (IndexInput in : oldInputs) {
+        in.close();
+      }
+      assertSame("old arena's close evicted the newer arena", newArena, dir.arenas.get(key));
+
+      // Further opens of the group still share the newer arena
+      IndexInput another = dir.openInput(name, IOContext.DEFAULT);
+      assertSame(newArena, dir.arenas.get(key));
+      assertEquals(1, dir.arenas.size());
+      another.close();
+
+      newInput.close();
+      assertEquals(0, dir.arenas.size());
     }
   }
 
@@ -328,6 +503,71 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
     assertFalse(func.apply("_segment.si").isPresent());
     assertFalse(func.apply("segment.si").isPresent());
     assertFalse(func.apply("_51a.si").isPresent());
+  }
+
+  // slice(String, long, long, IOContext) must apply the same bounds checks as the overload without
+  // a context.
+  public void testSliceWithContextBoundsCheck() throws IOException {
+    try (Directory dir = new MMapDirectory(createTempDir("testSliceWithContextBoundsCheck"))) {
+      try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
+        out.writeBytes(new byte[64], 0, 64);
+      }
+      try (var in = dir.openInput("test", IOContext.DEFAULT)) {
+        expectThrows(
+            IllegalArgumentException.class, () -> in.slice("s", 1, in.length(), IOContext.DEFAULT));
+        expectThrows(IllegalArgumentException.class, () -> in.slice("s", -1, 1, IOContext.DEFAULT));
+        expectThrows(
+            IllegalArgumentException.class,
+            () -> in.slice("s", 0, in.length() + 1, IOContext.DEFAULT));
+        in.slice("s", 0, in.length(), IOContext.DEFAULT).close();
+      }
+    }
+  }
+
+  // A new file starts at N - 1: the first call probes, a hit switches to sampling, and a
+  // miss makes the file earn N hits again.
+  public void testFirstProbeDecides() {
+    PrefetchBackoff warm = new PrefetchBackoff();
+    assertTrue(warm.shouldProbe(1));
+    warm.onHit();
+    int probes = 0;
+    for (int i = 0; i < PrefetchBackoff.SKIP * 4; i++) {
+      if (warm.shouldProbe(i + 1)) {
+        probes++;
+      }
+    }
+    assertEquals(4, probes);
+
+    PrefetchBackoff cold = new PrefetchBackoff();
+    assertTrue(cold.shouldProbe(1));
+    cold.onMiss();
+    for (int i = 0; i < PrefetchBackoff.N; i++) {
+      assertTrue("call " + i, cold.shouldProbe(i + 1));
+      cold.onHit();
+    }
+    assertFalse(cold.shouldProbe(1));
+  }
+
+  // Inputs start at well-spread phases, so among these SKIP clones of a warm input exactly one
+  // samples on its first prefetch call.
+  public void testClonesSampleAtDifferentOffsets() throws IOException {
+    try (MMapDirectory dir =
+        new MMapDirectory(createTempDir("testClonesSampleAtDifferentOffsets"))) {
+      try (IndexOutput out = dir.createOutput("test", IOContext.DEFAULT)) {
+        out.writeBytes(new byte[64], 0, 64);
+      }
+      try (var in = (MemorySegmentIndexInput) dir.openInput("test", IOContext.DEFAULT)) {
+        in.backoff.onHit(); // the first probe hit, so the file is sampling
+        int firstCallProbes = 0;
+        for (int i = 0; i < PrefetchBackoff.SKIP; i++) {
+          MemorySegmentIndexInput clone = in.clone();
+          if (clone.backoff.shouldProbe(++clone.prefetchCalls)) {
+            firstCallProbes++;
+          }
+        }
+        assertEquals(1, firstCallProbes);
+      }
+    }
   }
 
   public void testPrefetchWithSingleSegment() throws IOException {

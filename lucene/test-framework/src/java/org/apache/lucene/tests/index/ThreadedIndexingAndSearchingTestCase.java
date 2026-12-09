@@ -82,6 +82,7 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
   protected final AtomicInteger addCount = new AtomicInteger();
   protected final AtomicInteger delCount = new AtomicInteger();
   protected final AtomicInteger packCount = new AtomicInteger();
+  protected AtomicLong maxAdvancedSegmentCounter = new AtomicLong(0);
 
   protected Directory dir;
   protected IndexWriter writer;
@@ -151,7 +152,7 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
             @Override
             public void run() {
               // TODO: would be better if this were cross thread, so that we make sure one thread
-              // deleting anothers added docs works:
+              // deleting another added docs works:
               final List<String> toDeleteIDs = new ArrayList<>();
               final List<SubDocs> toDeleteSubDocs = new ArrayList<>();
               int iterations = 0;
@@ -187,6 +188,20 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
                     doc.add(newTextField(addedField, "a random field", Field.Store.YES));
                   } else {
                     addedField = null;
+                  }
+
+                  // Maybe advance segment counter. Run with a relatively low probability to avoid
+                  // testing slowdowns caused by synchronous operations.
+                  if (random().nextInt(7) == 5) {
+                    long newSegmentCounter = writer.getSegmentInfosCounter() + 100;
+                    writer.advanceSegmentInfosCounter(newSegmentCounter);
+                    if (VERBOSE) {
+                      System.out.println(
+                          Thread.currentThread().getName()
+                              + " advance segment counter to "
+                              + newSegmentCounter);
+                    }
+                    maxAdvancedSegmentCounter.accumulateAndGet(newSegmentCounter, Math::max);
                   }
 
                   if (random().nextBoolean()) {
@@ -520,32 +535,31 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
 
     ensureSaneIWCOnNightly(conf);
 
-    conf.setMergedSegmentWarmer(
-        (reader) -> {
-          if (VERBOSE) {
-            System.out.println("TEST: now warm merged reader=" + reader);
-          }
-          var core = SEGMENT_READER_ACCESS.getCore((SegmentReader) reader);
-          warmed.put(core, Boolean.TRUE);
-          final int maxDoc = reader.maxDoc();
-          final Bits liveDocs = reader.getLiveDocs();
-          int sum = 0;
-          final int inc = Math.max(1, maxDoc / 50);
-          StoredFields storedFields = reader.storedFields();
-          for (int docID = 0; docID < maxDoc; docID += inc) {
-            if (liveDocs == null || liveDocs.get(docID)) {
-              final Document doc = storedFields.document(docID);
-              sum += doc.getFields().size();
-            }
-          }
+    conf.setMergedSegmentWarmer(reader -> {
+      if (VERBOSE) {
+        System.out.println("TEST: now warm merged reader=" + reader);
+      }
+      var core = SEGMENT_READER_ACCESS.getCore((SegmentReader) reader);
+      warmed.put(core, Boolean.TRUE);
+      final int maxDoc = reader.maxDoc();
+      final Bits liveDocs = reader.getLiveDocs();
+      int sum = 0;
+      final int inc = Math.max(1, maxDoc / 50);
+      StoredFields storedFields = reader.storedFields();
+      for (int docID = 0; docID < maxDoc; docID += inc) {
+        if (liveDocs == null || liveDocs.get(docID)) {
+          final Document doc = storedFields.document(docID);
+          sum += doc.getFields().size();
+        }
+      }
 
-          IndexSearcher searcher = newSearcher(reader, false);
-          sum += searcher.search(new TermQuery(new Term("body", "united")), 10).totalHits.value();
+      IndexSearcher searcher = newSearcher(reader, false);
+      sum += searcher.search(new TermQuery(new Term("body", "united")), 10).totalHits.value();
 
-          if (VERBOSE) {
-            System.out.println("TEST: warm visited " + sum + " fields");
-          }
-        });
+      if (VERBOSE) {
+        System.out.println("TEST: warm visited " + sum + " fields");
+      }
+    });
 
     if (VERBOSE) {
       conf.setInfoStream(
@@ -606,6 +620,8 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
       thread.join();
     }
 
+    assertTrue(writer.getSegmentInfosCounter() >= maxAdvancedSegmentCounter.get());
+
     if (VERBOSE) {
       System.out.println(
           "TEST: done join indexing threads ["
@@ -613,7 +629,9 @@ public abstract class ThreadedIndexingAndSearchingTestCase extends LuceneTestCas
               + " ms]; addCount="
               + addCount
               + " delCount="
-              + delCount);
+              + delCount
+              + " segmentCounter="
+              + writer.getSegmentInfosCounter());
     }
 
     final IndexSearcher s = getFinalSearcher();

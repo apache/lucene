@@ -159,7 +159,7 @@ public class TestKoreanTokenizer extends BaseTokenStreamTestCase {
         new POS.Tag[] {POS.Tag.NNG, POS.Tag.NNG, POS.Tag.JKG, POS.Tag.NNB});
   }
 
-  public void testPartOfSpeechs() throws IOException {
+  public void testPartOfSpeech() throws IOException {
     assertAnalyzesTo(
         analyzer,
         "화학 이외의 것",
@@ -175,7 +175,7 @@ public class TestKoreanTokenizer extends BaseTokenStreamTestCase {
         new POS.Tag[] {POS.Tag.NNG, POS.Tag.NNG, POS.Tag.JKG, POS.Tag.NNB});
   }
 
-  public void testPartOfSpeechsWithPunc() throws IOException {
+  public void testPartOfSpeechWithPunc() throws IOException {
     assertAnalyzesTo(
         analyzerWithPunctuation,
         "화학 이외의 것!",
@@ -221,7 +221,7 @@ public class TestKoreanTokenizer extends BaseTokenStreamTestCase {
         new int[] {1, 1, 1, 1});
   }
 
-  public void testPartOfSpeechsWithCompound() throws IOException {
+  public void testPartOfSpeechWithCompound() throws IOException {
     assertAnalyzesTo(
         analyzer,
         "가락지나물은 한국, 중국, 일본",
@@ -297,7 +297,7 @@ public class TestKoreanTokenizer extends BaseTokenStreamTestCase {
         });
   }
 
-  public void testPartOfSpeechsWithInflects() throws IOException {
+  public void testPartOfSpeechWithInflects() throws IOException {
     assertAnalyzesTo(
         analyzer, "감싸여", new String[] {"감싸여"}, new int[] {0}, new int[] {3}, new int[] {1});
 
@@ -469,6 +469,52 @@ public class TestKoreanTokenizer extends BaseTokenStreamTestCase {
         new int[] {0},
         new int[] {8},
         new int[] {1});
+  }
+
+  /**
+   * Particles after a user dictionary noun must be chosen according to whether the noun ends with a
+   * final consonant, like they are for nouns of the system dictionary.
+   */
+  public void testUserDictNounFollowedByParticle() throws IOException {
+    // made-up nouns that are not in the system dictionary
+    UserDictionary userDictionary = UserDictionary.open(new StringReader("모모링\n모모리"));
+    Analyzer userDictAnalyzer =
+        new Analyzer() {
+          @Override
+          protected TokenStreamComponents createComponents(String fieldName) {
+            Tokenizer tokenizer =
+                new KoreanTokenizer(
+                    newAttributeFactory(), userDictionary, DecompoundMode.NONE, false);
+            return new TokenStreamComponents(tokenizer, tokenizer);
+          }
+        };
+
+    // with a final consonant: subject marker 이, conjunctive particle 과
+    assertUserDictNounWithParticle(userDictAnalyzer, "모모링", "이", POS.Tag.JKS);
+    assertUserDictNounWithParticle(userDictAnalyzer, "모모링", "과", POS.Tag.JC);
+    // without a final consonant: subject marker 가, conjunctive particle 나
+    assertUserDictNounWithParticle(userDictAnalyzer, "모모리", "가", POS.Tag.JKS);
+    assertUserDictNounWithParticle(userDictAnalyzer, "모모리", "나", POS.Tag.JC);
+
+    userDictAnalyzer.close();
+  }
+
+  private void assertUserDictNounWithParticle(
+      Analyzer analyzer, String noun, String particle, POS.Tag particleTag) throws IOException {
+    String input = noun + particle;
+    assertAnalyzesTo(
+        analyzer,
+        input,
+        new String[] {noun, particle},
+        new int[] {0, noun.length()},
+        new int[] {noun.length(), input.length()},
+        new int[] {1, 1});
+    assertPartsOfSpeech(
+        analyzer,
+        input,
+        new POS.Type[] {POS.Type.MORPHEME, POS.Type.MORPHEME},
+        new POS.Tag[] {POS.Tag.NNG, particleTag},
+        new POS.Tag[] {POS.Tag.NNG, particleTag});
   }
 
   public void testInterpunct() throws IOException {

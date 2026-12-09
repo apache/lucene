@@ -60,8 +60,8 @@ public final class DocIdSetBuilder {
 
     @Override
     public void add(IntsRef docs) {
-      for (int i = 0; i < docs.length; i++) {
-        bitSet.set(docs.ints[docs.offset + i]);
+      for (int i = docs.offset, to = docs.offset + docs.length; i < to; i++) {
+        bitSet.set(docs.ints[i]);
       }
     }
 
@@ -229,6 +229,20 @@ public final class DocIdSetBuilder {
       counter += numDocs;
     }
     return adder;
+  }
+
+  /**
+   * If the builder is still in buffer (sparse) mode and this hint indicates the total number of
+   * docs will exceed the threshold above which a FixedBitSet is preferred, eagerly upgrade to
+   * FixedBitSet.
+   */
+  public void expectMore(long expectedDocs) {
+    if (bitSet != null || expectedDocs <= 0) {
+      return;
+    }
+    if ((long) totalAllocated + expectedDocs > threshold) {
+      upgradeToBitSet();
+    }
   }
 
   private void ensureBufferCapacity(int numDocs) {

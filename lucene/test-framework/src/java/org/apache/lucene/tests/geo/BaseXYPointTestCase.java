@@ -859,14 +859,7 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
 
         if (hits.get(docID) != expected) {
           buildError(
-              docID,
-              expected,
-              id,
-              xs,
-              ys,
-              query,
-              liveDocs,
-              (b) -> b.append("  rect=").append(rect));
+              docID, expected, id, xs, ys, query, liveDocs, b -> b.append("  rect=").append(rect));
           fail = true;
         }
       }
@@ -920,8 +913,11 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
       final float centerX = nextX();
       final float centerY = nextY();
 
-      // So the query can cover at most 50% of the cartesian space:
-      final float radius = random().nextFloat() * Float.MAX_VALUE / 2;
+      float radius = 0f;
+      while (radius == 0f) {
+        // So the query can cover at most 50% of the cartesian space:
+        radius = random().nextFloat() * Float.MAX_VALUE / 2;
+      }
 
       if (VERBOSE) {
         final DecimalFormat df =
@@ -953,8 +949,9 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
         }
 
         if (hits.get(docID) != expected) {
+          final float finalRadius = radius;
           Consumer<StringBuilder> explain =
-              (b) -> {
+              b -> {
                 if (Double.isNaN(xs[id]) == false) {
                   double distance = cartesianDistance(centerX, centerY, xs[id], ys[id]);
                   b.append("  centerX=")
@@ -964,7 +961,7 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
                       .append(" distance=")
                       .append(distance)
                       .append(" vs radius=")
-                      .append(radius);
+                      .append(finalRadius);
                 }
               };
           buildError(docID, expected, id, xs, ys, query, liveDocs, explain);
@@ -1052,7 +1049,7 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
               ys,
               query,
               liveDocs,
-              (b) -> b.append("  polygon=").append(polygon));
+              b -> b.append("  polygon=").append(polygon));
           fail = true;
         }
       }
@@ -1138,7 +1135,7 @@ public abstract class BaseXYPointTestCase extends LuceneTestCase {
               ys,
               query,
               liveDocs,
-              (b) -> b.append("  geometry=").append(Arrays.toString(geometries)));
+              b -> b.append("  geometry=").append(Arrays.toString(geometries)));
           fail = true;
         }
       }

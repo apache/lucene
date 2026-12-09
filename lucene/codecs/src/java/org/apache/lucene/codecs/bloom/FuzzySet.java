@@ -52,10 +52,10 @@ public class FuzzySet implements Accountable {
   public enum ContainsResult {
     MAYBE,
     NO
-  };
+  }
 
-  private FixedBitSet filter;
-  private int bloomSize;
+  private final FixedBitSet filter;
+  private final int bloomSize;
   private final int hashCount;
 
   // The sizes of BitSet used are all numbers that, when expressed in binary form,
@@ -68,7 +68,9 @@ public class FuzzySet implements Accountable {
   static final int[] usableBitSetSizes;
 
   static {
-    usableBitSetSizes = new int[26];
+    // Sizes stop at 2^30-1: a size is used as an all-ones mask, so the backing bit set needs
+    // size+1 bits, and FixedBitSet addresses bits with an int.
+    usableBitSetSizes = new int[25];
     for (int i = 0; i < usableBitSetSizes.length; i++) {
       usableBitSetSizes[i] = (1 << (i + 6)) - 1;
     }
@@ -76,61 +78,41 @@ public class FuzzySet implements Accountable {
 
   /**
    * Rounds down required maxNumberOfBits to the nearest number that is made up of all ones as a
-   * binary number. Use this method where controlling memory use is paramount.
+   * binary number. Use this method where controlling memory use is paramount. Requests above the
+   * largest usable size are clamped to it.
    */
-  public static int getNearestSetSize(int maxNumberOfBits) {
+  private static int getNearestSetSize(long maxNumberOfBits) {
     int result = usableBitSetSizes[0];
-    for (int i = 0; i < usableBitSetSizes.length; i++) {
-      if (usableBitSetSizes[i] <= maxNumberOfBits) {
-        result = usableBitSetSizes[i];
+    for (int usableBitSetSize : usableBitSetSizes) {
+      if (usableBitSetSize <= maxNumberOfBits) {
+        result = usableBitSetSize;
       }
     }
     return result;
   }
 
-  /**
-   * Use this method to choose a set size where accuracy (low content saturation) is more important
-   * than deciding how much memory to throw at the problem.
-   *
-   * @param desiredSaturation A number between 0 and 1 expressing the % of bits set once all values
-   *     have been recorded
-   * @return The size of the set nearest to the required size
-   */
-  public static int getNearestSetSize(int maxNumberOfValuesExpected, float desiredSaturation) {
-    // Iterate around the various scales of bitset from smallest to largest looking for the first
-    // that
-    // satisfies value volumes at the chosen saturation level
-    for (int i = 0; i < usableBitSetSizes.length; i++) {
-      int numSetBitsAtDesiredSaturation = (int) (usableBitSetSizes[i] * desiredSaturation);
-      int estimatedNumUniqueValues =
-          getEstimatedNumberUniqueValuesAllowingForCollisions(
-              usableBitSetSizes[i], numSetBitsAtDesiredSaturation);
-      if (estimatedNumUniqueValues > maxNumberOfValuesExpected) {
-        return usableBitSetSizes[i];
-      }
-    }
-    return -1;
-  }
-
   public static FuzzySet createSetBasedOnMaxMemory(int maxNumBytes) {
-    int setSize = getNearestSetSize(maxNumBytes);
+    int setSize = getNearestSetSize((long) maxNumBytes * Byte.SIZE);
     return new FuzzySet(new FixedBitSet(setSize + 1), setSize, 1);
   }
 
-  public static FuzzySet createSetBasedOnQuality(
-      int maxNumUniqueValues, float desiredMaxSaturation, int version) {
-    int setSize = getNearestSetSize(maxNumUniqueValues, desiredMaxSaturation);
-    return new FuzzySet(new FixedBitSet(setSize + 1), setSize, 1);
-  }
-
+  /**
+   * Returns a set sized to hold maxNumUniqueValues at no worse than targetMaxFpp.
+   *
+   * <p>The target is best effort. A value count needing more bits than this class can address gets
+   * the largest available set, and its false-positive rate degrades from there as the value count
+   * grows, far enough that most lookups can end up false positives. Such a set still occupies its
+   * full size while rejecting correspondingly fewer values, so callers sizing well beyond the
+   * addressable range may prefer to forgo a filter entirely.
+   */
   public static FuzzySet createOptimalSet(int maxNumUniqueValues, float targetMaxFpp) {
-    int setSize =
-        (int)
-            Math.ceil(
-                (maxNumUniqueValues * Math.log(targetMaxFpp))
-                    / Math.log(1 / Math.pow(2, Math.log(2))));
-    setSize = getNearestSetSize(2 * setSize);
-    int optimalK = (int) Math.round(((double) setSize / maxNumUniqueValues) * Math.log(2));
+    double optimalNumBits =
+        Math.ceil(
+            (maxNumUniqueValues * Math.log(targetMaxFpp)) / Math.log(1 / Math.pow(2, Math.log(2))));
+    int setSize = getNearestSetSize((long) (2 * optimalNumBits));
+    // A set with no hash functions can never answer NO, so always keep at least one.
+    int optimalK =
+        Math.max(1, (int) Math.round(((double) setSize / maxNumUniqueValues) * Math.log(2)));
     return new FuzzySet(new FixedBitSet(setSize + 1), setSize, optimalK);
   }
 
@@ -154,8 +136,9 @@ public class FuzzySet implements Accountable {
     long msb = hash[0];
     long lsb = hash[1];
     for (int i = 0; i < hashCount; i++) {
+      // Bloom sizes are always base 2 and so can be ANDed for a fast modulo
       int bloomPos = ((int) (lsb + i * msb)) & bloomSize;
-      if (!mayContainValue(bloomPos)) {
+      if (filter.get(bloomPos) == false) {
         return ContainsResult.NO;
       }
     }
@@ -199,12 +182,6 @@ public class FuzzySet implements Accountable {
     in.readLongs(longs, 0, numLongs);
     FixedBitSet bits = new FixedBitSet(longs, bloomSize + 1);
     return new FuzzySet(bits, bloomSize, hashCount);
-  }
-
-  private boolean mayContainValue(int aHash) {
-    // Bloom sizes are always base 2 and so can be ANDed for a fast modulo
-    int pos = aHash & bloomSize;
-    return filter.get(pos);
   }
 
   /**
@@ -268,18 +245,12 @@ public class FuzzySet implements Accountable {
   }
 
   public int getEstimatedUniqueValues() {
-    return getEstimatedNumberUniqueValuesAllowingForCollisions(bloomSize, filter.cardinality());
-  }
-
-  // Given a set size and a the number of set bits, produces an estimate of the number of unique
-  // values recorded
-  public static int getEstimatedNumberUniqueValuesAllowingForCollisions(
-      int setSize, int numRecordedBits) {
-    double setSizeAsDouble = setSize;
-    double numRecordedBitsAsDouble = numRecordedBits;
+    double setSizeAsDouble = bloomSize;
+    double numRecordedBitsAsDouble = filter.cardinality();
+    double hashCountAsDouble = hashCount;
     double saturation = numRecordedBitsAsDouble / setSizeAsDouble;
     double logInverseSaturation = Math.log(1 - saturation) * -1;
-    return (int) (setSizeAsDouble * logInverseSaturation);
+    return (int) (setSizeAsDouble * logInverseSaturation / hashCountAsDouble);
   }
 
   public float getTargetMaxSaturation() {

@@ -20,20 +20,20 @@ import static org.apache.lucene.tests.util.TestUtil.alwaysPostingsFormat;
 import static org.apache.lucene.tests.util.TestUtil.getDefaultPostingsFormat;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import org.apache.lucene.backward_codecs.lucene912.Lucene912PostingsReader.MutableImpactList;
+import org.apache.lucene.backward_codecs.lucene90.blocktree.FieldReader;
+import org.apache.lucene.backward_codecs.lucene90.blocktree.Stats;
 import org.apache.lucene.codecs.Codec;
 import org.apache.lucene.codecs.CompetitiveImpactAccumulator;
+import org.apache.lucene.codecs.Impact;
 import org.apache.lucene.codecs.PostingsFormat;
-import org.apache.lucene.codecs.lucene90.blocktree.FieldReader;
-import org.apache.lucene.codecs.lucene90.blocktree.Stats;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.index.DirectoryReader;
-import org.apache.lucene.index.Impact;
-import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.FreqAndNormBuffer;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.TermsEnum;
@@ -46,6 +46,7 @@ import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.index.BasePostingsFormatTestCase;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.IOBooleanSupplier;
 
 public class TestLucene912PostingsFormat extends BasePostingsFormatTestCase {
 
@@ -83,7 +84,8 @@ public class TestLucene912PostingsFormat extends BasePostingsFormatTestCase {
   /** Make sure the final sub-block(s) are not skipped. */
   public void testFinalBlock() throws Exception {
     Directory d = newDirectory();
-    IndexWriter w = new IndexWriter(d, new IndexWriterConfig(new MockAnalyzer(random())));
+    IndexWriter w =
+        new IndexWriter(d, new IndexWriterConfig(new MockAnalyzer(random())).setCodec(getCodec()));
     for (int i = 0; i < 25; i++) {
       Document doc = new Document();
       doc.add(newStringField("field", Character.toString((char) (97 + i)), Field.Store.NO));
@@ -152,121 +154,75 @@ public class TestLucene912PostingsFormat extends BasePostingsFormatTestCase {
       try (IndexInput in = dir.openInput("foo", IOContext.DEFAULT)) {
         byte[] b = new byte[Math.toIntExact(in.length())];
         in.readBytes(b, 0, b.length);
-        List<Impact> impacts2 =
-            Lucene912PostingsReader.readImpacts(
-                new ByteArrayDataInput(b),
-                new MutableImpactList(impacts.size() + random().nextInt(3)));
-        assertEquals(impacts, impacts2);
+        FreqAndNormBuffer buffer = new FreqAndNormBuffer();
+        buffer.growNoCopy(impacts.size() + random().nextInt(3));
+        FreqAndNormBuffer impacts2 =
+            Lucene912PostingsReader.readImpacts(new ByteArrayDataInput(b), buffer);
+        List<Impact> impacts2AsList = new ArrayList<>();
+        for (int i = 0; i < impacts2.size; ++i) {
+          impacts2AsList.add(new Impact(impacts2.freqs[i], impacts2.norms[i]));
+        }
+        assertEquals(impacts, impacts2AsList);
       }
     }
   }
 
   public void testBackwardSeek() throws Exception {
-    Directory dir = newDirectory();
-    // Set minTermBlockSize to 2, maxTermBlockSize to 3, to generate deep subBlock.
-    PostingsFormat postingsFormat = getDefaultPostingsFormat(2, 3);
+    assertBackwardSeek(new Lucene912RWPostingsFormat(2, 3));
+    assertBackwardSeek(getDefaultPostingsFormat(2, 3));
+  }
 
-    IndexWriter writer =
-        new IndexWriter(dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)));
-    String[] categories =
-        new String[] {
-          "regular", "request1", "request2", "request3", "request4", "rest", "teacher", "team"
-        };
+  private void assertBackwardSeek(PostingsFormat postingsFormat) throws Exception {
+    try (Directory dir = newDirectory();
+        IndexWriter writer =
+            new IndexWriter(
+                dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)))) {
+      String[] categories = {
+        "regular", "request1", "request2", "request3", "request4", "rest", "teacher", "team"
+      };
+      for (int i = 0; i < categories.length; i++) {
+        for (int j = 0; j <= i; j++) {
+          Document doc = new Document();
+          doc.add(newStringField("category", categories[i], Field.Store.NO));
+          writer.addDocument(doc);
+        }
+      }
+      writer.forceMerge(1);
 
-    for (String category : categories) {
-      Document doc = new Document();
-      doc.add(newStringField("category", category, Field.Store.YES));
-      writer.addDocument(doc);
+      try (DirectoryReader reader = DirectoryReader.open(writer)) {
+        TermsEnum termsEnum = getOnlyLeafReader(reader).terms("category").iterator();
+        int[] seekOrder = {2, 1, 4, 3, 4, 1, 4, 0, 5, 0};
+        for (int index : seekOrder) {
+          BytesRef target = new BytesRef(categories[index]);
+          assertTrue(termsEnum.seekExact(target));
+          assertEquals(target, termsEnum.term());
+          assertEquals(index + 1, termsEnum.docFreq());
+        }
+
+        for (int index : seekOrder) {
+          BytesRef target = new BytesRef(categories[index]);
+          IOBooleanSupplier seek = termsEnum.prepareSeekExact(target);
+          assertNotNull(seek);
+          assertTrue(seek.get());
+          assertEquals(target, termsEnum.term());
+          assertEquals(index + 1, termsEnum.docFreq());
+        }
+
+        for (int index : seekOrder) {
+          BytesRef target = new BytesRef(categories[index]);
+          assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
+          assertEquals(target, termsEnum.term());
+          assertEquals(index + 1, termsEnum.docFreq());
+        }
+
+        assertTrue(termsEnum.seekExact(new BytesRef("request2")));
+        assertEquals(TermsEnum.SeekStatus.NOT_FOUND, termsEnum.seekCeil(new BytesRef("request1a")));
+        assertEquals(new BytesRef("request2"), termsEnum.term());
+        assertEquals(3, termsEnum.docFreq());
+        assertFalse(termsEnum.seekExact(new BytesRef("request1a")));
+        assertTrue(termsEnum.seekExact(new BytesRef("request2")));
+        assertEquals(new BytesRef("request3"), termsEnum.next());
+      }
     }
-
-    IndexReader reader = DirectoryReader.open(writer);
-
-    TermsEnum termsEnum = getOnlyLeafReader(reader).terms("category").iterator();
-
-    // Test seekExact.
-    BytesRef target = new BytesRef("request2");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request1");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request3");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request1");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("regular");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("rest");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("regular");
-    assertTrue(termsEnum.seekExact(target));
-    assertEquals(termsEnum.term(), target);
-
-    // Test seekCeil.
-    target = new BytesRef("request2");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request1");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request3");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request1");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("request4");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("regular");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("rest");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    target = new BytesRef("regular");
-    assertEquals(TermsEnum.SeekStatus.FOUND, termsEnum.seekCeil(target));
-    assertEquals(termsEnum.term(), target);
-
-    writer.close();
-    reader.close();
-    dir.close();
   }
 }

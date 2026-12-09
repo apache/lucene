@@ -26,6 +26,8 @@ import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.Fields;
 import org.apache.lucene.index.IndexOptions;
 import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -37,21 +39,31 @@ import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefBuilder;
 
 /** Just like the default postings format but with additional asserts. */
-public final class AssertingPostingsFormat extends PostingsFormat {
-  private final PostingsFormat in = TestUtil.getDefaultPostingsFormat();
+public class AssertingPostingsFormat extends PostingsFormat {
+  private final PostingsFormat delegate;
 
   public AssertingPostingsFormat() {
+    this(TestUtil.getDefaultPostingsFormat());
+  }
+
+  public AssertingPostingsFormat(PostingsFormat delegate) {
     super("Asserting");
+    this.delegate = delegate;
   }
 
   @Override
   public FieldsConsumer fieldsConsumer(SegmentWriteState state) throws IOException {
-    return new AssertingFieldsConsumer(state, in.fieldsConsumer(state));
+    return new AssertingFieldsConsumer(state, delegate.fieldsConsumer(state));
   }
 
   @Override
   public FieldsProducer fieldsProducer(SegmentReadState state) throws IOException {
-    return new AssertingFieldsProducer(in.fieldsProducer(state));
+    return new AssertingFieldsProducer(delegate.fieldsProducer(state));
+  }
+
+  @Override
+  public String toString() {
+    return "AssertingPostingsFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingFieldsProducer extends FieldsProducer {
@@ -77,7 +89,7 @@ public final class AssertingPostingsFormat extends PostingsFormat {
     }
 
     @Override
-    public Terms terms(String field) throws IOException {
+    public Terms terms(String field) {
       Terms terms = in.terms(field);
       return terms == null ? null : new AssertingLeafReader.AssertingTerms(terms);
     }
@@ -88,8 +100,8 @@ public final class AssertingPostingsFormat extends PostingsFormat {
     }
 
     @Override
-    public void checkIntegrity() throws IOException {
-      in.checkIntegrity();
+    public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+      in.checkIntegrity(merge);
     }
 
     @Override
@@ -140,14 +152,13 @@ public final class AssertingPostingsFormat extends PostingsFormat {
         BytesRefBuilder lastTerm = null;
         PostingsEnum postingsEnum = null;
 
-        boolean hasFreqs = fieldInfo.getIndexOptions().compareTo(IndexOptions.DOCS_AND_FREQS) >= 0;
+        boolean hasFreqs = fieldInfo.getIndexOptions().subsumes(IndexOptions.DOCS_AND_FREQS);
         boolean hasPositions =
-            fieldInfo.getIndexOptions().compareTo(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS) >= 0;
+            fieldInfo.getIndexOptions().subsumes(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS);
         boolean hasOffsets =
             fieldInfo
-                    .getIndexOptions()
-                    .compareTo(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS_AND_OFFSETS)
-                >= 0;
+                .getIndexOptions()
+                .subsumes(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS_AND_OFFSETS);
         boolean hasPayloads = terms.hasPayloads();
 
         assert hasPositions == terms.hasPositions();
@@ -222,6 +233,38 @@ public final class AssertingPostingsFormat extends PostingsFormat {
           }
         }
       }
+    }
+
+    @Override
+    public void merge(MergeState mergeState, NormsProducer norms) throws IOException {
+      // postings is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      FieldsProducer[] assertingProducers = mergeState.fieldsProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingFieldsProducer == false) {
+          assertingProducers[i] = new AssertingFieldsProducer(assertingProducers[i]);
+        }
+      }
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              mergeState.docValuesProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              assertingProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge),
+          norms);
     }
 
     @Override

@@ -16,11 +16,15 @@
  */
 package org.apache.lucene.util.automaton;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.emptyString;
+import static org.hamcrest.Matchers.hasToString;
+import static org.hamcrest.Matchers.matchesRegex;
+import static org.hamcrest.Matchers.not;
+
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.lucene.tests.util.LuceneTestCase;
-import org.apache.lucene.tests.util.automaton.AutomatonTestUtil;
 import org.apache.lucene.util.BytesRef;
 
 public class TestRegExp extends LuceneTestCase {
@@ -36,6 +40,14 @@ public class TestRegExp extends LuceneTestCase {
     assertFalse(run.run("ad"));
   }
 
+  public void testRemovedAsciiCaseInsensitiveRawFlag() {
+    // raw value of the removed ASCII_CASE_INSENSITIVE flag is rejected instead of silently ignored
+    expectThrows(IllegalArgumentException.class, () -> new RegExp("A", RegExp.ALL, 0x0100));
+    expectThrows(
+        IllegalArgumentException.class,
+        () -> new RegExp("A", RegExp.ALL, 0x0100 | RegExp.CASE_INSENSITIVE));
+  }
+
   public void testUnicodeAsciiInsensitiveFlags() {
     RegExp r;
     // ASCII behaves appropriately with different flags
@@ -43,12 +55,6 @@ public class TestRegExp extends LuceneTestCase {
     assertFalse(new CharacterRunAutomaton(r.toAutomaton()).run("a"));
 
     r = new RegExp("A", RegExp.ALL, RegExp.CASE_INSENSITIVE);
-    assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("a"));
-
-    r = new RegExp("A", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE);
-    assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("a"));
-
-    r = new RegExp("A", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE | RegExp.CASE_INSENSITIVE);
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("a"));
 
     // class 1 Unicode characters behaves appropriately with different flags
@@ -59,13 +65,6 @@ public class TestRegExp extends LuceneTestCase {
     r = new RegExp("σ");
     assertFalse(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
 
-    r = new RegExp("Σ", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE);
-    assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("σ"));
-    assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
-
-    r = new RegExp("σ", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE);
-    assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
-
     r = new RegExp("Σ", RegExp.ALL, RegExp.CASE_INSENSITIVE);
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("σ"));
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
@@ -73,11 +72,11 @@ public class TestRegExp extends LuceneTestCase {
     r = new RegExp("σ", RegExp.ALL, RegExp.CASE_INSENSITIVE);
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
 
-    r = new RegExp("Σ", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE | RegExp.CASE_INSENSITIVE);
+    r = new RegExp("Σ", RegExp.ALL, RegExp.CASE_INSENSITIVE);
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("σ"));
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
 
-    r = new RegExp("σ", RegExp.ALL, RegExp.ASCII_CASE_INSENSITIVE | RegExp.CASE_INSENSITIVE);
+    r = new RegExp("σ", RegExp.ALL, RegExp.CASE_INSENSITIVE);
     assertTrue(new CharacterRunAutomaton(r.toAutomaton()).run("ς"));
 
     // class 2 Unicode characters behaves appropriately with different flags
@@ -97,19 +96,19 @@ public class TestRegExp extends LuceneTestCase {
   public void testRepeatWithEmptyString() throws Exception {
     Automaton a = new RegExp("[^y]*{1,2}").toAutomaton();
     // paranoia:
-    assertTrue(a.toString().length() > 0);
+    assertThat(a, hasToString(not(emptyString())));
   }
 
   public void testRepeatWithEmptyLanguage() throws Exception {
     Automaton a = new RegExp("#*").toAutomaton();
     // paranoia:
-    assertTrue(a.toString().length() > 0);
+    assertThat(a, hasToString(not(emptyString())));
     a = new RegExp("#+").toAutomaton();
-    assertTrue(a.toString().length() > 0);
+    assertThat(a, hasToString(not(emptyString())));
     a = new RegExp("#{2,10}").toAutomaton();
-    assertTrue(a.toString().length() > 0);
+    assertThat(a, hasToString(not(emptyString())));
     a = new RegExp("#?").toAutomaton();
-    assertTrue(a.toString().length() > 0);
+    assertThat(a, hasToString(not(emptyString())));
   }
 
   boolean caseSensitiveQuery = true;
@@ -140,7 +139,7 @@ public class TestRegExp extends LuceneTestCase {
               () -> {
                 new RegExp(illegalExpression);
               });
-      assertTrue(expected.getMessage().contains("invalid character class"));
+      assertThat(expected.getMessage(), containsString("invalid character class"));
     }
   }
 
@@ -160,7 +159,7 @@ public class TestRegExp extends LuceneTestCase {
             () -> {
               new RegExp("a{99,11}");
             });
-    assertTrue(expected.getMessage().contains("out of order"));
+    assertThat(expected.getMessage(), containsString("out of order"));
   }
 
   static String randomDocValue(int minLength, boolean includeUnicode) {
@@ -202,7 +201,7 @@ public class TestRegExp extends LuceneTestCase {
             "(" + replacementPart + "|d" + randomDocValue(replacementPart.length(), false) + ")");
         break;
       case 1:
-        // OR with non-existant value
+        // OR with non-existent value
         result.append("(" + replacementPart + "|doesnotexist)");
         break;
       case 2:
@@ -261,19 +260,18 @@ public class TestRegExp extends LuceneTestCase {
         StringBuilder switchedCase = new StringBuilder();
         replacementPart
             .codePoints()
-            .forEach(
-                p -> {
-                  int switchedP = p;
-                  if (Character.isLowerCase(p)) {
-                    switchedP = Character.toUpperCase(p);
-                  } else {
-                    switchedP = Character.toLowerCase(p);
-                  }
-                  switchedCase.appendCodePoint(switchedP);
-                  if (p != switchedP) {
-                    caseSensitiveQuery = false;
-                  }
-                });
+            .forEach(p -> {
+              int switchedP = p;
+              if (Character.isLowerCase(p)) {
+                switchedP = Character.toUpperCase(p);
+              } else {
+                switchedP = Character.toLowerCase(p);
+              }
+              switchedCase.appendCodePoint(switchedP);
+              if (p != switchedP) {
+                caseSensitiveQuery = false;
+              }
+            });
         result.append(switchedCase.toString());
         break;
       default:
@@ -291,12 +289,9 @@ public class TestRegExp extends LuceneTestCase {
         caseSensitiveQuery
             ? Pattern.compile(regexPattern)
             : Pattern.compile(regexPattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-    Matcher matcher = pattern.matcher(docValue);
-    assertTrue(
-        "Java regex " + regexPattern + " did not match doc value " + docValue, matcher.matches());
+    assertThat(docValue, matchesRegex(pattern));
 
-    int matchFlags =
-        caseSensitiveQuery ? 0 : RegExp.ASCII_CASE_INSENSITIVE | RegExp.CASE_INSENSITIVE;
+    int matchFlags = caseSensitiveQuery ? 0 : RegExp.CASE_INSENSITIVE;
     RegExp regex = new RegExp(regexPattern, RegExp.ALL, matchFlags);
     Automaton automaton =
         Operations.determinize(regex.toAutomaton(), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
@@ -328,20 +323,5 @@ public class TestRegExp extends LuceneTestCase {
 
   public void testRegExpNoStackOverflow() {
     new RegExp("(a)|".repeat(50000) + "(a)");
-  }
-
-  /**
-   * Tests the deprecate complement flag. Keep the simple test only, no random tests to let it cause
-   * us pain.
-   *
-   * @deprecated Remove in Lucene 11
-   */
-  @Deprecated
-  public void testDeprecatedComplement() {
-    Automaton expected =
-        Operations.complement(
-            Automata.makeString("abcd"), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
-    Automaton actual = new RegExp("~(abcd)", RegExp.DEPRECATED_COMPLEMENT).toAutomaton();
-    assertTrue(AutomatonTestUtil.sameLanguage(expected, actual));
   }
 }

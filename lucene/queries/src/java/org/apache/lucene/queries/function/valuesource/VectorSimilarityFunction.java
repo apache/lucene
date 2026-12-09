@@ -53,6 +53,11 @@ public abstract class VectorSimilarityFunction extends ValueSource {
       }
 
       @Override
+      public double doubleVal(int doc) throws IOException {
+        return floatVal(doc);
+      }
+
+      @Override
       public String strVal(int doc) throws IOException {
         return Float.toString(floatVal(doc));
       }
@@ -75,7 +80,8 @@ public abstract class VectorSimilarityFunction extends ValueSource {
   public boolean equals(Object o) {
     if (this == o) return true;
     if (o == null || getClass() != o.getClass()) return false;
-    return Objects.equals(vector1, ((VectorSimilarityFunction) o).vector1)
+    return similarityFunction == ((VectorSimilarityFunction) o).similarityFunction
+        && Objects.equals(vector1, ((VectorSimilarityFunction) o).vector1)
         && Objects.equals(vector2, ((VectorSimilarityFunction) o).vector2);
   }
 

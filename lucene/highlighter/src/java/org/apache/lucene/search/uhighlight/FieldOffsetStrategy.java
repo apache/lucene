@@ -117,7 +117,7 @@ public abstract class FieldOffsetStrategy {
     LeafReader leafReader =
         new FilterLeafReader(_leafReader) {
           @Override
-          public Terms terms(String field) throws IOException {
+          public Terms terms(String field) {
             if (components.fieldMatcher().test(field)) {
               return super.terms(components.field());
             } else {
@@ -191,9 +191,9 @@ public abstract class FieldOffsetStrategy {
 
     CharsRefBuilder refBuilder = new CharsRefBuilder();
     while ((term = termsEnum.next()) != null) {
+      refBuilder.copyUTF8Bytes(term);
       for (int i = 0; i < automata.length; i++) {
         CharArrayMatcher automaton = automata[i];
-        refBuilder.copyUTF8Bytes(term);
         if (automaton.match(refBuilder.get())) {
           PostingsEnum postings = termsEnum.postings(null, PostingsEnum.OFFSETS);
           if (doc == postings.advance(doc)) {

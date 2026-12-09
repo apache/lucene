@@ -37,7 +37,6 @@ import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.util.IntsRef;
-import org.junit.Test;
 
 public class TestDictionary extends LuceneTestCase {
 
@@ -112,7 +111,7 @@ public class TestDictionary extends LuceneTestCase {
         minLength, maxLength, e -> processed.add(e.root().toString()));
 
     Set<String> cached = new HashSet<>();
-    SuggestibleEntryCache.buildCache(dictionary.words)
+    SuggestibleEntryCache.buildCache(dictionary.words, () -> {})
         .processSuggestibleWords(minLength, maxLength, e -> cached.add(e.root().toString()));
     assertEquals(processed, cached);
 
@@ -302,6 +301,18 @@ public class TestDictionary extends LuceneTestCase {
     assertEquals("ghghghde", sb.toString());
   }
 
+  public void testIconvKeyStartingWithCommonLetterDoesNotFlagCleanWords() throws Exception {
+    Dictionary dictionary =
+        new Dictionary(
+            new ByteBuffersDirectory(),
+            "",
+            new ByteArrayInputStream("SET UTF-8\nICONV 1\nICONV а́ а\n".getBytes(UTF_8)),
+            new ByteArrayInputStream("1\nмама".getBytes(UTF_8)));
+    assertFalse(dictionary.needsInputCleaning("мама"));
+    assertTrue(dictionary.needsInputCleaning("ма́ма"));
+    assertEquals("мама", dictionary.cleanInput("ма́ма", new StringBuilder()).toString());
+  }
+
   public void testSetWithCrazyWhitespaceAndBOMs() throws Exception {
     assertEquals("UTF-8", getDictionaryEncoding("SET\tUTF-8\n"));
     assertEquals("UTF-8", getDictionaryEncoding("SET\t UTF-8\n"));
@@ -325,7 +336,6 @@ public class TestDictionary extends LuceneTestCase {
     assertNotNull(Dictionary.getFlagParsingStrategy("FLAG    UTF-8", UTF_8));
   }
 
-  @Test
   public void testUtf8Flag() {
     Dictionary.FlagParsingStrategy strategy =
         Dictionary.getFlagParsingStrategy("FLAG\tUTF-8", Dictionary.DEFAULT_CHARSET);
@@ -336,7 +346,6 @@ public class TestDictionary extends LuceneTestCase {
     assertEquals(src, new String(strategy.parseFlags(asAscii)));
   }
 
-  @Test
   public void testCustomMorphologicalData() throws IOException, ParseException {
     Dictionary dic = loadDictionary("morphdata.aff", "morphdata.dic");
     assertNull(dic.lookupEntries("nonexistent"));

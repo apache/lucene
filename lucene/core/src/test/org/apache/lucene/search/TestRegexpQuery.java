@@ -16,13 +16,17 @@
  */
 package org.apache.lucene.search;
 
-import static org.apache.lucene.util.automaton.Operations.DEFAULT_DETERMINIZE_WORK_LIMIT;
+import static org.apache.lucene.tests.util.TestUtil.alwaysPostingsFormat;
+import static org.apache.lucene.tests.util.TestUtil.getDefaultPostingsFormat;
 
 import java.io.IOException;
 import java.util.Arrays;
+import org.apache.lucene.codecs.PostingsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
+import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
@@ -32,7 +36,6 @@ import org.apache.lucene.util.automaton.Automaton;
 import org.apache.lucene.util.automaton.AutomatonProvider;
 import org.apache.lucene.util.automaton.Operations;
 import org.apache.lucene.util.automaton.RegExp;
-import org.apache.lucene.util.automaton.TooComplexToDeterminizeException;
 
 /** Some simple regex tests, mostly converted from contrib's TestRegexQuery. */
 public class TestRegexpQuery extends LuceneTestCase {
@@ -79,11 +82,9 @@ public class TestRegexpQuery extends LuceneTestCase {
         new RegexpQuery(
             newTerm(regex),
             RegExp.ALL,
-            RegExp.ASCII_CASE_INSENSITIVE | RegExp.CASE_INSENSITIVE,
+            RegExp.CASE_INSENSITIVE,
             RegexpQuery.DEFAULT_PROVIDER,
-            Operations.DEFAULT_DETERMINIZE_WORK_LIMIT,
-            MultiTermQuery.CONSTANT_SCORE_BLENDED_REWRITE,
-            random().nextBoolean());
+            MultiTermQuery.CONSTANT_SCORE_BLENDED_REWRITE);
     return searcher.count(query);
   }
 
@@ -97,6 +98,74 @@ public class TestRegexpQuery extends LuceneTestCase {
 
   public void testRegex3() throws IOException {
     assertEquals(0, regexQueryNrHits("q.[aeiou]c"));
+  }
+
+  // Match-all-suffix optimization does not support RegexpQuery yet; only check the correctness.
+  public void testSubBlock() throws Exception {
+    Directory dir = newDirectory();
+    // Set minTermBlockSize to 2, maxTermBlockSize to 3, to generate subBlock.
+    PostingsFormat postingsFormat = getDefaultPostingsFormat(2, 3);
+
+    IndexWriter writer =
+        new IndexWriter(dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)));
+    String[] categories = new String[] {"regular", "request", "rest", "teacher", "team"};
+
+    for (String category : categories) {
+      Document doc = new Document();
+      doc.add(newStringField("category", category, Field.Store.YES));
+      writer.addDocument(doc);
+    }
+
+    IndexReader reader = DirectoryReader.open(writer);
+    Query query = new RegexpQuery(new Term("category", "re.*"));
+
+    IndexSearcher searcher = newSearcher(reader);
+    ScoreDoc[] hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(3, hits.length);
+
+    query = new RegexpQuery(new Term("category", "tea.*"));
+    searcher = newSearcher(reader);
+    hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(2, hits.length);
+
+    writer.close();
+    reader.close();
+    dir.close();
+  }
+
+  // Match-all-suffix optimization does not support RegexpQuery yet; only check the correctness.
+  public void testDeepSubBlock() throws Exception {
+    Directory dir = newDirectory();
+    // Set minTermBlockSize to 2, maxTermBlockSize to 3, to generate deep subBlock.
+    PostingsFormat postingsFormat = getDefaultPostingsFormat(2, 3);
+
+    IndexWriter writer =
+        new IndexWriter(dir, newIndexWriterConfig().setCodec(alwaysPostingsFormat(postingsFormat)));
+    String[] categories =
+        new String[] {
+          "regular", "request1", "request2", "request3", "request4", "rest", "teacher", "team"
+        };
+
+    for (String category : categories) {
+      Document doc = new Document();
+      doc.add(newStringField("category", category, Field.Store.YES));
+      writer.addDocument(doc);
+    }
+
+    IndexReader reader = DirectoryReader.open(writer);
+    Query query = new RegexpQuery(new Term("category", "re.*"));
+    IndexSearcher searcher = newSearcher(reader);
+    ScoreDoc[] hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(6, hits.length);
+
+    query = new RegexpQuery(new Term("category", "tea.*"));
+    searcher = newSearcher(reader);
+    hits = searcher.search(query, 1000).scoreDocs;
+    assertEquals(2, hits.length);
+
+    writer.close();
+    reader.close();
+    dir.close();
   }
 
   public void testNumericRange() throws IOException {
@@ -171,7 +240,11 @@ public class TestRegexpQuery extends LuceneTestCase {
         };
     RegexpQuery query =
         new RegexpQuery(
-            newTerm("<quickBrown>"), RegExp.ALL, myProvider, DEFAULT_DETERMINIZE_WORK_LIMIT);
+            newTerm("<quickBrown>"),
+            RegExp.ALL,
+            0,
+            myProvider,
+            MultiTermQuery.CONSTANT_SCORE_BLENDED_REWRITE);
     assertEquals(1, searcher.search(query, 5).totalHits.value());
   }
 
@@ -182,14 +255,5 @@ public class TestRegexpQuery extends LuceneTestCase {
    */
   public void testBacktracking() throws IOException {
     assertEquals(1, regexQueryNrHits("4934[314]"));
-  }
-
-  /** Test worst-case for getCommonSuffix optimization */
-  public void testSlowCommonSuffix() throws Exception {
-    expectThrows(
-        TooComplexToDeterminizeException.class,
-        () -> {
-          new RegexpQuery(new Term("stringvalue", "(.*a){2000}"));
-        });
   }
 }

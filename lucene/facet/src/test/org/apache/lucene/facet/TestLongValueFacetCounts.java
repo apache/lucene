@@ -59,7 +59,7 @@ public class TestLongValueFacetCounts extends FacetTestCase {
     w.close();
 
     IndexSearcher s = newSearcher(r);
-    FacetsCollector fc = s.search(new MatchAllDocsQuery(), new FacetsCollectorManager());
+    FacetsCollector fc = s.search(MatchAllDocsQuery.INSTANCE, new FacetsCollectorManager());
 
     LongValueFacetCounts facets = new LongValueFacetCounts("field", fc);
 
@@ -141,7 +141,7 @@ public class TestLongValueFacetCounts extends FacetTestCase {
     w.close();
 
     IndexSearcher s = newSearcher(r);
-    FacetsCollector fc = s.search(new MatchAllDocsQuery(), new FacetsCollectorManager());
+    FacetsCollector fc = s.search(MatchAllDocsQuery.INSTANCE, new FacetsCollectorManager());
 
     LongValueFacetCounts facets = new LongValueFacetCounts("field", fc);
 
@@ -191,7 +191,7 @@ public class TestLongValueFacetCounts extends FacetTestCase {
     w.close();
 
     IndexSearcher s = newSearcher(r);
-    FacetsCollector fc = s.search(new MatchAllDocsQuery(), new FacetsCollectorManager());
+    FacetsCollector fc = s.search(MatchAllDocsQuery.INSTANCE, new FacetsCollectorManager());
 
     Facets facets = new LongValueFacetCounts("field", fc);
 
@@ -293,7 +293,7 @@ public class TestLongValueFacetCounts extends FacetTestCase {
 
       LongValueFacetCounts facetCounts;
       if (random().nextBoolean()) {
-        FacetsCollector fc = s.search(new MatchAllDocsQuery(), new FacetsCollectorManager());
+        FacetsCollector fc = s.search(MatchAllDocsQuery.INSTANCE, new FacetsCollectorManager());
         if (random().nextBoolean()) {
           if (VERBOSE) {
             System.out.println("  use value source");
@@ -371,15 +371,14 @@ public class TestLongValueFacetCounts extends FacetTestCase {
           Integer.MAX_VALUE);
 
       // sort by count
-      expectedCounts.sort(
-          (a, b) -> {
-            int cmp = -Integer.compare(a.getValue(), b.getValue());
-            if (cmp == 0) {
-              // tie break by value
-              cmp = Long.compare(a.getKey(), b.getKey());
-            }
-            return cmp;
-          });
+      expectedCounts.sort((a, b) -> {
+        int cmp = Integer.compare(b.getValue(), a.getValue());
+        if (cmp == 0) {
+          // tie break by value
+          cmp = Long.compare(a.getKey(), b.getKey());
+        }
+        return cmp;
+      });
       int topN;
       if (random().nextBoolean()) {
         topN = docCount;
@@ -464,15 +463,14 @@ public class TestLongValueFacetCounts extends FacetTestCase {
           Integer.MAX_VALUE);
 
       // sort by count
-      expectedCounts.sort(
-          (a, b) -> {
-            int cmp = -Integer.compare(a.getValue(), b.getValue());
-            if (cmp == 0) {
-              // tie break by value
-              cmp = Long.compare(a.getKey(), b.getKey());
-            }
-            return cmp;
-          });
+      expectedCounts.sort((a, b) -> {
+        int cmp = Integer.compare(b.getValue(), a.getValue());
+        if (cmp == 0) {
+          // tie break by value
+          cmp = Long.compare(a.getKey(), b.getKey());
+        }
+        return cmp;
+      });
       if (random().nextBoolean()) {
         topN = docCount;
       } else {
@@ -583,7 +581,7 @@ public class TestLongValueFacetCounts extends FacetTestCase {
 
       LongValueFacetCounts facetCounts;
       if (random().nextBoolean()) {
-        FacetsCollector fc = s.search(new MatchAllDocsQuery(), new FacetsCollectorManager());
+        FacetsCollector fc = s.search(MatchAllDocsQuery.INSTANCE, new FacetsCollectorManager());
         if (VERBOSE) {
           System.out.println("  use doc values");
         }
@@ -633,15 +631,14 @@ public class TestLongValueFacetCounts extends FacetTestCase {
           Integer.MAX_VALUE);
 
       // sort by count
-      expectedCounts.sort(
-          (a, b) -> {
-            int cmp = -Integer.compare(a.getValue(), b.getValue());
-            if (cmp == 0) {
-              // tie break by value
-              cmp = Long.compare(a.getKey(), b.getKey());
-            }
-            return cmp;
-          });
+      expectedCounts.sort((a, b) -> {
+        int cmp = Integer.compare(b.getValue(), a.getValue());
+        if (cmp == 0) {
+          // tie break by value
+          cmp = Long.compare(a.getKey(), b.getKey());
+        }
+        return cmp;
+      });
       int topN;
       if (random().nextBoolean()) {
         topN = docCount;
@@ -704,15 +701,14 @@ public class TestLongValueFacetCounts extends FacetTestCase {
           Integer.MAX_VALUE);
 
       // sort by count
-      expectedCounts.sort(
-          (a, b) -> {
-            int cmp = -Integer.compare(a.getValue(), b.getValue());
-            if (cmp == 0) {
-              // tie break by value
-              cmp = Long.compare(a.getKey(), b.getKey());
-            }
-            return cmp;
-          });
+      expectedCounts.sort((a, b) -> {
+        int cmp = Integer.compare(b.getValue(), a.getValue());
+        if (cmp == 0) {
+          // tie break by value
+          cmp = Long.compare(a.getKey(), b.getKey());
+        }
+        return cmp;
+      });
       if (random().nextBoolean()) {
         topN = docCount;
       } else {

@@ -96,7 +96,7 @@ abstract class TaxonomyFacets extends Facets {
     this.config = config;
     this.fc = fc;
     parents = taxoReader.getParallelTaxonomyArrays().parents();
-    valueComparator = Comparator.comparingInt((x) -> (int) x);
+    valueComparator = Comparator.comparingInt(x -> (int) x);
   }
 
   /** Return true if a sparse hash table should be used for counting, instead of a dense int[]. */
@@ -578,16 +578,15 @@ abstract class TaxonomyFacets extends Facets {
     }
 
     // Sort by highest value, tie break by dim:
-    results.sort(
-        (a, b) -> {
-          if (a.value.doubleValue() > b.value.doubleValue()) {
-            return -1;
-          } else if (b.value.doubleValue() > a.value.doubleValue()) {
-            return 1;
-          } else {
-            return a.dim.compareTo(b.dim);
-          }
-        });
+    results.sort((a, b) -> {
+      if (a.value.doubleValue() > b.value.doubleValue()) {
+        return -1;
+      } else if (b.value.doubleValue() > a.value.doubleValue()) {
+        return 1;
+      } else {
+        return a.dim.compareTo(b.dim);
+      }
+    });
     return results;
   }
 
@@ -608,19 +607,10 @@ abstract class TaxonomyFacets extends Facets {
     // Create priority queue to store top dimensions and sort by their aggregated values/hits and
     // string values.
     PriorityQueue<DimValue> pq =
-        new PriorityQueue<>(topNDims) {
-          @Override
-          protected boolean lessThan(DimValue a, DimValue b) {
-            int comparison = valueComparator.compare(a.value, b.value);
-            if (comparison < 0) {
-              return true;
-            }
-            if (comparison > 0) {
-              return false;
-            }
-            return a.dim.compareTo(b.dim) > 0;
-          }
-        };
+        PriorityQueue.usingComparator(
+            topNDims,
+            Comparator.<DimValue, Number>comparing(dv -> dv.value, valueComparator)
+                .thenComparing(dv -> dv.dim, Comparator.reverseOrder()));
 
     // Keep track of intermediate results, if we compute them, so we can reuse them later:
     Map<String, TopChildrenForPath> intermediateResults = null;

@@ -220,9 +220,7 @@ public class TestPerformance extends LuceneTestCase {
     List<String> fromOptimized;
     try {
       fromOptimized = optimized.suggestWithTimeout(word, Hunspell.SUGGEST_TIME_LIMIT, () -> {});
-    } catch (
-        @SuppressWarnings("unused")
-        SuggestionTimeoutException e) {
+    } catch (SuggestionTimeoutException _) {
       System.out.println("Timeout happened for " + word + ", skipping");
       return false;
     }
@@ -239,11 +237,10 @@ public class TestPerformance extends LuceneTestCase {
 
   private Path findAffFile(String code) throws IOException {
     return TestAllDictionaries.findAllAffixFiles()
-        .filter(
-            path -> {
-              String parentName = path.getParent().getFileName().toString();
-              return code.equals(Dictionary.extractLanguageCode(parentName));
-            })
+        .filter(path -> {
+          String parentName = path.getParent().getFileName().toString();
+          return code.equals(Dictionary.extractLanguageCode(parentName));
+        })
         .findFirst()
         .orElseThrow(
             () -> new AssumptionViolatedException("Ignored, cannot find aff/dic for: " + code));

@@ -130,19 +130,17 @@ public class TestDemoParallelLeafReader extends LuceneTestCase {
       w = new IndexWriter(indexDir, iwc);
 
       w.getConfig()
-          .setMergedSegmentWarmer(
-              (reader) -> {
-                // This will build the parallel index for the merged segment before the merge
-                // becomes visible, so reopen delay is only due to
-                // newly flushed segments:
-                if (DEBUG)
-                  System.out.println(
-                      Thread.currentThread().getName() + ": TEST: now warm " + reader);
-                // TODO: it's not great that we pass false here; it means we close the reader &
-                // reopen again for NRT reader; still we did "warm" by
-                // building the parallel index, if necessary
-                getParallelLeafReader(reader, false, getCurrentSchemaGen());
-              });
+          .setMergedSegmentWarmer(reader -> {
+            // This will build the parallel index for the merged segment before the merge
+            // becomes visible, so reopen delay is only due to
+            // newly flushed segments:
+            if (DEBUG)
+              System.out.println(Thread.currentThread().getName() + ": TEST: now warm " + reader);
+            // TODO: it's not great that we pass false here; it means we close the reader &
+            // reopen again for NRT reader; still we did "warm" by
+            // building the parallel index, if necessary
+            getParallelLeafReader(reader, false, getCurrentSchemaGen());
+          });
 
       // start with empty commit:
       w.commit();
@@ -682,11 +680,6 @@ public class TestDemoParallelLeafReader extends LuceneTestCase {
         public void add(OneMerge merge) {
           super.add(new ReindexingOneMerge(merge.segments));
         }
-
-        @Override
-        public String segString(Directory dir) {
-          return "ReindexingMergeSpec(" + super.segString(dir) + ")";
-        }
       }
 
       MergeSpecification wrap(MergeSpecification spec) {
@@ -736,13 +729,6 @@ public class TestDemoParallelLeafReader extends LuceneTestCase {
           MergeTrigger mergeTrigger, SegmentInfos segmentInfos, MergeContext mergeContext)
           throws IOException {
         return wrap(in.findFullFlushMerges(mergeTrigger, segmentInfos, mergeContext));
-      }
-
-      @Override
-      public boolean useCompoundFile(
-          SegmentInfos segments, SegmentCommitInfo newSegment, MergeContext mergeContext)
-          throws IOException {
-        return in.useCompoundFile(segments, newSegment, mergeContext);
       }
 
       @Override
@@ -1563,7 +1549,9 @@ public class TestDemoParallelLeafReader extends LuceneTestCase {
     // Confirm we can sort by the new DV field:
     TopDocs hits =
         s.search(
-            new MatchAllDocsQuery(), 100, new Sort(new SortField("number", SortField.Type.LONG)));
+            MatchAllDocsQuery.INSTANCE,
+            100,
+            new Sort(new SortField("number", SortField.Type.LONG)));
     StoredFields storedFields = s.storedFields();
     long last = Long.MIN_VALUE;
     for (ScoreDoc scoreDoc : hits.scoreDocs) {

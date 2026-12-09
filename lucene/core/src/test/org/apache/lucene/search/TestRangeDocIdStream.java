@@ -18,22 +18,51 @@ package org.apache.lucene.search;
 
 import java.io.IOException;
 import org.apache.lucene.tests.util.LuceneTestCase;
+import org.apache.lucene.util.FixedBitSet;
 
 public class TestRangeDocIdStream extends LuceneTestCase {
 
   public void testForEach() throws IOException {
     RangeDocIdStream stream = new RangeDocIdStream(42, 100);
     int[] expected = new int[] {42};
-    stream.forEach(
-        doc -> {
-          assertEquals(expected[0]++, doc);
-        });
+    stream.forEach(doc -> {
+      assertEquals(expected[0]++, doc);
+    });
     assertEquals(100, expected[0]);
   }
 
   public void testCount() throws IOException {
     RangeDocIdStream stream = new RangeDocIdStream(42, 100);
     assertEquals(100 - 42, stream.count());
+  }
+
+  public void testIntoArray() throws IOException {
+    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
+    int[] array = new int[16];
+    int o = array.length;
+    int count = array.length;
+
+    for (int i = 42; i < 100; ++i) {
+      if (o == count) {
+        count = stream.intoArray(array);
+        o = 0;
+        if (100 - i >= array.length) {
+          assertEquals(array.length, count);
+        }
+      }
+      assertEquals(i, array[o++]);
+    }
+    assertEquals(count, o);
+  }
+
+  public void testIntoBitSet() throws IOException {
+    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
+    FixedBitSet bitSet = new FixedBitSet(58);
+
+    stream.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 42);
+
+    assertEquals(58, bitSet.cardinality());
+    assertFalse(stream.mayHaveRemaining());
   }
 
   public void testForEachUpTo() throws IOException {
@@ -71,6 +100,29 @@ public class TestRangeDocIdStream extends LuceneTestCase {
     assertTrue(stream.mayHaveRemaining());
     assertEquals(100 - 65, stream.count(120));
     assertFalse(stream.mayHaveRemaining());
+  }
+
+  public void testIntoArrayUpTo() throws IOException {
+    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
+    int[] array = new int[16];
+    int o = array.length;
+    int count = array.length;
+
+    for (int upTo = 42; upTo < 100; ) {
+      int newUpTo = Math.min(upTo + random().nextInt(40), 100);
+      for (int i = upTo; i < newUpTo; ++i) {
+        if (o == count) {
+          count = stream.intoArray(newUpTo, array);
+          o = 0;
+          if (newUpTo - i >= array.length) {
+            assertEquals(array.length, count);
+          }
+        }
+        assertEquals(i, array[o++]);
+      }
+      assertEquals(count, o);
+      upTo = newUpTo;
+    }
   }
 
   public void testMixForEachCountUpTo() throws IOException {

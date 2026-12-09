@@ -26,7 +26,6 @@ import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.RamUsageEstimator;
 import org.junit.Assert;
-import org.junit.Test;
 
 public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<ByteBuffersDataOutput> {
   @Override
@@ -39,15 +38,13 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     return instance.toArrayCopy();
   }
 
-  @Test
   public void testReuse() throws IOException {
     AtomicInteger allocations = new AtomicInteger(0);
     ByteBuffersDataOutput.ByteBufferRecycler reuser =
-        new ByteBuffersDataOutput.ByteBufferRecycler(
-            (size) -> {
-              allocations.incrementAndGet();
-              return ByteBuffer.allocate(size);
-            });
+        new ByteBuffersDataOutput.ByteBufferRecycler(size -> {
+          allocations.incrementAndGet();
+          return ByteBuffer.allocate(size);
+        });
 
     ByteBuffersDataOutput o =
         new ByteBuffersDataOutput(
@@ -71,7 +68,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     assertArrayEquals(data, o.toArrayCopy());
   }
 
-  @Test
   public void testConstructorWithExpectedSize() {
     {
       ByteBuffersDataOutput o = new ByteBuffersDataOutput(0);
@@ -152,7 +148,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         });
   }
 
-  @Test
   public void testSanity() {
     ByteBuffersDataOutput o = newInstance();
     assertEquals(0, o.size());
@@ -169,7 +164,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     assertArrayEquals(new byte[] {1, 2, 3, 4}, o.toArrayCopy());
   }
 
-  @Test
   public void testWriteByteBuffer() {
     ByteBuffersDataOutput o = new ByteBuffersDataOutput();
     byte[] bytes = new byte[1024 * 8 + 10];
@@ -185,7 +179,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         ArrayUtil.copyOfSubArray(bytes, offset, offset + len), o.toArrayCopy());
   }
 
-  @Test
   public void testLargeArrayAdd() {
     ByteBuffersDataOutput o = new ByteBuffersDataOutput();
     int MB = 1024 * 1024;
@@ -204,7 +197,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         ArrayUtil.copyOfSubArray(bytes, offset, offset + len), o.toArrayCopy());
   }
 
-  @Test
   public void testCopyBytesOnHeap() throws IOException {
     byte[] bytes = new byte[1024 * 8 + 10];
     random().nextBytes(bytes);
@@ -222,7 +214,6 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         o.toArrayCopy(), ArrayUtil.copyOfSubArray(bytes, offset, offset + len));
   }
 
-  @Test
   public void testCopyBytesOnDirectByteBuffer() throws IOException {
     byte[] bytes = new byte[1024 * 8 + 10];
     random().nextBytes(bytes);
@@ -240,7 +231,62 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         o.toArrayCopy(), ArrayUtil.copyOfSubArray(bytes, offset, offset + len));
   }
 
-  @Test
+  public void testCopyBytesOver2GBOnHeap() throws IOException {
+    checkCopyBytesOver2GB(false);
+  }
+
+  public void testCopyBytesOver2GBOnDirectByteBuffer() throws IOException {
+    checkCopyBytesOver2GB(true);
+  }
+
+  /**
+   * Copies more than 2GB without actually holding that much data: the input is a mock that only
+   * counts the bytes it was asked for and all the blocks of the output are views over the same,
+   * small buffer.
+   */
+  private void checkCopyBytesOver2GB(boolean direct) throws IOException {
+    int blockBits = 20;
+    int blockSize = 1 << blockBits;
+    ByteBuffer shared =
+        direct ? ByteBuffer.allocateDirect(blockSize) : ByteBuffer.allocate(blockSize);
+
+    ByteBuffersDataOutput o =
+        new ByteBuffersDataOutput(
+            blockBits,
+            blockBits,
+            size -> shared.duplicate().limit(size),
+            ByteBuffersDataOutput.NO_REUSE);
+
+    long[] bytesRead = new long[1];
+    DataInput in =
+        new DataInput() {
+          @Override
+          public byte readByte() {
+            bytesRead[0]++;
+            return 0;
+          }
+
+          @Override
+          public void readBytes(byte[] b, int offset, int len) {
+            bytesRead[0] += len;
+          }
+
+          @Override
+          public void skipBytes(long numBytes) {
+            throw new UnsupportedOperationException();
+          }
+        };
+
+    // Start in the middle of a block.
+    int prefix = TestUtil.nextInt(random(), 0, blockSize);
+    o.writeBytes(new byte[prefix]);
+
+    long len = Integer.MAX_VALUE + (long) TestUtil.nextInt(random(), 1, 3 * blockSize);
+    o.copyBytes(in, len);
+    Assert.assertEquals(len, bytesRead[0]);
+    Assert.assertEquals(prefix + len, o.size());
+  }
+
   public void testToBufferListReturnsReadOnlyBuffers() throws Exception {
     ByteBuffersDataOutput dst = new ByteBuffersDataOutput();
     dst.writeBytes(new byte[100]);
@@ -249,22 +295,20 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     }
   }
 
-  @Test
-  public void testToWriteableBufferListReturnsOriginalBuffers() throws Exception {
+  public void testToWritableBufferListReturnsOriginalBuffers() throws Exception {
     ByteBuffersDataOutput dst = new ByteBuffersDataOutput();
-    for (ByteBuffer bb : dst.toWriteableBufferList()) {
+    for (ByteBuffer bb : dst.toWritableBufferList()) {
       assertTrue(!bb.isReadOnly());
       assertTrue(bb.hasArray()); // even the empty buffer should have a backing array.
     }
 
     dst.writeBytes(new byte[100]);
-    for (ByteBuffer bb : dst.toWriteableBufferList()) {
+    for (ByteBuffer bb : dst.toWritableBufferList()) {
       assertTrue(!bb.isReadOnly());
       assertTrue(bb.hasArray()); // heap-based by default, so array should be there.
     }
   }
 
-  @Test
   public void testRamBytesUsed() {
     ByteBuffersDataOutput out = new ByteBuffersDataOutput();
     // Empty output requires no RAM

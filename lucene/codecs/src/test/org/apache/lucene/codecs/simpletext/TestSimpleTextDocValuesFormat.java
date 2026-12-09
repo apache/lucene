@@ -38,14 +38,14 @@ public class TestSimpleTextDocValuesFormat extends BaseDocValuesFormatTestCase {
   private final Codec codec = new SimpleTextCodec();
 
   @Override
-  protected boolean skipperHasAccurateDocBounds() {
-    // This format always returns minDocID = 0 and maxDocID = maxDoc - 1
-    return false;
+  protected Codec getCodec() {
+    return codec;
   }
 
   @Override
-  protected Codec getCodec() {
-    return codec;
+  public void testRandomBinaryBulkFuzz() throws IOException {
+    assumeFalse("SimpleText runs out of heap at nightly sizes", TEST_NIGHTLY);
+    super.testRandomBinaryBulkFuzz();
   }
 
   public void testFileIsUTF8() throws IOException {

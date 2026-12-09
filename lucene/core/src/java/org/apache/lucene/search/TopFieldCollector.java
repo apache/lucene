@@ -46,31 +46,22 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
     final LeafFieldComparator comparator;
     final int reverseMul;
     Scorable scorer;
-    boolean collectedAllCompetitiveHits = false;
 
-    TopFieldLeafCollector(FieldValueHitQueue<Entry> queue, Sort sort, LeafReaderContext context)
+    TopFieldLeafCollector(
+        FieldValueHitQueue<Entry> queue, LeafReaderContext context, boolean paging)
         throws IOException {
-      // as all segments are sorted in the same way, enough to check only the 1st segment for
-      // indexSort
-      if (searchSortPartOfIndexSort == null) {
-        final Sort indexSort = context.reader().getMetaData().sort();
-        searchSortPartOfIndexSort = canEarlyTerminate(sort, indexSort);
-        if (searchSortPartOfIndexSort) {
-          firstComparator.disableSkipping();
-        }
+      // Whether the search sort is a prefix of the index sort is decided per segment: a MultiReader
+      // may combine segments with different index sorts (GITHUB#14399).
+      this.comparator = queue.getLeafComparator(context, paging);
+      if (totalHitsRelation == TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO) {
+        // we only get told when the threshold is crossed, which may have been in a previous segment
+        comparator.setHitsThresholdReached();
       }
-      LeafFieldComparator[] comparators = queue.getComparators(context);
       int[] reverseMuls = queue.getReverseMul();
-      if (comparators.length == 1) {
-        this.reverseMul = reverseMuls[0];
-        this.comparator = comparators[0];
-      } else {
-        this.reverseMul = 1;
-        this.comparator = new MultiLeafFieldComparator(comparators, reverseMuls);
-      }
+      this.reverseMul = reverseMuls.length == 1 ? reverseMuls[0] : 1;
     }
 
-    void countHit(int doc) throws IOException {
+    void countHit() throws IOException {
       int hitCountSoFar = ++totalHits;
 
       if (minScoreAcc != null && (hitCountSoFar & minScoreAcc.modInterval) == 0) {
@@ -86,18 +77,11 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
     }
 
     boolean thresholdCheck(int doc) throws IOException {
-      if (collectedAllCompetitiveHits || reverseMul * comparator.compareBottom(doc) <= 0) {
+      if (reverseMul * comparator.compareBottom(doc) <= 0) {
         // since docs are visited in doc Id order, if compare is 0, it means
         // this document is larger than anything else in the queue, and
         // therefore not competitive.
-        if (searchSortPartOfIndexSort) {
-          if (totalHits > totalHitsThreshold) {
-            totalHitsRelation = Relation.GREATER_THAN_OR_EQUAL_TO;
-            throw new CollectionTerminatedException();
-          } else {
-            collectedAllCompetitiveHits = true;
-          }
-        } else if (totalHitsRelation == TotalHits.Relation.EQUAL_TO) {
+        if (totalHitsRelation == TotalHits.Relation.EQUAL_TO) {
           // we can start setting the min competitive score if the
           // threshold is reached for the first time here.
           updateMinCompetitiveScore(scorer);
@@ -144,29 +128,6 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
     }
   }
 
-  static boolean canEarlyTerminate(Sort searchSort, Sort indexSort) {
-    return canEarlyTerminateOnDocId(searchSort) || canEarlyTerminateOnPrefix(searchSort, indexSort);
-  }
-
-  private static boolean canEarlyTerminateOnDocId(Sort searchSort) {
-    final SortField[] fields1 = searchSort.getSort();
-    return SortField.FIELD_DOC.equals(fields1[0]);
-  }
-
-  private static boolean canEarlyTerminateOnPrefix(Sort searchSort, Sort indexSort) {
-    if (indexSort != null) {
-      final SortField[] fields1 = searchSort.getSort();
-      final SortField[] fields2 = indexSort.getSort();
-      // early termination is possible if fields1 is a prefix of fields2
-      if (fields1.length > fields2.length) {
-        return false;
-      }
-      return Arrays.asList(fields1).equals(Arrays.asList(fields2).subList(0, fields1.length));
-    } else {
-      return false;
-    }
-  }
-
   /*
    * Implements a TopFieldCollector over one SortField criteria, with tracking
    * document scores and maxScore.
@@ -193,11 +154,11 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
       docBase = context.docBase;
 
       LeafCollector collector =
-          new TopFieldLeafCollector(queue, sort, context) {
+          new TopFieldLeafCollector(queue, context, false) {
 
             @Override
             public void collect(int doc) throws IOException {
-              countHit(doc);
+              countHit();
               if (queueFull) {
                 if (thresholdCheck(doc)) {
                   return;
@@ -241,7 +202,7 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
       this.queue = queue;
       this.after = after;
 
-      FieldComparator<?>[] comparators = queue.comparators;
+      FieldComparator<?>[] comparators = queue.getComparators();
       // Tell all comparators their top value:
       for (int i = 0; i < comparators.length; i++) {
         @SuppressWarnings("unchecked")
@@ -258,11 +219,11 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
       final int afterDoc = after.doc - docBase;
 
       LeafCollector collector =
-          new TopFieldLeafCollector(queue, sort, context) {
+          new TopFieldLeafCollector(queue, context, true) {
 
             @Override
             public void collect(int doc) throws IOException {
-              countHit(doc);
+              countHit();
               if (queueFull) {
                 if (thresholdCheck(doc)) {
                   return;
@@ -304,8 +265,6 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
   final FieldComparator<?> firstComparator;
   final boolean canSetMinScore;
 
-  Boolean searchSortPartOfIndexSort = null; // shows if Search Sort if a part of the Index Sort
-
   // an accumulator that maintains the maximum of the segment's minimum competitive scores
   final MaxScoreAccumulator minScoreAcc;
   // the current local minimum competitive score already propagated to the underlying scorer
@@ -335,7 +294,7 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
     this.totalHitsThreshold = Math.max(totalHitsThreshold, numHits);
     this.numComparators = pq.getComparators().length;
     this.firstComparator = pq.getComparators()[0];
-    int reverseMul = pq.reverseMul[0];
+    int reverseMul = pq.getReverseMul()[0];
 
     if (firstComparator.getClass().equals(FieldComparator.RelevanceComparator.class)
         && reverseMul == 1 // if the natural sort is preserved (sort by descending relevance)
@@ -367,7 +326,7 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
       long maxMinScore = minScoreAcc.getRaw();
       float score;
       if (maxMinScore != Long.MIN_VALUE
-          && (score = MaxScoreAccumulator.toScore(maxMinScore)) > minCompetitiveScore) {
+          && (score = DocScoreEncoder.toScore(maxMinScore)) > minCompetitiveScore) {
         scorer.setMinCompetitiveScore(score);
         minCompetitiveScore = score;
         totalHitsRelation = TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO;
@@ -384,7 +343,7 @@ public abstract class TopFieldCollector extends TopDocsCollector<Entry> {
         minCompetitiveScore = minScore;
         totalHitsRelation = TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO;
         if (minScoreAcc != null) {
-          minScoreAcc.accumulate(docBase, minScore);
+          minScoreAcc.accumulate(DocScoreEncoder.encode(docBase, minScore));
         }
       }
     }

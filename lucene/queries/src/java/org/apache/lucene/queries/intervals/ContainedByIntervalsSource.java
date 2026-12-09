@@ -80,6 +80,11 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
+  public int maxExtent() {
+    return small.maxExtent();
+  }
+
+  @Override
   public Collection<IntervalsSource> pullUpDisjunctions() {
     return Disjunctions.pullUp(big, s -> new ContainedByIntervalsSource(small, s));
   }
@@ -91,9 +96,10 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
 
   @Override
   public boolean equals(Object other) {
-    if (other instanceof ContainedByIntervalsSource == false) return false;
-    ContainedByIntervalsSource o = (ContainedByIntervalsSource) other;
-    return Objects.equals(this.subSources, o.subSources);
+    if (other instanceof ContainedByIntervalsSource o) {
+      return Objects.equals(this.subSources, o.subSources);
+    }
+    return false;
   }
 
   @Override

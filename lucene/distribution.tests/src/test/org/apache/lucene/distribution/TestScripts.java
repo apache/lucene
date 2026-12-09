@@ -33,11 +33,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.ThrowingConsumer;
-import org.junit.Test;
 
 /** Verify that scripts included in the distribution work. */
 public class TestScripts extends AbstractLuceneDistributionTest {
-  @Test
   @RequiresGUI
   public void testLukeCanBeLaunched() throws Exception {
     Path distributionPath;
@@ -71,7 +69,7 @@ public class TestScripts extends AbstractLuceneDistributionTest {
         launcher,
         0,
         120,
-        (outputBytes) -> {
+        outputBytes -> {
           // We know it's UTF-8 because we set file.encoding explicitly.
           var output = Files.readString(outputBytes, StandardCharsets.UTF_8);
           Assertions.assertThat(output).contains("[Vader] Hello, Luke.");

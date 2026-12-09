@@ -446,7 +446,7 @@ public class CharObjectHashMap<VType>
   private long sizeOfValues() {
     long size = RamUsageEstimator.shallowSizeOf(values);
     for (ObjectCursor<VType> value : values()) {
-      size += RamUsageEstimator.sizeOfObject(value);
+      size += RamUsageEstimator.sizeOfObject(value.value);
     }
     return size;
   }
@@ -459,7 +459,7 @@ public class CharObjectHashMap<VType>
     private int slot;
 
     public EntryIterator() {
-      cursor = new CharObjectCursor<VType>();
+      cursor = new CharObjectCursor<>();
       int seed = nextIterationSeed();
       increment = iterationIncrement(seed);
       slot = seed & mask;

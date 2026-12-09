@@ -37,34 +37,34 @@ import org.apache.lucene.util.ResourceLoader;
  *
  * <p>CustomAnalyzer example:
  *
- * <pre class="prettyprint">
+ * <pre><code class="language-java">
  * Analyzer ana = CustomAnalyzer.builder()
  *   .withTokenizer("standard")
  *   .when("protectedterm", "ignoreCase", "true", "protected", "protectedTerms.txt")
- *     .addTokenFilter("truncate", "prefixLength", "4")
+ *     .addTokenFilter("truncate", "truncateAfterChars", "4")
  *     .addTokenFilter("lowercase")
  *   .endwhen()
  *   .build();
- * </pre>
+ * </code></pre>
  *
  * <p>Solr example, in which conditional filters are specified via the <code>wrappedFilters</code>
  * parameter - a comma-separated list of case-insensitive TokenFilter SPI names - and conditional
  * filter args are specified via <code>filterName.argName</code> parameters:
  *
- * <pre class="prettyprint">
+ * <pre><code class="language-xml">
  * &lt;fieldType name="reverse_lower_with_exceptions" class="solr.TextField" positionIncrementGap="100"&gt;
  *   &lt;analyzer&gt;
  *     &lt;tokenizer class="solr.WhitespaceTokenizerFactory"/&gt;
  *     &lt;filter class="solr.ProtectedTermFilterFactory" ignoreCase="true" protected="protectedTerms.txt"
- *             wrappedFilters="truncate,lowercase" truncate.prefixLength="4" /&gt;
+ *             wrappedFilters="truncate,lowercase" truncate.truncateAfterChars="4" /&gt;
  *   &lt;/analyzer&gt;
- * &lt;/fieldType&gt;</pre>
+ * &lt;/fieldType&gt;</code></pre>
  *
  * <p>When using the <code>wrappedFilters</code> parameter, each filter name must be unique, so if
  * you need to specify the same filter more than once, you must add case-insensitive unique '-id'
  * suffixes (note that the '-id' suffix is stripped prior to SPI lookup), e.g.:
  *
- * <pre class="prettyprint">
+ * <pre><code class="language-xml">
  * &lt;fieldType name="double_synonym_with_exceptions" class="solr.TextField" positionIncrementGap="100"&gt;
  *   &lt;analyzer&gt;
  *     &lt;tokenizer class="solr.WhitespaceTokenizerFactory"/&gt;
@@ -73,7 +73,7 @@ import org.apache.lucene.util.ResourceLoader;
  *             synonymgraph-A.synonyms="synonyms-1.txt"
  *             synonymgraph-B.synonyms="synonyms-2.txt"/&gt;
  *   &lt;/analyzer&gt;
- * &lt;/fieldType&gt;</pre>
+ * &lt;/fieldType&gt;</code></pre>
  *
  * <p>See related {@link
  * org.apache.lucene.analysis.custom.CustomAnalyzer.Builder#whenTerm(Predicate)}
@@ -116,17 +116,16 @@ public class ProtectedTermFilterFactory extends ConditionalTokenFilterFactory {
   private void handleWrappedFilterArgs(Map<String, String> args) {
     LinkedHashMap<String, Map<String, String>> wrappedFilterArgs = new LinkedHashMap<>();
     splitAt(',', wrappedFilters)
-        .forEach(
-            filterName -> { // Format: SPIname[-id]
-              filterName = filterName.trim().toLowerCase(Locale.ROOT); // Treat case-insensitively
-              if (wrappedFilterArgs.containsKey(filterName)) {
-                throw new IllegalArgumentException(
-                    "wrappedFilters contains duplicate '"
-                        + filterName
-                        + "'. Add unique '-id' suffixes (stripped prior to SPI lookup).");
-              }
-              wrappedFilterArgs.put(filterName, new HashMap<>());
-            });
+        .forEach(filterName -> { // Format: SPIname[-id]
+          filterName = filterName.trim().toLowerCase(Locale.ROOT); // Treat case-insensitively
+          if (wrappedFilterArgs.containsKey(filterName)) {
+            throw new IllegalArgumentException(
+                "wrappedFilters contains duplicate '"
+                    + filterName
+                    + "'. Add unique '-id' suffixes (stripped prior to SPI lookup).");
+          }
+          wrappedFilterArgs.put(filterName, new HashMap<>());
+        });
     for (Iterator<Map.Entry<String, String>> iterator = args.entrySet().iterator();
         iterator.hasNext(); ) {
       Map.Entry<String, String> entry = iterator.next();
@@ -153,14 +152,13 @@ public class ProtectedTermFilterFactory extends ConditionalTokenFilterFactory {
 
   private void populateInnerFilters(LinkedHashMap<String, Map<String, String>> wrappedFilterArgs) {
     List<TokenFilterFactory> innerFilters = new ArrayList<>();
-    wrappedFilterArgs.forEach(
-        (filterName, filterArgs) -> {
-          int idSuffixPos = filterName.indexOf(FILTER_NAME_ID_SEPARATOR); // Format: SPIname[-id]
-          if (idSuffixPos != -1) { // Strip '-id' suffix, if any, prior to SPI lookup
-            filterName = filterName.substring(0, idSuffixPos);
-          }
-          innerFilters.add(TokenFilterFactory.forName(filterName, filterArgs));
-        });
+    wrappedFilterArgs.forEach((filterName, filterArgs) -> {
+      int idSuffixPos = filterName.indexOf(FILTER_NAME_ID_SEPARATOR); // Format: SPIname[-id]
+      if (idSuffixPos != -1) { // Strip '-id' suffix, if any, prior to SPI lookup
+        filterName = filterName.substring(0, idSuffixPos);
+      }
+      innerFilters.add(TokenFilterFactory.forName(filterName, filterArgs));
+    });
     setInnerFilters(innerFilters);
   }
 

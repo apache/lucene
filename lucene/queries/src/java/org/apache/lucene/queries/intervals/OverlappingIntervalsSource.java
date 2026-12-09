@@ -76,6 +76,11 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
+  public int maxExtent() {
+    return source.maxExtent();
+  }
+
+  @Override
   public Collection<IntervalsSource> pullUpDisjunctions() {
     return Disjunctions.pullUp(
         Arrays.asList(source, reference),
@@ -89,9 +94,10 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
 
   @Override
   public boolean equals(Object other) {
-    if (other instanceof OverlappingIntervalsSource == false) return false;
-    OverlappingIntervalsSource o = (OverlappingIntervalsSource) other;
-    return Objects.equals(this.subSources, o.subSources);
+    if (other instanceof OverlappingIntervalsSource o) {
+      return Objects.equals(this.subSources, o.subSources);
+    }
+    return false;
   }
 
   @Override

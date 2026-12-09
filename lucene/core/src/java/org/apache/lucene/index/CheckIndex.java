@@ -32,7 +32,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,13 +55,14 @@ import org.apache.lucene.codecs.StoredFieldsReader;
 import org.apache.lucene.codecs.TermVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
 import org.apache.lucene.codecs.hnsw.HnswGraphProvider;
-import org.apache.lucene.codecs.perfield.PerFieldKnnVectorsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.DocumentStoredFieldVisitor;
 import org.apache.lucene.index.CheckIndex.Status.DocValuesStatus;
 import org.apache.lucene.index.PointValues.IntersectVisitor;
 import org.apache.lucene.index.PointValues.Relation;
 import org.apache.lucene.internal.hppc.IntIntHashMap;
+import org.apache.lucene.search.AcceptDocs;
+import org.apache.lucene.search.DocAndFloatFeatureBuffer;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.FieldExistsQuery;
 import org.apache.lucene.search.KnnCollector;
@@ -86,6 +86,7 @@ import org.apache.lucene.util.BytesRefBuilder;
 import org.apache.lucene.util.CommandLineUtil;
 import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.IOBooleanSupplier;
+import org.apache.lucene.util.IOFunction;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.LongBitSet;
 import org.apache.lucene.util.NamedThreadFactory;
@@ -131,6 +132,13 @@ public final class CheckIndex implements Closeable {
 
     /** True if we were unable to locate and load the segments_N file. */
     public boolean missingSegments;
+
+    /**
+     * Name of the segment whose {@code .si} file could not be read, when that is why {@link
+     * #missingSegments} is set; null when the commit point itself could not be parsed far enough to
+     * name a segment.
+     */
+    public String brokenSegmentName;
 
     /** Name of latest segments_N file in the index. */
     public String segmentsFileName;
@@ -650,14 +658,13 @@ public final class CheckIndex implements Closeable {
     // Sort descending by generation so that we always attempt to read the last commit first.  This
     // way if an index has a broken last commit AND a broken old commit, we report the last commit
     // error first:
-    allSegmentsFiles.sort(
-        (a, b) -> {
-          long genA = SegmentInfos.generationFromSegmentsFileName(a);
-          long genB = SegmentInfos.generationFromSegmentsFileName(b);
+    allSegmentsFiles.sort((a, b) -> {
+      long genA = SegmentInfos.generationFromSegmentsFileName(a);
+      long genB = SegmentInfos.generationFromSegmentsFileName(b);
 
-          // reversed natural sort (largest generation first):
-          return -Long.compare(genA, genB);
-        });
+      // reversed natural sort (largest generation first):
+      return Long.compare(genB, genA);
+    });
 
     for (String fileName : allSegmentsFiles) {
 
@@ -675,16 +682,27 @@ public final class CheckIndex implements Closeable {
           throw IOUtils.rethrowAlways(t);
         }
 
+        String which = isLastCommit ? "latest" : "old (not latest)";
         String message;
 
-        if (isLastCommit) {
+        if (t instanceof CorruptSegmentInfoException corrupt) {
+          // The commit point itself parsed far enough to name the segment, so say which one.
+          result.brokenSegmentName = corrupt.getSegmentName();
           message =
-              "ERROR: could not read latest commit point from segments file \""
+              "ERROR: could not read segment \""
+                  + corrupt.getSegmentName()
+                  + "\" referenced by the "
+                  + which
+                  + " commit point in segments file \""
                   + fileName
-                  + "\" in directory";
+                  + "\": its "
+                  + corrupt.getSegmentName()
+                  + ".si is missing or corrupt";
         } else {
           message =
-              "ERROR: could not read old (not latest) commit point segments file \""
+              "ERROR: could not read "
+                  + which
+                  + " commit point from segments file \""
                   + fileName
                   + "\" in directory";
         }
@@ -836,18 +854,17 @@ public final class CheckIndex implements Closeable {
 
       // sort segmentCommitInfos by segment size, as smaller segment tends to finish faster, and
       // hence its output can be printed out faster
-      segmentCommitInfos.sort(
-          (info1, info2) -> {
-            try {
-              return Long.compare(info1.sizeInBytes(), info2.sizeInBytes());
-            } catch (IOException e) {
-              msg(
-                  infoStream,
-                  "ERROR: IOException occurred when comparing SegmentCommitInfo file sizes");
-              if (infoStream != null) e.printStackTrace(infoStream);
-              return 0;
-            }
-          });
+      segmentCommitInfos.sort((info1, info2) -> {
+        try {
+          return Long.compare(info1.sizeInBytes(), info2.sizeInBytes());
+        } catch (IOException e) {
+          msg(
+              infoStream,
+              "ERROR: IOException occurred when comparing SegmentCommitInfo file sizes");
+          if (infoStream != null) e.printStackTrace(infoStream);
+          return 0;
+        }
+      });
 
       // start larger segments earlier
       for (int i = numSegments - 1; i >= 0; i--) {
@@ -990,7 +1007,7 @@ public final class CheckIndex implements Closeable {
 
     final Version version = info.info.getVersion();
     if (info.info.maxDoc() <= 0) {
-      throw new CheckIndexException(" illegal number of documents: maxDoc=" + info.info.maxDoc());
+      throw new CheckIndexException("illegal number of documents: maxDoc=" + info.info.maxDoc());
     }
 
     int toLoseDocCount = info.info.maxDoc();
@@ -1295,12 +1312,7 @@ public final class CheckIndex implements Closeable {
         if (liveDocs == null) {
           throw new CheckIndexException("segment should have deletions, but liveDocs is null");
         } else {
-          int numLive = 0;
-          for (int j = 0; j < liveDocs.length(); j++) {
-            if (liveDocs.get(j)) {
-              numLive++;
-            }
-          }
+          int numLive = bitsCardinality(liveDocs);
           if (numLive != numDocs) {
             throw new CheckIndexException(
                 "liveDocs count mismatch: info=" + numDocs + ", vs bits=" + numLive);
@@ -1344,6 +1356,28 @@ public final class CheckIndex implements Closeable {
     }
 
     return status;
+  }
+
+  /**
+   * Returns the cardinality of the given {@code Bits}.
+   *
+   * <p>This method processes bits in batches of 1024 using {@link Bits#applyMask} and {@link
+   * FixedBitSet#cardinality}, which is faster than checking bits one by one.
+   */
+  static int bitsCardinality(Bits bits) {
+    int cardinality = 0;
+    FixedBitSet copy = new FixedBitSet(1024);
+    for (int offset = 0; offset < bits.length(); offset += copy.length()) {
+      int numBitsToCopy = Math.min(bits.length() - offset, copy.length());
+      copy.set(0, copy.length());
+      if (numBitsToCopy < copy.length()) {
+        // Clear ghost bits
+        copy.clear(numBitsToCopy, copy.length());
+      }
+      bits.applyMask(copy, offset);
+      cardinality += copy.cardinality();
+    }
+    return cardinality;
   }
 
   /** Test field infos. */
@@ -1401,6 +1435,8 @@ public final class CheckIndex implements Closeable {
       for (FieldInfo info : reader.getFieldInfos()) {
         if (info.hasNorms()) {
           checkNumericDocValues(info.name, normsReader.getNorms(info), normsReader.getNorms(info));
+          checkBulkFetchNumericDocValues(
+              info.name, normsReader.getNorms(info), normsReader.getNorms(info), reader.maxDoc());
           ++status.totFields;
         }
       }
@@ -1454,6 +1490,7 @@ public final class CheckIndex implements Closeable {
     int computedFieldCount = 0;
 
     PostingsEnum postings = null;
+    PostingsEnum bulkPostings = null;
 
     String lastField = null;
     for (String field : fields) {
@@ -1537,7 +1574,7 @@ public final class CheckIndex implements Closeable {
 
       // term vectors cannot omit TF:
       final boolean expectedHasFreqs =
-          (isVectors || fieldInfo.getIndexOptions().compareTo(IndexOptions.DOCS_AND_FREQS) >= 0);
+          (isVectors || fieldInfo.getIndexOptions().subsumes(IndexOptions.DOCS_AND_FREQS));
 
       if (hasFreqs != expectedHasFreqs) {
         throw new CheckIndexException(
@@ -1551,7 +1588,7 @@ public final class CheckIndex implements Closeable {
 
       if (isVectors == false) {
         final boolean expectedHasPositions =
-            fieldInfo.getIndexOptions().compareTo(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS) >= 0;
+            fieldInfo.getIndexOptions().subsumes(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS);
         if (hasPositions != expectedHasPositions) {
           throw new CheckIndexException(
               "field \""
@@ -1575,9 +1612,8 @@ public final class CheckIndex implements Closeable {
 
         final boolean expectedHasOffsets =
             fieldInfo
-                    .getIndexOptions()
-                    .compareTo(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS_AND_OFFSETS)
-                >= 0;
+                .getIndexOptions()
+                .subsumes(IndexOptions.DOCS_AND_FREQS_AND_POSITIONS_AND_OFFSETS);
         if (hasOffsets != expectedHasOffsets) {
           throw new CheckIndexException(
               "field \""
@@ -1649,6 +1685,10 @@ public final class CheckIndex implements Closeable {
         sumDocFreq += docFreq;
 
         postings = termsEnum.postings(postings, PostingsEnum.ALL);
+        bulkPostings = termsEnum.postings(bulkPostings, PostingsEnum.ALL);
+        bulkPostings.nextDoc();
+        DocAndFloatFeatureBuffer buffer = new DocAndFloatFeatureBuffer();
+        int bufferIndex = 0;
 
         if (hasFreqs == false) {
           if (termsEnum.totalTermFreq() != termsEnum.docFreq()) {
@@ -1667,9 +1707,7 @@ public final class CheckIndex implements Closeable {
           long ord = -1;
           try {
             ord = termsEnum.ord();
-          } catch (
-              @SuppressWarnings("unused")
-              UnsupportedOperationException uoe) {
+          } catch (UnsupportedOperationException _) {
             hasOrd = false;
           }
 
@@ -1697,6 +1735,31 @@ public final class CheckIndex implements Closeable {
             throw new CheckIndexException(
                 "term " + term + ": doc " + doc + ": freq " + freq + " is out of bounds");
           }
+
+          if (bufferIndex == buffer.size) {
+            bulkPostings.nextPostings(
+                (int) Math.min(Integer.MAX_VALUE, bulkPostings.docID() + 64L), buffer);
+            bufferIndex = 0;
+          }
+          if (bufferIndex >= buffer.size) {
+            throw new CheckIndexException("Doc " + doc + " not found by PostingsEnum#nextPostings");
+          }
+          if (doc != buffer.docs[bufferIndex]) {
+            throw new CheckIndexException(
+                "PostingsEnum#nextPostings returns "
+                    + buffer.docs[bufferIndex]
+                    + " as next doc while PostingsEnum#nextDoc returns "
+                    + doc);
+          }
+          if (freq != buffer.features[bufferIndex]) {
+            throw new CheckIndexException(
+                "PostingsEnum#nextPostings returns "
+                    + buffer.features[bufferIndex]
+                    + " as term freq while PostingsEnum#freq returns "
+                    + freq);
+          }
+          bufferIndex++;
+
           if (hasFreqs == false) {
             // When a field didn't index freq, it must
             // consistently "lie" and pretend that freq was
@@ -1800,8 +1863,7 @@ public final class CheckIndex implements Closeable {
                           + ": startOffset "
                           + startOffset
                           + " < lastStartOffset "
-                          + lastOffset
-                          + "; consider using the FixBrokenOffsets tool in Lucene's backward-codecs module to correct your index");
+                          + lastOffset);
                 }
                 if (endOffset < 0) {
                   throw new CheckIndexException(
@@ -2062,8 +2124,8 @@ public final class CheckIndex implements Closeable {
                 Impacts impacts = impactsEnum.getImpacts();
                 checkImpacts(impacts, doc);
                 max = impacts.getDocIdUpTo(0);
-                List<Impact> impacts0 = impacts.getImpacts(0);
-                maxFreq = impacts0.get(impacts0.size() - 1).freq;
+                FreqAndNormBuffer impacts0 = impacts.getImpacts(0);
+                maxFreq = impacts0.freqs[impacts0.size - 1];
               }
               if (impactsEnum.freq() > maxFreq) {
                 throw new CheckIndexException(
@@ -2109,8 +2171,8 @@ public final class CheckIndex implements Closeable {
               maxFreq = Integer.MAX_VALUE;
               for (int impactsLevel = 0; impactsLevel < impacts.numLevels(); ++impactsLevel) {
                 if (impacts.getDocIdUpTo(impactsLevel) >= max) {
-                  List<Impact> perLevelImpacts = impacts.getImpacts(impactsLevel);
-                  maxFreq = perLevelImpacts.get(perLevelImpacts.size() - 1).freq;
+                  FreqAndNormBuffer perLevelImpacts = impacts.getImpacts(impactsLevel);
+                  maxFreq = perLevelImpacts.freqs[perLevelImpacts.size - 1];
                   break;
                 }
               }
@@ -2151,8 +2213,8 @@ public final class CheckIndex implements Closeable {
               maxFreq = Integer.MAX_VALUE;
               for (int impactsLevel = 0; impactsLevel < impacts.numLevels(); ++impactsLevel) {
                 if (impacts.getDocIdUpTo(impactsLevel) >= max) {
-                  List<Impact> perLevelImpacts = impacts.getImpacts(impactsLevel);
-                  maxFreq = perLevelImpacts.get(perLevelImpacts.size() - 1).freq;
+                  FreqAndNormBuffer perLevelImpacts = impacts.getImpacts(impactsLevel);
+                  maxFreq = perLevelImpacts.freqs[perLevelImpacts.size - 1];
                   break;
                 }
               }
@@ -2533,51 +2595,80 @@ public final class CheckIndex implements Closeable {
     }
 
     for (int impactsLevel = 0; impactsLevel < numLevels; ++impactsLevel) {
-      List<Impact> perLevelImpacts = impacts.getImpacts(impactsLevel);
-      if (perLevelImpacts.isEmpty()) {
+      FreqAndNormBuffer perLevelImpacts = impacts.getImpacts(impactsLevel);
+      if (perLevelImpacts.size <= 0) {
         throw new CheckIndexException("Got empty list of impacts on level " + impactsLevel);
       }
-      Impact first = perLevelImpacts.get(0);
-      if (first.freq < 1) {
-        throw new CheckIndexException("First impact had a freq <= 0: " + first);
+      int firstFreq = perLevelImpacts.freqs[0];
+      long firstNorm = perLevelImpacts.norms[0];
+      if (perLevelImpacts.freqs[0] < 1) {
+        throw new CheckIndexException("First impact had a freq <= 0: " + firstFreq);
       }
-      if (first.norm == 0) {
-        throw new CheckIndexException("First impact had a norm == 0: " + first);
+      if (perLevelImpacts.norms[0] == 0) {
+        throw new CheckIndexException("First impact had a norm == 0: " + firstNorm);
       }
       // Impacts must be in increasing order of norm AND freq
-      Impact previous = first;
-      for (int i = 1; i < perLevelImpacts.size(); ++i) {
-        Impact impact = perLevelImpacts.get(i);
-        if (impact.freq <= previous.freq || Long.compareUnsigned(impact.norm, previous.norm) <= 0) {
+      int prevFreq = firstFreq;
+      long prevNorm = firstNorm;
+      for (int i = 1; i < perLevelImpacts.size; ++i) {
+        int freq = perLevelImpacts.freqs[i];
+        long norm = perLevelImpacts.norms[i];
+        if (freq <= prevFreq || Long.compareUnsigned(norm, prevNorm) <= 0) {
           throw new CheckIndexException(
-              "Impacts are not ordered or contain dups, got " + previous + " then " + impact);
+              "Impacts are not ordered or contain dups, got ("
+                  + prevFreq
+                  + ","
+                  + prevNorm
+                  + ") then ("
+                  + freq
+                  + ","
+                  + norm
+                  + ")");
         }
       }
       if (impactsLevel > 0) {
         // Make sure that impacts at level N trigger better scores than an impactsLevel N-1
-        Iterator<Impact> previousIt = impacts.getImpacts(impactsLevel - 1).iterator();
-        previous = previousIt.next();
-        Iterator<Impact> it = perLevelImpacts.iterator();
-        Impact impact = it.next();
-        while (previousIt.hasNext()) {
-          previous = previousIt.next();
-          if (previous.freq <= impact.freq
-              && Long.compareUnsigned(previous.norm, impact.norm) >= 0) {
+        int size = perLevelImpacts.size;
+        int[] freqs = ArrayUtil.copyOfSubArray(perLevelImpacts.freqs, 0, size);
+        long[] norms = ArrayUtil.copyOfSubArray(perLevelImpacts.norms, 0, size);
+
+        perLevelImpacts = impacts.getImpacts(impactsLevel - 1);
+        int prevSize = perLevelImpacts.size;
+        int[] prevFreqs = ArrayUtil.copyOfSubArray(perLevelImpacts.freqs, 0, prevSize);
+        long[] prevNorms = ArrayUtil.copyOfSubArray(perLevelImpacts.norms, 0, prevSize);
+
+        int prevIndex = 0;
+        int freq = freqs[0];
+        long norm = norms[0];
+        int index = 1;
+        while (prevIndex < prevSize) {
+          prevFreq = prevFreqs[prevIndex];
+          prevNorm = prevNorms[prevIndex];
+          prevIndex++;
+
+          if (prevFreq <= freq && Long.compareUnsigned(prevNorm, norm) >= 0) {
             // previous triggers a lower score than the current impact, all good
             continue;
           }
-          if (it.hasNext() == false) {
+          if (index >= size) {
             throw new CheckIndexException(
-                "Found impact "
-                    + previous
+                "Found impact ("
+                    + prevFreq
+                    + ","
+                    + prevNorm
+                    + ")"
                     + " on level "
                     + (impactsLevel - 1)
                     + " but no impact on level "
                     + impactsLevel
-                    + " triggers a better score: "
-                    + perLevelImpacts);
+                    + " triggers a better score: freqs="
+                    + Arrays.toString(freqs)
+                    + " norms="
+                    + Arrays.toString(norms));
           }
-          impact = it.next();
+          freq = freqs[index];
+          norm = norms[index];
+          index++;
         }
       }
     }
@@ -2781,6 +2872,13 @@ public final class CheckIndex implements Closeable {
                     status,
                     reader);
                 break;
+              case FLOAT16:
+                checkFloat16VectorValues(
+                    Objects.requireNonNull(reader.getFloat16VectorValues(fieldInfo.name)),
+                    fieldInfo,
+                    status,
+                    reader);
+                break;
               case FLOAT32:
                 checkFloatVectorValues(
                     Objects.requireNonNull(reader.getFloatVectorValues(fieldInfo.name)),
@@ -2836,7 +2934,7 @@ public final class CheckIndex implements Closeable {
       if (fieldInfos.hasVectorValues()) {
         for (FieldInfo fieldInfo : fieldInfos) {
           if (fieldInfo.hasVectorValues()) {
-            KnnVectorsReader fieldReader = getFieldReaderForName(vectorsReader, fieldInfo.name);
+            KnnVectorsReader fieldReader = vectorsReader.unwrapReaderForField(fieldInfo.name);
             if (fieldReader instanceof HnswGraphProvider graphProvider) {
               HnswGraph hnswGraph = graphProvider.getGraph(fieldInfo.name);
               testHnswGraph(hnswGraph, fieldInfo.name, status);
@@ -2864,15 +2962,6 @@ public final class CheckIndex implements Closeable {
     }
 
     return status;
-  }
-
-  private static KnnVectorsReader getFieldReaderForName(
-      KnnVectorsReader vectorsReader, String fieldName) {
-    if (vectorsReader instanceof PerFieldKnnVectorsFormat.FieldsReader fieldsReader) {
-      return fieldsReader.getFieldReader(fieldName);
-    } else {
-      return vectorsReader;
-    }
   }
 
   private static void printHnswInfo(
@@ -3013,9 +3102,7 @@ public final class CheckIndex implements Closeable {
 
   private static boolean vectorsReaderSupportsSearch(CodecReader codecReader, String fieldName) {
     KnnVectorsReader vectorsReader = codecReader.getVectorReader();
-    if (vectorsReader instanceof PerFieldKnnVectorsFormat.FieldsReader perFieldReader) {
-      vectorsReader = perFieldReader.getFieldReader(fieldName);
-    }
+    vectorsReader = vectorsReader.unwrapReaderForField(fieldName);
     return (vectorsReader instanceof FlatVectorsReader) == false;
   }
 
@@ -3034,7 +3121,63 @@ public final class CheckIndex implements Closeable {
         if (vectorsReaderSupportsSearch(codecReader, fieldInfo.name)) {
           codecReader
               .getVectorReader()
-              .search(fieldInfo.name, values.vectorValue(count), collector, null);
+              .search(
+                  fieldInfo.name,
+                  values.vectorValue(count),
+                  collector,
+                  AcceptDocs.fromLiveDocs(null, codecReader.maxDoc()));
+          TopDocs docs = collector.topDocs();
+          if (docs.scoreDocs.length == 0) {
+            throw new CheckIndexException(
+                "Field \"" + fieldInfo.name + "\" failed to search k nearest neighbors");
+          }
+        }
+      }
+      int valueLength = values.vectorValue(count).length;
+      if (valueLength != fieldInfo.getVectorDimension()) {
+        throw new CheckIndexException(
+            "Field \""
+                + fieldInfo.name
+                + "\" has a value whose dimension="
+                + valueLength
+                + " not matching the field's dimension="
+                + fieldInfo.getVectorDimension());
+      }
+      ++count;
+    }
+    if (count != values.size()) {
+      throw new CheckIndexException(
+          "Field \""
+              + fieldInfo.name
+              + "\" has size="
+              + values.size()
+              + " but when iterated, returns "
+              + count
+              + " docs with values");
+    }
+    status.totalVectorValues += count;
+  }
+
+  private static void checkFloat16VectorValues(
+      Float16VectorValues values,
+      FieldInfo fieldInfo,
+      CheckIndex.Status.VectorValuesStatus status,
+      CodecReader codecReader)
+      throws IOException {
+    int count = 0;
+    int everyNdoc = Math.max(values.size() / 64, 1);
+    while (count < values.size()) {
+      // search the first maxNumSearches vectors to exercise the graph
+      if (values.ordToDoc(count) % everyNdoc == 0) {
+        KnnCollector collector = new TopKnnCollector(10, Integer.MAX_VALUE);
+        if (vectorsReaderSupportsSearch(codecReader, fieldInfo.name)) {
+          codecReader
+              .getVectorReader()
+              .search(
+                  fieldInfo.name,
+                  values.vectorValue(count),
+                  collector,
+                  AcceptDocs.fromLiveDocs(null, codecReader.maxDoc()));
           TopDocs docs = collector.topDocs();
           if (docs.scoreDocs.length == 0) {
             throw new CheckIndexException(
@@ -3082,7 +3225,11 @@ public final class CheckIndex implements Closeable {
         KnnCollector collector = new TopKnnCollector(10, Integer.MAX_VALUE);
         codecReader
             .getVectorReader()
-            .search(fieldInfo.name, values.vectorValue(count), collector, null);
+            .search(
+                fieldInfo.name,
+                values.vectorValue(count),
+                collector,
+                AcceptDocs.fromLiveDocs(null, codecReader.maxDoc()));
         TopDocs docs = collector.topDocs();
         if (docs.scoreDocs.length == 0) {
           throw new CheckIndexException(
@@ -3502,7 +3649,7 @@ public final class CheckIndex implements Closeable {
       for (FieldInfo fieldInfo : reader.getFieldInfos()) {
         if (fieldInfo.getDocValuesType() != DocValuesType.NONE) {
           status.totalValueFields++;
-          checkDocValues(fieldInfo, dvReader, status);
+          checkDocValues(fieldInfo, reader.maxDoc(), dvReader, status);
         }
       }
 
@@ -3532,11 +3679,6 @@ public final class CheckIndex implements Closeable {
     return status;
   }
 
-  @FunctionalInterface
-  private interface DocValuesIteratorSupplier {
-    DocValuesIterator get(FieldInfo fi) throws IOException;
-  }
-
   private static void checkDocValueSkipper(FieldInfo fi, DocValuesSkipper skipper)
       throws IOException {
     String fieldName = fi.name;
@@ -3555,6 +3697,20 @@ public final class CheckIndex implements Closeable {
               + skipper.minValue()
               + " > "
               + skipper.maxValue());
+    }
+    if (skipper.maxValueCount() < -1) {
+      throw new CheckIndexException(
+          "skipper dv iterator for field: "
+              + fieldName
+              + " reports invalid maxValueCount, got "
+              + skipper.maxValueCount());
+    }
+    if (skipper.docCount() == 0 && skipper.maxValueCount() != 0) {
+      throw new CheckIndexException(
+          "skipper dv iterator for field: "
+              + fieldName
+              + " reports maxValueCount for an empty field, got "
+              + skipper.maxValueCount());
     }
     int docCount = 0;
     int doc;
@@ -3625,13 +3781,13 @@ public final class CheckIndex implements Closeable {
     }
   }
 
-  private static void checkDVIterator(FieldInfo fi, DocValuesIteratorSupplier producer)
-      throws IOException {
+  private static void checkDVIterator(
+      FieldInfo fi, IOFunction<FieldInfo, DocValuesIterator> producer) throws IOException {
     String field = fi.name;
 
     // Check advance
-    DocValuesIterator it1 = producer.get(fi);
-    DocValuesIterator it2 = producer.get(fi);
+    DocValuesIterator it1 = producer.apply(fi);
+    DocValuesIterator it2 = producer.apply(fi);
     int i = 0;
     for (int doc = it1.nextDoc(); ; doc = it1.nextDoc()) {
 
@@ -3678,8 +3834,8 @@ public final class CheckIndex implements Closeable {
     }
 
     // Check advanceExact
-    it1 = producer.get(fi);
-    it2 = producer.get(fi);
+    it1 = producer.apply(fi);
+    it2 = producer.apply(fi);
     i = 0;
     int lastDoc = -1;
     for (int doc = it1.nextDoc(); doc != NO_MORE_DOCS; doc = it1.nextDoc()) {
@@ -3996,8 +4152,87 @@ public final class CheckIndex implements Closeable {
     }
   }
 
+  private static void checkBulkFetchNumericDocValues(
+      String fieldName, NumericDocValues ndv, NumericDocValues ndv2, int maxDoc)
+      throws IOException {
+
+    int[] docs = new int[16];
+    long[] values = new long[16];
+
+    for (int doc = -1; doc < maxDoc; ) {
+      int size = 0;
+      for (int j = 0; j < docs.length; ++j) {
+        doc += 1 + (j & 0x03);
+        if (doc >= maxDoc) {
+          break;
+        }
+        docs[size++] = doc;
+      }
+
+      long defaultValue = 42L;
+      ndv.longValues(size, docs, values, defaultValue);
+
+      for (int j = 0; j < size; ++j) {
+        long expected;
+        if (ndv2.advanceExact(docs[j])) {
+          expected = ndv2.longValue();
+        } else {
+          expected = defaultValue;
+        }
+        if (values[j] != expected) {
+          throw new CheckIndexException(
+              "#longValues reports different value: " + values[j] + " != " + expected);
+        }
+      }
+    }
+  }
+
+  private static void checkBulkFetchBinaryDocValues(
+      String fieldName, BinaryDocValues bdv, BinaryDocValues bdv2, int maxDoc) throws IOException {
+
+    int[] docs = new int[16];
+    BytesRef[] values = new BytesRef[16];
+
+    for (int doc = -1; doc < maxDoc; ) {
+      int size = 0;
+      for (int j = 0; j < docs.length; ++j) {
+        doc += 1 + (j & 0x03);
+        if (doc >= maxDoc) {
+          break;
+        }
+        docs[size++] = doc;
+      }
+
+      bdv.binaryValues(size, docs, values);
+
+      for (int j = 0; j < size; ++j) {
+        if (bdv2.advanceExact(docs[j])) {
+          BytesRef expected = BytesRef.deepCopyOf(bdv2.binaryValue());
+          if (values[j] == null || values[j].equals(expected) == false) {
+            throw new CheckIndexException(
+                "field "
+                    + fieldName
+                    + " #binaryValues reports different value: "
+                    + values[j]
+                    + " != "
+                    + expected);
+          }
+        } else {
+          if (values[j] != null) {
+            throw new CheckIndexException(
+                "field "
+                    + fieldName
+                    + " #binaryValues reports non-null for missing doc: "
+                    + values[j]);
+          }
+        }
+      }
+    }
+  }
+
   private static void checkDocValues(
-      FieldInfo fi, DocValuesProducer dvReader, DocValuesStatus status) throws Exception {
+      FieldInfo fi, int maxDoc, DocValuesProducer dvReader, DocValuesStatus status)
+      throws Exception {
     if (fi.docValuesSkipIndexType() != DocValuesSkipIndexType.NONE) {
       status.totalSkippingIndex++;
       checkDocValueSkipper(fi, dvReader.getSkipper(fi));
@@ -4023,11 +4258,15 @@ public final class CheckIndex implements Closeable {
         status.totalBinaryFields++;
         checkDVIterator(fi, dvReader::getBinary);
         checkBinaryDocValues(fi.name, dvReader.getBinary(fi), dvReader.getBinary(fi));
+        checkBulkFetchBinaryDocValues(
+            fi.name, dvReader.getBinary(fi), dvReader.getBinary(fi), maxDoc);
         break;
       case NUMERIC:
         status.totalNumericFields++;
         checkDVIterator(fi, dvReader::getNumeric);
         checkNumericDocValues(fi.name, dvReader.getNumeric(fi), dvReader.getNumeric(fi));
+        checkBulkFetchNumericDocValues(
+            fi.name, dvReader.getNumeric(fi), dvReader.getNumeric(fi), maxDoc);
         break;
       case NONE:
       default:
@@ -4119,7 +4358,7 @@ public final class CheckIndex implements Closeable {
                 Terms terms = tfv.terms(field);
                 TermsEnum termsEnum = terms.iterator();
                 final boolean postingsHasFreq =
-                    fieldInfo.getIndexOptions().compareTo(IndexOptions.DOCS_AND_FREQS) >= 0;
+                    fieldInfo.getIndexOptions().subsumes(IndexOptions.DOCS_AND_FREQS);
                 final boolean postingsHasPayload = fieldInfo.hasPayloads();
                 final boolean vectorsHasPayload = terms.hasPayloads();
 

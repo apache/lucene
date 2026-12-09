@@ -17,9 +17,7 @@
 package org.apache.lucene.search;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 
 /**
  * Create a TopFieldCollectorManager which uses a shared hit counter to maintain number of hits and
@@ -34,35 +32,14 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
   private final FieldDoc after;
   private final int totalHitsThreshold;
   private final MaxScoreAccumulator minScoreAcc;
-  private final List<TopFieldCollector> collectors;
 
   /**
    * Creates a new {@link TopFieldCollectorManager} from the given arguments.
    *
-   * <p><b>NOTE</b>: The instances returned by this method pre-allocate a full array of length
-   * <code>numHits</code>.
-   *
-   * @param sort the sort criteria (SortFields).
-   * @param numHits the number of results to collect.
-   * @param after the previous doc after which matching docs will be collected.
-   * @param totalHitsThreshold the number of docs to count accurately. If the query matches more
-   *     than {@code totalHitsThreshold} hits then its hit count will be a lower bound. On the other
-   *     hand if the query matches less than or exactly {@code totalHitsThreshold} hits then the hit
-   *     count of the result will be accurate. {@link Integer#MAX_VALUE} may be used to make the hit
-   *     count accurate, but this will also make query processing slower.
-   * @param supportsConcurrency to use thread-safe and slower internal states for count tracking.
-   * @deprecated Use {@link #TopFieldCollectorManager(Sort, int, FieldDoc, int)}, the
-   *     supportsConcurrency parameter is now a no-op.
-   */
-  @Deprecated
-  public TopFieldCollectorManager(
-      Sort sort, int numHits, FieldDoc after, int totalHitsThreshold, boolean supportsConcurrency) {
-    this(sort, numHits, after, totalHitsThreshold);
-  }
-
-  /**
-   * Creates a new {@link TopFieldCollectorManager} from the given arguments, with thread-safe
-   * internal states.
+   * <p>Thread safety is guaranteed for the shared internal states (hit counting, minimum score
+   * propagation) across collectors created by {@link #newCollector()}. Note that {@link
+   * #newCollector()} itself is designed to be called from a single thread; {@link IndexSearcher}
+   * handles this by calling it sequentially before parallel slice execution.
    *
    * <p><b>NOTE</b>: The instances returned by this method pre-allocate a full array of length
    * <code>numHits</code>.
@@ -111,12 +88,10 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
     this.after = after;
     this.totalHitsThreshold = totalHitsThreshold;
     this.minScoreAcc = totalHitsThreshold != Integer.MAX_VALUE ? new MaxScoreAccumulator() : null;
-    this.collectors = new ArrayList<>();
   }
 
   /**
-   * Creates a new {@link TopFieldCollectorManager} from the given arguments, with thread-safe
-   * internal states.
+   * Creates a new {@link TopFieldCollectorManager} from the given arguments.
    *
    * <p><b>NOTE</b>: The instances returned by this method pre-allocate a full array of length
    * <code>numHits</code>.
@@ -130,7 +105,7 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
    *     count accurate, but this will also make query processing slower.
    */
   public TopFieldCollectorManager(Sort sort, int numHits, int totalHitsThreshold) {
-    this(sort, numHits, null, totalHitsThreshold, true);
+    this(sort, numHits, null, totalHitsThreshold);
   }
 
   @Override
@@ -140,13 +115,6 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
 
     TopFieldCollector collector;
     if (after == null) {
-      // inform a comparator that sort is based on this single field
-      // to enable some optimizations for skipping over non-competitive documents
-      // We can't set single sort when the `after` parameter is non-null as it's
-      // an implicit sort over the document id.
-      if (queue.comparators.length == 1) {
-        queue.comparators[0].setSingleSort();
-      }
       collector =
           new TopFieldCollector.SimpleFieldCollector(
               sort, queue, numHits, totalHitsThreshold, minScoreAcc);
@@ -168,7 +136,6 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
               sort, queue, after, numHits, totalHitsThreshold, minScoreAcc);
     }
 
-    collectors.add(collector);
     return collector;
   }
 
@@ -180,9 +147,5 @@ public class TopFieldCollectorManager implements CollectorManager<TopFieldCollec
       topDocs[i++] = collector.topDocs();
     }
     return TopDocs.merge(sort, 0, numHits, topDocs);
-  }
-
-  public List<TopFieldCollector> getCollectors() {
-    return collectors;
   }
 }

@@ -63,6 +63,14 @@ import org.apache.lucene.store.IndexOutput;
  *       that only in sparse case
  * </ul>
  *
+ * <p>NOTE: this format aligns the vector data of each field in the <code>.vec</code> file to 4096
+ * bytes, for every encoding. A vector whose size divides 4096 bytes or is a multiple of it (e.g.
+ * 1024-dim float32) then never straddles a page boundary, so reading one vector, as rescoring does,
+ * touches no extra page. 4096 is also a multiple of 64 bytes, the alignment that Arm Neoverse
+ * machines need to read vectors without overhead. If the vector size is not a multiple of 64 bytes,
+ * most vectors in the file are not aligned to 64 bytes, and searching them may be slower on these
+ * machines.
+ *
  * @lucene.experimental
  */
 public final class Lucene99FlatVectorsFormat extends FlatVectorsFormat {

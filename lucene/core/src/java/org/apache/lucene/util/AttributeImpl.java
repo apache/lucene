@@ -57,16 +57,15 @@ public abstract class AttributeImpl implements Cloneable, Attribute {
    */
   public final String reflectAsString(final boolean prependAttClass) {
     final StringBuilder buffer = new StringBuilder();
-    reflectWith(
-        (attClass, key, value) -> {
-          if (buffer.length() > 0) {
-            buffer.append(',');
-          }
-          if (prependAttClass) {
-            buffer.append(attClass.getName()).append('#');
-          }
-          buffer.append(key).append('=').append((value == null) ? "null" : value);
-        });
+    reflectWith((attClass, key, value) -> {
+      if (buffer.length() > 0) {
+        buffer.append(',');
+      }
+      if (prependAttClass) {
+        buffer.append(attClass.getName()).append('#');
+      }
+      buffer.append(key).append('=').append((value == null) ? "null" : value);
+    });
     return buffer.toString();
   }
 
@@ -76,12 +75,12 @@ public abstract class AttributeImpl implements Cloneable, Attribute {
    *
    * <p>Implementations look like this (e.g. for a combined attribute implementation):
    *
-   * <pre class="prettyprint">
+   * <pre><code class="language-java">
    *   public void reflectWith(AttributeReflector reflector) {
    *     reflector.reflect(CharTermAttribute.class, "term", term());
    *     reflector.reflect(PositionIncrementAttribute.class, "positionIncrement", getPositionIncrement());
    *   }
-   * </pre>
+   * </code></pre>
    *
    * <p>If you implement this method, make sure that for each invocation, the same set of {@link
    * Attribute} interfaces and keys are passed to {@link AttributeReflector#reflect} in the same

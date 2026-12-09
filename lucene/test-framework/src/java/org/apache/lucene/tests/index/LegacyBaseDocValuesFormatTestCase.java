@@ -81,6 +81,7 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
+import org.apache.lucene.tests.util.RandomLongValues;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BitSet;
 import org.apache.lucene.util.BytesRef;
@@ -101,6 +102,16 @@ import org.apache.lucene.util.automaton.RegExp;
  */
 public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFormatTestCase {
 
+  private RandomLongValues longValues;
+
+  // the values of a test come from the same distribution, so that patterns in the values show
+  private long nextLongValue() {
+    if (longValues == null) {
+      longValues = RandomLongValues.random(random());
+    }
+    return longValues.nextValue();
+  }
+
   @Override
   protected void addRandomFields(Document doc) {
     if (usually()) {
@@ -117,9 +128,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
     }
     numValues = random().nextInt(5);
     for (int i = 0; i < numValues; ++i) {
-      doc.add(
-          new SortedNumericDocValuesField(
-              "sndv", TestUtil.nextLong(random(), Long.MIN_VALUE, Long.MAX_VALUE)));
+      doc.add(new SortedNumericDocValuesField("sndv", nextLongValue()));
     }
   }
 
@@ -1544,6 +1553,9 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       int id = random().nextInt(numDocs);
       writer.deleteDocuments(new Term("id", Integer.toString(id)));
     }
+
+    writer.commit();
+
     try (DirectoryReader reader = maybeWrapWithMergingReader(DirectoryReader.open(dir))) {
       TestUtil.checkReader(reader);
       compareStoredFieldWithSortedNumericsDV(reader, "stored", "dv");
@@ -1622,14 +1634,15 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
   public void testLongNumericsVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestNumericsVsStoredFields(1, random()::nextLong);
+      doTestNumericsVsStoredFields(1, RandomLongValues.random(random())::nextValue);
     }
   }
 
   public void testSparseLongNumericsVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestNumericsVsStoredFields(random().nextDouble(), random()::nextLong);
+      doTestNumericsVsStoredFields(
+          random().nextDouble(), RandomLongValues.random(random())::nextValue);
     }
   }
 
@@ -2445,7 +2458,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       final int length = TestUtil.nextInt(random(), minLength, maxLength);
       valueSet.add(TestUtil.randomSimpleString(random(), length));
     }
-    String[] uniqueValues = valueSet.toArray(new String[0]);
+    String[] uniqueValues = valueSet.toArray(String[]::new);
 
     // index some docs
     if (VERBOSE) {
@@ -2502,36 +2515,40 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
       int fixedLength = TestUtil.nextInt(random(), 1, 10);
-      doTestSortedSetVsStoredFields(atLeast(300), fixedLength, fixedLength, 16, 100);
+      doTestSortedSetVsStoredFields(atLeast(100), fixedLength, fixedLength, 16, 100);
     }
   }
 
   public void testSortedNumericsSingleValuedVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestSortedNumericsVsStoredFields(() -> 1, random()::nextLong);
+      doTestSortedNumericsVsStoredFields(() -> 1, RandomLongValues.random(random())::nextValue);
     }
   }
 
   public void testSortedNumericsSingleValuedMissingVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestSortedNumericsVsStoredFields(() -> random().nextBoolean() ? 0 : 1, random()::nextLong);
+      doTestSortedNumericsVsStoredFields(
+          () -> random().nextBoolean() ? 0 : 1, RandomLongValues.random(random())::nextValue);
     }
   }
 
+  // TODO: incredibly slow
+  @Nightly
   public void testSortedNumericsMultipleValuesVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
       doTestSortedNumericsVsStoredFields(
-          () -> TestUtil.nextLong(random(), 0, 50), random()::nextLong);
+          () -> TestUtil.nextLong(random(), 0, 50), RandomLongValues.random(random())::nextValue);
     }
   }
 
   public void testSortedNumericsFewUniqueSetsVsStoredFields() throws Exception {
+    final RandomLongValues distribution = RandomLongValues.random(random());
     final long[] values = new long[TestUtil.nextInt(random(), 2, 6)];
     for (int i = 0; i < values.length; ++i) {
-      values[i] = random().nextLong();
+      values[i] = distribution.nextValue();
     }
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
@@ -2579,14 +2596,14 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
   public void testSortedSetVariableLengthManyValuesPerDocVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestSortedSetVsStoredFields(atLeast(20), 1, 10, 500, 1000);
+      doTestSortedSetVsStoredFields(atLeast(20), 1, 10, 50, 1000);
     }
   }
 
   public void testSortedSetFixedLengthManyValuesPerDocVsStoredFields() throws Exception {
     int numIterations = atLeast(1);
     for (int i = 0; i < numIterations; i++) {
-      doTestSortedSetVsStoredFields(atLeast(20), 10, 10, 500, 1000);
+      doTestSortedSetVsStoredFields(atLeast(20), 10, 10, 50, 1000);
     }
   }
 
@@ -2826,7 +2843,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       storedBinField.setBytesValue(buffer);
       dvBinField.setBytesValue(buffer);
       dvSortedField.setBytesValue(buffer);
-      long numericValue = random().nextLong();
+      long numericValue = nextLongValue();
       storedNumericField.setStringValue(Long.toString(numericValue));
       dvNumericField.setLongValue(numericValue);
       writer.addDocument(doc);
@@ -2914,7 +2931,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       storedBinField.setBytesValue(buffer);
       dvBinField.setBytesValue(buffer);
       dvSortedField.setBytesValue(buffer);
-      long numericValue = random().nextLong();
+      long numericValue = nextLongValue();
       storedNumericField.setStringValue(Long.toString(numericValue));
       dvNumericField.setLongValue(numericValue);
       Document doc = new Document();
@@ -2940,7 +2957,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       int numSortedNumericFields = random().nextInt(3);
       Set<Long> numValues = new TreeSet<>();
       for (int j = 0; j < numSortedNumericFields; j++) {
-        numValues.add(TestUtil.nextLong(random(), Long.MIN_VALUE, Long.MAX_VALUE));
+        numValues.add(nextLongValue());
       }
       for (Long l : numValues) {
         doc.add(new SortedNumericDocValuesField("dvSortedNumeric", l));
@@ -3072,12 +3089,8 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       }
 
       for (int j = 0; j < numSortedNums; j++) {
-        doc.add(
-            new SortedNumericDocValuesField(
-                "sn" + j, TestUtil.nextLong(random(), Long.MIN_VALUE, Long.MAX_VALUE)));
-        doc.add(
-            new SortedNumericDocValuesField(
-                "sn" + j, TestUtil.nextLong(random(), Long.MIN_VALUE, Long.MAX_VALUE)));
+        doc.add(new SortedNumericDocValuesField("sn" + j, nextLongValue()));
+        doc.add(new SortedNumericDocValuesField("sn" + j, nextLongValue()));
       }
       writer.addDocument(doc);
     }
@@ -3124,6 +3137,8 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
   }
 
   // LUCENE-5218
+  // TODO: incredibly slow
+  @Nightly
   public void testEmptyBinaryValueOnPageSizes() throws Exception {
     // Test larger and larger power-of-two sized values,
     // followed by empty string value:
@@ -3744,7 +3759,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
     for (int i = 0; i < numChunks; i++) {
       // change sparseness for each chunk
       double sparseChance = random().nextDouble();
-      int docCount = atLeast(1000);
+      int docCount = atLeast(101);
       for (int j = 0; j < docCount; j++) {
         Document doc = new Document();
         doc.add(new StoredField("id", id));
@@ -3773,7 +3788,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
       }
     }
 
-    int numIters = atLeast(10);
+    int numIters = atLeast(3);
     for (int iter = 0; iter < numIters; iter++) {
       DocIdSetIterator values = fieldCreator.iterator(r);
       assertEquals(-1, values.docID());

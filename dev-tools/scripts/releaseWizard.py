@@ -34,6 +34,7 @@
 import argparse
 import copy
 import fcntl
+import functools
 import json
 import os
 import platform
@@ -48,6 +49,7 @@ import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Self, TextIO, cast, override
 
 import yaml
@@ -55,18 +57,40 @@ from consolemenu import ConsoleMenu
 from consolemenu.items import ExitItem, FunctionItem, SubmenuItem
 from holidays import country_holidays
 from ics import Calendar, Event
-from jinja2 import Environment
+from jinja2 import Environment, Undefined
 
 import scriptutil
-from scriptutil import BranchType, Version, download, run
+from scriptutil import BranchType, CommitterPgp, Version, download, run
 
-# Lucene-to-Java version mapping
-java_versions = {6: 8, 7: 8, 8: 8, 9: 11, 10: 21, 11: 23}
+# Fallback Lucene-to-Java version mapping, used if minJava cannot be read from the branch
+java_versions = {10: 21, 11: 25}
 editor = None
 
 
+class ReadableUndefined(Undefined):
+  """Custom Undefined handler that renders undefined variables as {{ varname }}
+
+  This allows users to see which variables are not yet defined when displaying
+  command templates before execution, particularly useful for persist_vars
+  that haven't been captured yet.
+  """
+
+  @override
+  def __str__(self) -> str:
+    return "{{ %s }}" % self._undefined_name
+
+  @override
+  def __getattr__(self, name: str) -> Any:
+    # Handle special Python attributes normally
+    if name[:2] == "__":
+      raise AttributeError(name)
+    # Chain undefined attribute access for nested vars like {{ todo_id.var_name }}
+    return ReadableUndefined(name="%s.%s" % (self._undefined_name, name))
+
+
 # Edit this to add other global jinja2 variables or filters
-def expand_jinja(text: str, vars: dict[str, Any] | None = None):
+def expand_jinja(text: str, vars: dict[str, Any] | None = None) -> str:
+  latest_version = Version.parse(state.get_latest_version())
   global_vars: dict[str, Any] = OrderedDict(
     {
       "script_version": state.script_version,
@@ -105,10 +129,13 @@ def expand_jinja(text: str, vars: dict[str, Any] | None = None):
       "vote_close_72h": vote_close_72h_date().strftime("%Y-%m-%d %H:00 UTC"),
       "vote_close_72h_epoch": unix_time_millis(vote_close_72h_date()),
       "vote_close_72h_holidays": vote_close_72h_holidays(),
-      "lucene_news_file": lucene_news_file,
+      "lucene_news_file": get_lucene_news_file(),
       "load_lines": load_lines,
       "set_java_home": set_java_home,
       "latest_version": state.get_latest_version(),
+      "latest_version_major": latest_version.major,
+      "latest_version_minor": latest_version.minor,
+      "latest_version_bugfix": latest_version.bugfix,
       "latest_lts_version": state.get_latest_lts_version(),
       "main_version": state.get_main_version(),
       "mirrored_versions": state.get_mirrored_versions(),
@@ -123,10 +150,10 @@ def expand_jinja(text: str, vars: dict[str, Any] | None = None):
   filled = replace_templates(text)
 
   try:
-    env = Environment(lstrip_blocks=True, keep_trailing_newline=False, trim_blocks=True)
-    env.filters["path_join"] = lambda paths: os.path.join(*(cast(list[str], paths)))
+    env = Environment(lstrip_blocks=True, keep_trailing_newline=False, trim_blocks=True, undefined=ReadableUndefined)
+    env.filters["path_join"] = lambda paths: os.path.join(*(cast("list[str]", paths)))
     env.filters["expanduser"] = lambda path: os.path.expanduser(str(path))
-    env.filters["formatdate"] = lambda date: (datetime.strftime(date, "%-d %B %Y") if date and isinstance(date, datetime) else "<date>")
+    env.filters["formatdate"] = lambda date: datetime.strftime(date, "%-d %B %Y") if date and isinstance(date, datetime) else "<date>"
     template = env.from_string(str(filled), globals=global_vars)
     filled = template.render()
   except Exception as e:
@@ -134,7 +161,7 @@ def expand_jinja(text: str, vars: dict[str, Any] | None = None):
   return filled
 
 
-def replace_templates(text: str):
+def replace_templates(text: str) -> str:
   tpl_lines: list[str] = []
   for line in text.splitlines():
     if match := re.search(r"^\(\( template=(.+?) \)\)", line):
@@ -145,11 +172,11 @@ def replace_templates(text: str):
   return "\n".join(tpl_lines)
 
 
-def getScriptVersion():
+def getScriptVersion() -> str:
   return scriptutil.find_current_version()
 
 
-def get_editor():
+def get_editor() -> str:
   global editor
   if editor is None:
     if "EDITOR" in os.environ:
@@ -165,7 +192,7 @@ def get_editor():
   return editor
 
 
-def check_prerequisites(todo: Any = None):
+def check_prerequisites(todo: "Todo | None" = None) -> bool:
   if sys.version_info < (3, 4):
     sys.exit("Script requires Python v3.4 or later")
   try:
@@ -200,11 +227,11 @@ def check_prerequisites(todo: Any = None):
 epoch = datetime.fromtimestamp(timestamp=0, tz=UTC)
 
 
-def unix_time_millis(dt: datetime):
+def unix_time_millis(dt: datetime) -> int:
   return int((dt - epoch).total_seconds() * 1000.0)
 
 
-def bootstrap_todos(todo_list: list[Any]):
+def bootstrap_todos(todo_list: list[Any]) -> list[Any]:
   # Establish links from commands to to_do for finding todo vars
   for tg in todo_list:
     if dry_run:
@@ -226,7 +253,7 @@ def bootstrap_todos(todo_list: list[Any]):
   return todo_list
 
 
-def maybe_remove_rc_from_svn():
+def maybe_remove_rc_from_svn() -> None:
   todo = state.get_todo_by_id("import_svn")
   if todo and todo.is_done():
     print("import_svn done")
@@ -252,7 +279,7 @@ class SecretYamlObject(yaml.YAMLObject):
 
   @classmethod
   @override
-  def to_yaml(cls: type[Self], dumper: yaml.Dumper, data: Any):
+  def to_yaml(cls: type[Self], dumper: yaml.Dumper, data: Any) -> yaml.MappingNode:
     print("Dumping object %s" % type(data))
 
     new_data = copy.deepcopy(data)
@@ -262,17 +289,49 @@ class SecretYamlObject(yaml.YAMLObject):
     for item in data.__dict__:
       if item in new_data.__dict__ and new_data.__dict__[item] is None:
         del new_data.__dict__[item]
-    return dumper.represent_yaml_object(cls.yaml_tag, new_data, cls, flow_style=cls.yaml_flow_style)  # TODO: fix me # pyright: ignore[reportUnknownMemberType]
+    return dumper.represent_yaml_object(cls.yaml_tag, new_data, cls, flow_style=cls.yaml_flow_style)
 
 
-def str_presenter(dumper: yaml.Dumper, data: str):
+def str_presenter(dumper: yaml.Dumper, data: str) -> yaml.ScalarNode:
   if len(data.split("\n")) > 1:  # check for multiline string
-    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")  # TODO: fix me # pyright: ignore[reportUnknownMemberType]
-  return dumper.represent_scalar("tag:yaml.org,2002:str", data)  # TODO: fix me # pyright: ignore[reportUnknownMemberType]
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+  return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+
+
+_min_java_cache: dict[str, int] = {}
+
+
+def get_min_java_for_branch(branch: str) -> int | None:
+  """Reads minJava from gradle/libs.versions.toml on the given branch of the Lucene repo.
+  Successful lookups are cached per branch; failures (e.g. a branch not pushed yet) are not,
+  so a newly created branch is picked up without restarting the wizard.
+  """
+  if branch in _min_java_cache:
+    return _min_java_cache[branch]
+  url = "https://raw.githubusercontent.com/apache/lucene/%s/gradle/libs.versions.toml" % branch
+  try:
+    with urllib.request.urlopen(url, timeout=10) as response:
+      match = re.search(r'^minJava\s*=\s*"(\d+)"', response.read().decode("utf-8"), re.MULTILINE)
+  except Exception as e:
+    print("WARNING: Could not determine minimum Java for branch %s (%s), using built-in table" % (branch, e))
+    return None
+  if match is None:
+    return None
+  _min_java_cache[branch] = int(match.group(1))
+  return _min_java_cache[branch]
+
+
+@functools.cache
+def list_dist_release_versions() -> list[str]:
+  """Versions in the dist release directory, which is where old versions get deleted from.
+  Cached since this is called on every template render and `svn ls` is slow.
+  """
+  listing = run("svn ls https://dist.apache.org/repos/dist/release/lucene/java/")
+  return [x.rstrip("/") for x in listing.splitlines() if re.fullmatch(r"\d+\.\d+\.\d+/", x.strip())]
 
 
 class ReleaseState:
-  def __init__(self, config_path: str, release_version: str, script_version: str):
+  def __init__(self, config_path: str, release_version: str, script_version: str) -> None:
     self.script_version = script_version
     self.config_path = config_path
     self.todo_groups: list[TodoGroup] = []
@@ -286,11 +345,11 @@ class ReleaseState:
     try:
       self.script_branch_type = scriptutil.find_branch_type()
     except Exception:
-      print("WARNING: This script shold (ideally) run from the release branch, not a feature branch (%s)" % self.script_branch)
+      print("WARNING: This script should (ideally) run from the release branch, not a feature branch (%s)" % self.script_branch)
       self.script_branch_type = "feature"
     self.set_release_version(release_version)
 
-  def set_release_version(self, version: str):
+  def set_release_version(self, version: str) -> None:
     self.validate_release_version(self.script_branch_type, self.script_branch, version)
     self.release_version = version
     v = Version.parse(version)
@@ -305,32 +364,32 @@ class ReleaseState:
     else:
       self.release_type = "bugfix"
 
-  def is_released(self):
+  def is_released(self) -> bool:
     todo = self.get_todo_by_id("announce_lucene")
     assert todo
     return todo.is_done()
 
-  def get_gpg_key(self):
+  def get_gpg_key(self) -> str | None:
     gpg_task = self.get_todo_by_id("gpg")
     assert gpg_task
     if gpg_task.is_done():
       return gpg_task.get_state()["gpg_key"]
     return None
 
-  def get_release_date(self):
+  def get_release_date(self) -> datetime | None:
     publish_task = self.get_todo_by_id("publish_maven")
     assert publish_task
     if publish_task.is_done():
       return unix_to_datetime(publish_task.get_state()["done_date"])
     return None
 
-  def get_release_date_iso(self):
+  def get_release_date_iso(self) -> str:
     release_date = self.get_release_date()
     if release_date is None:
       return "yyyy-mm-dd"
     return release_date.isoformat()[:10]
 
-  def get_latest_version(self):
+  def get_latest_version(self) -> str:
     if self.latest_version is None:
       versions = self.get_mirrored_versions()
       latest = versions[0]
@@ -342,45 +401,47 @@ class ReleaseState:
     assert state.latest_version
     return state.latest_version
 
-  def get_mirrored_versions(self):
+  def get_mirrored_versions(self) -> list[str]:
     if state.mirrored_versions is None:
-      releases_str = load("https://projects.apache.org/json/foundation/releases.json", "utf-8")
-      releases: dict[str, str] = json.loads(releases_str)["lucene"]
-      state.mirrored_versions = [r for r in list(map(lambda y: y[7:], filter(lambda x: x.startswith("lucene-"), list(releases.keys()))))]
+      state.mirrored_versions = list(list_dist_release_versions())
     return state.mirrored_versions
 
-  def get_mirrored_versions_to_delete(self):
-    versions = self.get_mirrored_versions()
+  def get_mirrored_versions_to_delete(self) -> list[str]:
+    versions = list_dist_release_versions()
     to_keep = versions
     if state.release_type == "major":
       to_keep = [self.release_version, self.get_latest_version()]
+    lts = self.get_latest_lts_version()
     if state.release_type == "minor":
-      to_keep = [self.release_version, self.get_latest_lts_version()]
+      to_keep = [self.release_version] + ([lts] if lts else [])
     if state.release_type == "bugfix":
       if Version.parse(state.release_version).major == Version.parse(state.get_latest_version()).major:
-        to_keep = [self.release_version, self.get_latest_lts_version()]
-      elif Version.parse(state.release_version).major == Version.parse(state.get_latest_lts_version()).major:
+        to_keep = [self.release_version] + ([lts] if lts else [])
+      elif lts and Version.parse(state.release_version).major == Version.parse(lts).major:
         to_keep = [self.get_latest_version(), self.release_version]
       else:
         raise Exception("Release version %s must have same major version as current minor or lts release")
     return [ver for ver in versions if ver not in to_keep]
 
-  def get_main_version(self):
+  def get_main_version(self) -> str:
     v = Version.parse(self.get_latest_version())
     return "%s.%s.%s" % (v.major + 1, 0, 0)
 
-  def get_latest_lts_version(self):
+  def get_latest_lts_version(self) -> str | None:
     versions = self.get_mirrored_versions()
     latest = self.get_latest_version()
     lts_prefix = "%s." % (Version.parse(latest).major - 1)
     lts_versions = list(filter(lambda x: x.startswith(lts_prefix), versions))
+    if not lts_versions:
+      # No release of the previous major version is mirrored (anymore)
+      return None
     latest_lts = lts_versions[0]
     for ver in lts_versions:
       if Version.parse(ver).gt(Version.parse(latest_lts)):
         latest_lts = ver
     return latest_lts
 
-  def validate_release_version(self, branch_type: BranchType | str, branch: str, release_version: str):
+  def validate_release_version(self, branch_type: BranchType | str, branch: str, release_version: str) -> None:
     ver = Version.parse(release_version)
     # print("release_version=%s, ver=%s" % (release_version, ver))
     if branch_type == BranchType.release:
@@ -391,8 +452,9 @@ class ReleaseState:
     elif branch_type == BranchType.stable:
       if not branch.startswith("branch_") and branch.endswith("x"):
         sys.exit("Incompatible branch and branch_type")
-      if not ver.is_minor_release():
-        sys.exit("You can only release minor releases from an existing stable branch")
+      # A major release is allowed here when the stable branch was cut before the .0.0 release
+      if not (ver.is_minor_release() or ver.is_major_release()):
+        sys.exit("You can only release minor or major releases from an existing stable branch")
     elif branch_type == BranchType.unstable:
       if not branch == "main":
         sys.exit("Incompatible branch and branch_type")
@@ -401,17 +463,17 @@ class ReleaseState:
     if not getScriptVersion() == release_version:
       print("WARNING: Expected release version %s when on branch %s, but got %s" % (getScriptVersion(), branch, release_version))
 
-  def get_base_branch_name(self):
+  def get_base_branch_name(self) -> str:
     v = Version.parse(self.release_version)
-    if v.is_major_release():
+    if v.is_major_release() and self.script_branch_type != BranchType.stable:
       return "main"
-    if v.is_minor_release():
+    if v.is_major_release() or v.is_minor_release():
       return self.get_stable_branch_name()
     if v.major == Version.parse(self.get_latest_version()).major:
       return self.get_minor_branch_name()
     return self.release_branch
 
-  def clear_rc(self):
+  def clear_rc(self) -> None:
     if ask_yes_no("Are you sure? This will clear and restart RC%s" % self.rc_number):
       maybe_remove_rc_from_svn()
       for g in list(filter(lambda x: x.in_rc_loop(), self.todo_groups)):
@@ -425,7 +487,7 @@ class ReleaseState:
         print("WARN: Failed to clear %s, please do it manually with higher privileges" % self.get_rc_folder())
       self.save()
 
-  def new_rc(self):
+  def new_rc(self) -> None:
     if ask_yes_no("Are you sure? This will abort current RC"):
       maybe_remove_rc_from_svn()
       dict = {}
@@ -438,7 +500,7 @@ class ReleaseState:
       self.rc_number += 1
       self.save()
 
-  def to_dict(self):
+  def to_dict(self) -> dict[str, Any]:
     tmp_todos = {}
     for todo_id in self.todos:
       t = self.todos[todo_id]
@@ -456,7 +518,7 @@ class ReleaseState:
       dictionary["latest_version"] = self.latest_version
     return dictionary
 
-  def restore_from_dict(self, dictionary: dict[str, Any]):
+  def restore_from_dict(self, dictionary: dict[str, Any]) -> None:
     self.script_version = dictionary["script_version"]
     assert dictionary["release_version"] == self.release_version
     if "start_date" in dictionary:
@@ -473,7 +535,7 @@ class ReleaseState:
       else:
         print("Warning: Could not restore state for %s, Todo definition not found" % todo_id)
 
-  def load(self):
+  def load(self) -> None:
     if os.path.exists(os.path.join(self.config_path, self.release_version, "state.yaml")):
       state_file = os.path.join(self.config_path, self.release_version, "state.yaml")
       with open(state_file) as fp:
@@ -484,16 +546,16 @@ class ReleaseState:
         except Exception as e:
           print("Failed to load state from %s: %s" % (state_file, e))
 
-  def save(self):
+  def save(self) -> None:
     print("Saving")
     if not os.path.exists(os.path.join(self.config_path, self.release_version)):
       print("Creating folder %s" % os.path.join(self.config_path, self.release_version))
-      os.makedirs(os.path.join(self.config_path, self.release_version))
+      Path(os.path.join(self.config_path, self.release_version)).mkdir(parents=True)
 
     with open(os.path.join(self.config_path, self.release_version, "state.yaml"), "w") as fp:
       yaml.dump(self.to_dict(), fp, sort_keys=False, default_flow_style=False)
 
-  def clear(self):
+  def clear(self) -> None:
     self.previous_rcs = {}
     self.rc_number = 1
     for t_id in self.todos:
@@ -501,72 +563,74 @@ class ReleaseState:
       t.state = {}
     self.save()
 
-  def get_rc_number(self):
+  def get_rc_number(self) -> int:
     return self.rc_number
 
-  def get_current_git_rev(self):
+  def get_current_git_rev(self) -> str:
     try:
       return run("git rev-parse HEAD", cwd=self.get_git_checkout_folder()).strip()
     except Exception:
       return "<git-rev>"
 
-  def get_group_by_id(self, id: str):
+  def get_group_by_id(self, id: str) -> "TodoGroup | None":
     lst: list[TodoGroup] = list(filter(lambda x: x.id == id, self.todo_groups))
     if len(lst) == 1:
       return lst[0]
     return None
 
-  def get_todo_by_id(self, id: str):
+  def get_todo_by_id(self, id: str) -> "Todo | None":
     lst: list[Todo] = list(filter(lambda x: x.id == id, self.todos.values()))
     if len(lst) == 1:
       return lst[0]
     return None
 
-  def get_todo_state_by_id(self, id: str):
+  def get_todo_state_by_id(self, id: str) -> dict[Any, Any]:
     lst: list[Todo] = list(filter(lambda x: x.id == id, self.todos.values()))
     if len(lst) == 1:
       return lst[0].state
-    return cast(dict[Any, Any], {})
+    return {}
 
-  def get_release_folder(self):
+  def get_release_folder(self) -> str:
     folder = os.path.join(self.config_path, self.release_version)
     if not os.path.exists(folder):
       print("Creating folder %s" % folder)
-      os.makedirs(folder)
+      Path(folder).mkdir(parents=True)
     return folder
 
-  def get_rc_folder(self):
+  def get_rc_folder(self) -> str:
     folder = os.path.join(self.get_release_folder(), "RC%d" % self.rc_number)
     if not os.path.exists(folder):
       print("Creating folder %s" % folder)
-      os.makedirs(folder)
+      Path(folder).mkdir(parents=True)
     return folder
 
-  def get_dist_folder(self):
+  def get_dist_folder(self) -> str:
     folder = os.path.join(self.get_rc_folder(), "dist")
     return folder
 
-  def get_git_checkout_folder(self):
+  def get_git_checkout_folder(self) -> str:
     folder = os.path.join(self.get_release_folder(), "lucene")
     return folder
 
-  def get_website_git_folder(self):
+  def get_website_git_folder(self) -> str:
     folder = os.path.join(self.get_release_folder(), "lucene-site")
     return folder
 
-  def get_minor_branch_name(self):
+  def get_minor_branch_name(self) -> str:
     latest = state.get_latest_version()
     v = Version.parse(latest)
     return "branch_%s_%s" % (v.major, v.minor)
 
-  def get_stable_branch_name(self):
+  def get_stable_branch_name(self) -> str:
     if self.release_type == "major":
+      if self.script_branch_type == BranchType.stable:
+        return "branch_%sx" % self.release_version_major
       v = Version.parse(self.get_main_version())
     else:
       v = Version.parse(self.get_latest_version())
     return "branch_%sx" % v.major
 
-  def get_next_version(self):
+  def get_next_version(self) -> str | None:
     if self.release_type == "major":
       return "%s.0.0" % (self.release_version_major + 1)
     if self.release_type == "minor":
@@ -575,32 +639,45 @@ class ReleaseState:
       return "%s.%s.%s" % (self.release_version_major, self.release_version_minor, self.release_version_bugfix + 1)
     return None
 
-  def get_java_home(self):
-    return self.get_java_home_for_version(self.release_version)
+  def get_java_home(self) -> str:
+    return self.get_java_home_for_branch(self.get_base_branch_name())
 
-  def get_java_home_for_version(self, version: str):
-    v = Version.parse(version)
-    java_ver = java_versions[v.major]
+  def get_fallback_java_for_branch(self, branch: str) -> int:
+    if branch == "main":
+      major = Version.parse(self.get_latest_version()).major + 1
+    else:
+      match = re.fullmatch(r"branch_(\d+)(?:x|_\d+)", branch)
+      if match is None:
+        raise Exception("Cannot determine Lucene major version from branch %s" % branch)
+      major = int(match.group(1))
+    if major not in java_versions:
+      raise Exception("No Java version known for Lucene %s.x, add it to java_versions in releaseWizard.py" % major)
+    return java_versions[major]
+
+  def get_java_home_for_branch(self, branch: str) -> str:
+    java_ver = get_min_java_for_branch(branch)
+    if java_ver is None:
+      java_ver = self.get_fallback_java_for_branch(branch)
     java_home_var = "JAVA%s_HOME" % java_ver
     if java_home_var in os.environ:
       return os.environ[java_home_var]
     raise Exception("Script needs environment variable %s" % java_home_var)
 
-  def get_java_cmd_for_version(self, version: str):
-    return os.path.join(self.get_java_home_for_version(version), "bin", "java")
+  def get_java_cmd_for_branch(self, branch: str) -> str:
+    return os.path.join(self.get_java_home_for_branch(branch), "bin", "java")
 
-  def get_java_cmd(self):
+  def get_java_cmd(self) -> str:
     return os.path.join(self.get_java_home(), "bin", "java")
 
-  def get_todo_states(self):
-    states: dict[str, dict[Any, Any]] = {}
+  def get_todo_states(self) -> dict[str, dict[Any, Any]]:
+    states = {}
     if self.todos:
       for todo_id in self.todos:
         t = self.todos[todo_id]
         states[todo_id] = copy.deepcopy(t.state)
     return states
 
-  def init_todos(self, groups: list[Any]):
+  def init_todos(self, groups: list[Any]) -> None:
     self.todo_groups = groups
     self.todos = {}
     for g in self.todo_groups:
@@ -612,7 +689,7 @@ class TodoGroup(SecretYamlObject):
   yaml_tag = "!TodoGroup"
   hidden_fields = []
 
-  def __init__(self, id: str, title: str, description: str, todos: list[Any], is_in_rc_loop: bool | None = None, depends: str | list[str] | None = None):
+  def __init__(self, id: str, title: str, description: str, todos: "list[Todo]", is_in_rc_loop: bool | None = None, depends: str | list[str] | None = None) -> None:
     self.id = id
     self.title = title
     self.description = description
@@ -622,30 +699,30 @@ class TodoGroup(SecretYamlObject):
 
   @classmethod
   @override
-  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode):
+  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode) -> "TodoGroup":
     fields = loader.construct_mapping(node, deep=True)
-    return TodoGroup(**cast(dict[str, Any], fields))
+    return TodoGroup(**cast("dict[str, Any]", fields))
 
-  def num_done(self):
+  def num_done(self) -> int:
     return sum(1 for x in self.todos if x.is_done() > 0)
 
-  def num_applies(self):
+  def num_applies(self) -> int:
     count = sum(1 for x in self.todos if x.applies(state.release_type))
     # print("num_applies=%s" % count)
     return count
 
-  def is_done(self):
+  def is_done(self) -> bool:
     # print("Done=%s, applies=%s" % (self.num_done(), self.num_applies()))
     return self.num_done() >= self.num_applies()
 
-  def get_title(self):
+  def get_title(self) -> str:
     # print("get_title: %s" % self.is_done())
     prefix = ""
     if self.is_done():
       prefix = "✓ "
     return "%s%s (%d/%d)" % (prefix, self.title, self.num_done(), self.num_applies())
 
-  def get_submenu(self):
+  def get_submenu(self) -> ConsoleMenu:
     menu = ConsoleMenu(title=self.title, subtitle=self.get_subtitle, prologue_text=self.get_description(), clear_screen=False)
     menu.exit_item = CustomExitItem("Return")
     for todo in self.get_todos():
@@ -653,17 +730,17 @@ class TodoGroup(SecretYamlObject):
         menu.append_item(todo.get_menu_item())
     return menu
 
-  def get_menu_item(self):
+  def get_menu_item(self) -> SubmenuItem:
     item = SubmenuItem(self.get_title, self.get_submenu())
     return item
 
-  def get_todos(self):
+  def get_todos(self) -> "list[Todo]":
     return self.todos
 
-  def in_rc_loop(self):
+  def in_rc_loop(self) -> bool:
     return self.is_in_rc_loop is True
 
-  def get_description(self):
+  def get_description(self) -> str | None:
     desc = self.description
     if desc:
       return expand_jinja(desc)
@@ -695,14 +772,14 @@ class Todo(SecretYamlObject):
     done: bool | None = None,
     types: list[str] | str | None = None,
     links: list[str] | None = None,
-    commands: Any = None,
-    user_input: Any = None,
+    commands: "Commands | None" = None,
+    user_input: "UserInput | None" = None,
     depends: str | list[str] | None = None,
     vars: dict[str, Any] | None = None,
     asciidoc: str | None = None,
     persist_vars: dict[str, str] | None = None,
     function: str | None = None,
-  ):
+  ) -> None:
     self.id = id
     self.title = title
     self.description = description
@@ -731,11 +808,11 @@ class Todo(SecretYamlObject):
 
   @classmethod
   @override
-  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode):
+  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode) -> "Todo":
     fields = loader.construct_mapping(node, deep=True)
-    return Todo(**cast(dict[str, Any], fields))
+    return Todo(**cast("dict[str, Any]", fields))
 
-  def get_vars(self):
+  def get_vars(self) -> dict[str, str]:
     myvars: dict[str, str] = {}
     if self.vars:
       for k in self.vars:
@@ -746,7 +823,7 @@ class Todo(SecretYamlObject):
           myvars[k] = expand_jinja(val, vars=myvars)
     return myvars
 
-  def set_done(self, is_done: bool | None):
+  def set_done(self, is_done: bool | None) -> None:
     if is_done:
       self.state["done_date"] = unix_time_millis(datetime.now(tz=UTC))
       if self.persist_vars:
@@ -756,21 +833,21 @@ class Todo(SecretYamlObject):
       self.state.clear()
     self.state["done"] = is_done
 
-  def applies(self, type: str):
+  def applies(self, type: str) -> bool:
     if self.types:
       return type in self.types
     return True
 
-  def is_done(self):
+  def is_done(self) -> bool:
     return "done" in self.state and self.state["done"] is True
 
-  def get_title(self):
+  def get_title(self) -> str:
     prefix = ""
     if self.is_done():
       prefix = "✓ "
     return expand_jinja("%s%s" % (prefix, self.title), self.get_vars_and_state())
 
-  def display_and_confirm(self):
+  def display_and_confirm(self) -> None:
     try:
       if self.depends:
         for dep in ensure_list(self.depends):
@@ -826,48 +903,48 @@ class Todo(SecretYamlObject):
     except Exception as e:
       print("ERROR while executing todo %s (%s)" % (self.get_title(), e))
 
-  def get_menu_item(self):
-    return FunctionItem(self.get_title(), self.display_and_confirm)
+  def get_menu_item(self) -> FunctionItem:
+    return FunctionItem(self.get_title, self.display_and_confirm)
 
-  def clone(self):
+  def clone(self) -> "Todo":
     clone = Todo(self.id, self.title, description=self.description)
     clone.state = copy.deepcopy(self.state)
     return clone
 
-  def clear(self):
+  def clear(self) -> None:
     self.state.clear()
     self.set_done(False)
 
-  def get_state(self):
+  def get_state(self) -> dict[Any, Any]:
     return self.state
 
-  def get_description(self):
+  def get_description(self) -> str | None:
     desc = self.description
     if desc:
       return expand_jinja(desc, vars=self.get_vars_and_state())
     return None
 
-  def get_post_description(self):
+  def get_post_description(self) -> str | None:
     if self.post_description:
       return expand_jinja(self.post_description, vars=self.get_vars_and_state())
     return None
 
-  def get_commands(self):
+  def get_commands(self) -> "Commands | None":
     cmds = self.commands
     return cmds
 
-  def get_asciidoc(self):
+  def get_asciidoc(self) -> str | None:
     if self.asciidoc:
       return expand_jinja(self.asciidoc, vars=self.get_vars_and_state())
     return None
 
-  def get_vars_and_state(self):
+  def get_vars_and_state(self) -> dict[str, str]:
     d = self.get_vars().copy()
     d.update(self.get_state())
     return d
 
 
-def get_release_version():
+def get_release_version() -> str:
   v = str(input("Which version are you releasing? (x.y.z) "))
   try:
     version = Version.parse(v)
@@ -878,30 +955,33 @@ def get_release_version():
   return str(version)
 
 
-def get_subtitle():
+def get_subtitle() -> str:
   applying_groups = list(filter(lambda x: x.num_applies() > 0, state.todo_groups))
   done_groups = sum(1 for x in applying_groups if x.is_done())
   return "Please complete the below checklist (Complete: %s/%s)" % (done_groups, len(applying_groups))
 
 
-def get_todo_menuitem_title():
+def get_todo_menuitem_title() -> str:
   return "Go to checklist (RC%d)" % (state.rc_number)
 
 
-def get_releasing_text():
+def get_releasing_text() -> str:
   return "Releasing Lucene %s RC%d" % (state.release_version, state.rc_number)
 
 
-def get_start_new_rc_menu_title():
+def get_start_new_rc_menu_title() -> str:
   return "Abort RC%d and start a new RC%d" % (state.rc_number, state.rc_number + 1)
 
 
-def start_new_rc():
+def start_new_rc() -> None:
   state.new_rc()
   print("Started RC%d" % state.rc_number)
 
 
-def reset_state():
+state: ReleaseState
+
+
+def reset_state() -> None:
   global state
   if ask_yes_no("Are you sure? This will erase all current progress"):
     maybe_remove_rc_from_svn()
@@ -909,24 +989,24 @@ def reset_state():
     state.clear()
 
 
-def template(name: str, vars: dict[str, Any] | None = None):
+def template(name: str, vars: dict[str, Any] | None = None) -> str:
   return expand_jinja(templates[name], vars=vars)
 
 
-def help():
+def help() -> None:
   print(template("help"))
   pause()
 
 
-def ensure_list(o: Any):
+def ensure_list(o: Any) -> list[Any]:
   if o is None:
-    return cast(list[Any], [])
+    return []
   if not isinstance(o, list):
     return [o]
-  return cast(list[Any], o)
+  return cast("list[Any]", o)
 
 
-def open_file(filename: str):
+def open_file(filename: str) -> None:
   print("Opening file %s" % filename)
   if platform.system().startswith("Win"):
     run("start %s" % filename)
@@ -934,15 +1014,15 @@ def open_file(filename: str):
     run("open %s" % filename)
 
 
-def expand_multiline(cmd_txt: str, indent: int = 0):
+def expand_multiline(cmd_txt: str, indent: int = 0) -> str:
   return re.sub(r"  +", " %s\n    %s" % (Commands.cmd_continuation_char, " " * indent), cmd_txt)
 
 
-def unix_to_datetime(unix_stamp: int):
+def unix_to_datetime(unix_stamp: int) -> datetime:
   return datetime.fromtimestamp(timestamp=unix_stamp / 1000, tz=UTC)
 
 
-def generate_asciidoc():
+def generate_asciidoc() -> None:
   base_filename = os.path.join(state.get_release_folder(), "lucene_release_%s" % (state.release_version.replace(r"\.", "_")))
 
   filename_adoc = "%s.adoc" % base_filename
@@ -1004,15 +1084,13 @@ def generate_asciidoc():
         fh.write(abbreviate_homedir("cd %s\n" % cmds.get_root_folder()))
         cmds2: list[Command] = ensure_list(cmds.commands)
         for c in cmds2:
-          for line in c.display_cmd():
-            fh.write("%s\n" % line)
+          fh.writelines("%s\n" % line for line in c.display_cmd())
         fh.write("----\n\n")
       if todo.post_description and not todo.get_asciidoc():
         fh.write("\n%s\n\n" % todo.get_post_description())
       if todo.links:
         fh.write("Links:\n\n")
-        for link in todo.links:
-          fh.write("* %s\n" % expand_jinja(link))
+        fh.writelines("* %s\n" % expand_jinja(link) for link in todo.links)
         fh.write("\n")
 
   fh.close()
@@ -1026,16 +1104,16 @@ def generate_asciidoc():
   pause()
 
 
-def load_rc():
+def load_rc() -> dict[str, Any]:
   lucenerc = os.path.expanduser("~/.lucenerc")
   try:
     with open(lucenerc) as fp:
-      return cast(dict[str, Any], json.load(fp))
+      return cast("dict[str, Any]", json.load(fp))
   except Exception:
-    return cast(dict[str, Any], {})
+    return {}
 
 
-def store_rc(release_root: str, release_version: str | None = None):
+def store_rc(release_root: str, release_version: str | None = None) -> None:
   lucenerc = os.path.expanduser("~/.lucenerc")
   dict = {}
   dict["root"] = release_root
@@ -1045,7 +1123,7 @@ def store_rc(release_root: str, release_version: str | None = None):
     json.dump(dict, fp, indent=2)
 
 
-def release_other_version():
+def release_other_version() -> None:
   if not state.is_released():
     maybe_remove_rc_from_svn()
   store_rc(state.config_path, None)
@@ -1053,28 +1131,28 @@ def release_other_version():
   sys.exit(0)
 
 
-def file_to_string(filename: str):
+def file_to_string(filename: str) -> str:
   with open(filename, encoding="utf8") as f:
     return f.read().strip()
 
 
-def download_keys():
-  download("KEYS", "https://archive.apache.org/dist/lucene/KEYS", state.config_path)
+def download_keys() -> None:
+  download("KEYS", "https://downloads.apache.org/lucene/KEYS", state.config_path)
 
 
-def keys_downloaded():
+def keys_downloaded() -> bool:
   return os.path.exists(os.path.join(state.config_path, "KEYS"))
 
 
-def dump_yaml():
+def dump_yaml() -> None:
   file = open(os.path.join(script_path, "releaseWizard.yaml"), "w")
   yaml.add_representer(str, str_presenter)
-  yaml.Dumper.ignore_aliases = lambda self, data: True  # TODO: fix me # pyright: ignore[reportUnknownLambdaType]
+  yaml.Dumper.ignore_aliases = lambda self, data: True
   dump_obj: dict[str, Any] = {"templates": templates, "groups": state.todo_groups}
   yaml.dump(dump_obj, width=180, stream=file, sort_keys=False, default_flow_style=False)
 
 
-def parse_config():
+def parse_config() -> argparse.Namespace:
   description = "Script to guide a RM through the whole release process"
   parser = argparse.ArgumentParser(description=description, epilog="Go push that release!", formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--dry-run", dest="dry", action="store_true", default=False, help="Do not execute any commands, but echo them instead. Display extra debug info")
@@ -1084,7 +1162,7 @@ def parse_config():
   return config
 
 
-def load(urlString: str, encoding: str = "utf-8"):
+def load(urlString: str, encoding: str = "utf-8") -> str:
   try:
     content = urllib.request.urlopen(urlString).read().decode(encoding)
   except Exception as e:
@@ -1093,26 +1171,22 @@ def load(urlString: str, encoding: str = "utf-8"):
   return content
 
 
-def configure_pgp(gpg_todo: Todo):
+def configure_pgp(gpg_todo: Todo) -> bool:
   print("Based on your Apache ID we'll lookup your key online\nand through this complete the 'gpg' prerequisite task.\n")
   gpg_state = gpg_todo.get_state()
   id = str(input("Please enter your Apache id: (ENTER=skip) "))
   if id.strip() == "":
     return False
-  key_url = "https://home.apache.org/keys/committer/%s.asc" % id.strip()
-  committer_key = load(key_url)
-  lines = committer_key.splitlines()
-  keyid_linenum = None
-  for idx, line in enumerate(lines):
-    if line == "ASF ID: %s" % id:
-      keyid_linenum = idx + 1
-      break
-  if keyid_linenum:
-    keyid_line = lines[keyid_linenum]
-    assert keyid_line.startswith("LDAP PGP key: ")
-    gpg_fingerprint = keyid_line[14:].replace(" ", "")
-    gpg_id = gpg_fingerprint[-8:]
-    print("Found gpg key id %s on file at Apache (%s)" % (gpg_id, key_url))
+  gpg_fingerprint = ""
+  gpg_id = None
+  try:
+    committer_pgp = CommitterPgp(id.strip())
+    gpg_id = committer_pgp.get_short_fingerprint()
+    gpg_fingerprint = committer_pgp.get_fingerprint() or ""
+  except Exception as e:
+    print("Failed to look up your key: %s" % e)
+  if gpg_id is not None:
+    print("Found gpg key id %s on file at Apache" % gpg_id)
   else:
     print(
       textwrap.dedent("""\
@@ -1238,7 +1312,7 @@ def configure_pgp(gpg_todo: Todo):
   return True
 
 
-def pause(fun: Callable[[], None] | None = None):
+def pause(fun: Callable[[], None] | None = None) -> None:
   if fun:
     fun()
   input("\nPress ENTER to continue...")
@@ -1246,15 +1320,18 @@ def pause(fun: Callable[[], None] | None = None):
 
 class CustomExitItem(ExitItem):
   @override
-  def show(self, index: int, available_width: int | None = None):
+  def show(self, index: int, available_width: int | None = None) -> Any:
     return super(CustomExitItem, self).show(index)
 
   @override
-  def get_return(self):
+  def get_return(self) -> str:
     return ""
 
 
-def main():
+templates: Any
+
+
+def main() -> None:
   global state
   global dry_run
   global templates
@@ -1282,11 +1359,11 @@ def main():
       if root.startswith("~/"):
         release_root = os.path.expanduser(root)
       else:
-        release_root = os.path.abspath(root)
+        release_root = str(Path(root).resolve())
     if not os.path.exists(release_root):
       try:
         print("Creating release root %s" % release_root)
-        os.makedirs(release_root)
+        Path(release_root).mkdir(parents=True)
       except Exception as e:
         sys.exit("Error while creating %s: %s" % (release_root, e))
     release_version = get_release_version()
@@ -1305,7 +1382,7 @@ def main():
     y = yaml.load(open(os.path.join(script_path, "releaseWizard.yaml")), Loader=yaml.Loader)
     templates = y.get("templates")
     todo_list = y.get("groups")
-    state = ReleaseState(release_root, release_version, getScriptVersion())
+    state = ReleaseState(str(release_root), release_version, getScriptVersion())
     state.init_todos(bootstrap_todos(todo_list))
     state.load()
   except Exception as e:
@@ -1313,12 +1390,9 @@ def main():
 
   state.save()
 
-  # Smoketester requires JAVA11_HOME to point to Java11
+  # Smoketester requires JAVA_HOME to point to the minimum Java required to build the project.
   os.environ["JAVA_HOME"] = state.get_java_home()
   os.environ["JAVACMD"] = state.get_java_cmd()
-
-  global lucene_news_file
-  lucene_news_file = os.path.join(state.get_website_git_folder(), "content", "core", "core_news", "%s-%s-available.md" % (state.get_release_date_iso(), state.release_version.replace(".", "-")))
 
   main_menu = ConsoleMenu(
     title="Lucene ReleaseWizard",
@@ -1339,7 +1413,7 @@ def main():
       todo_menu.append_item(menu_item)
 
   main_menu.append_item(SubmenuItem(get_todo_menuitem_title, todo_menu, menu=main_menu))
-  main_menu.append_item(FunctionItem(get_start_new_rc_menu_title(), start_new_rc))
+  main_menu.append_item(FunctionItem(get_start_new_rc_menu_title, start_new_rc))
   main_menu.append_item(FunctionItem("Clear and restart current RC", state.clear_rc))
   main_menu.append_item(FunctionItem("Clear all state, restart the %s release" % state.release_version, reset_state))
   main_menu.append_item(FunctionItem("Start release for a different version", release_other_version))
@@ -1351,7 +1425,7 @@ def main():
 
 
 sys.path.append(os.path.dirname(__file__))
-current_git_root = os.path.abspath(os.path.join(os.path.abspath(os.path.dirname(__file__)), os.path.pardir, os.path.pardir))
+current_git_root: str = str(Path(os.path.join(Path(os.path.dirname(__file__)).resolve(), os.path.pardir, os.path.pardir)).resolve())
 
 dry_run = False
 
@@ -1360,11 +1434,11 @@ script_path = os.path.dirname(os.path.realpath(__file__))
 os.chdir(script_path)
 
 
-def git_checkout_folder():
+def git_checkout_folder() -> str:
   return state.get_git_checkout_folder()
 
 
-def tail_file(file: str, lines: int):
+def tail_file(file: str, lines: int) -> None:
   bufsize = 8192
   fsize = os.stat(file).st_size
   with open(file) as f:
@@ -1384,22 +1458,31 @@ def tail_file(file: str, lines: int):
         break
 
 
-def run_with_log_tail(command: str | list[str], cwd: str | None, logfile: str | None = None, tail_lines: int = 10, tee: bool | None = False, live: bool | None = False, shell: bool | None = None):
+def run_with_log_tail(
+  command: str | list[str],
+  cwd: str | None,
+  logfile: str | None = None,
+  tail_lines: int = 10,
+  tee: bool | None = False,
+  live: bool | None = False,
+  shell: bool | None = None,
+  capture_output: bool = False,
+) -> tuple[int | None, str | None]:
   fh = sys.stdout
   if logfile:
     logdir = os.path.dirname(logfile)
     if not os.path.exists(logdir):
-      os.makedirs(logdir)
+      Path(logdir).mkdir(parents=True)
     fh = open(logfile, "w")
-  rc = run_follow(command, cwd, fh=fh, tee=tee, live=live, shell=shell)
+  rc, captured_output = run_follow(command, cwd, fh=fh, tee=tee, live=live, shell=shell, capture_output=capture_output)
   if logfile:
     fh.close()
     if not tee and tail_lines and tail_lines > 0:
       tail_file(logfile, tail_lines)
-  return rc
+  return rc, captured_output
 
 
-def ask_yes_no(text: str):
+def ask_yes_no(text: str) -> bool:
   answer = None
   while answer not in ["y", "n"]:
     answer = str(input("\nQ: %s (y/n): " % text))
@@ -1407,16 +1490,16 @@ def ask_yes_no(text: str):
   return answer == "y"
 
 
-def abbreviate_line(line: str, width: int):
+def abbreviate_line(line: str, width: int) -> str:
   line = line.rstrip()
   if len(line) > width:
-    line = "%s.....%s" % (line[: (width / 2 - 5)], line[-(width / 2) :])
+    line = "%s.....%s" % (line[: (width / 2 - 5)], line[-(width / 2) :])  # ty:ignore[invalid-argument-type]
   else:
     line = "%s%s" % (line, " " * (width - len(line) + 2))
   return line
 
 
-def print_line_cr(line: str, linenum: int, stdout: bool = True, tee: bool | None = False):
+def print_line_cr(line: str, linenum: int, stdout: bool = True, tee: bool | None = False) -> None:
   if not tee:
     if not stdout:
       print("[line %s] %s" % (linenum, abbreviate_line(line, 80)), end="\r")
@@ -1426,7 +1509,9 @@ def print_line_cr(line: str, linenum: int, stdout: bool = True, tee: bool | None
     print(line.rstrip())
 
 
-def run_follow(command: str | list[str], cwd: str | None = None, fh: TextIO = sys.stdout, tee: bool | None = False, live: bool | None = False, shell: bool | None = None):
+def run_follow(
+  command: str | list[str], cwd: str | None = None, fh: TextIO = sys.stdout, tee: bool | None = False, live: bool | None = False, shell: bool | None = None, capture_output: bool = False
+) -> tuple[int | None, str | None]:
   doShell = "&&" in command or "&" in command or shell is not None
   if not doShell and not isinstance(command, list):
     command = shlex.split(command)
@@ -1443,6 +1528,7 @@ def run_follow(command: str | list[str], cwd: str | None = None, fh: TextIO = sy
 
   endstdout = endstderr = False
   errlines: list[str] = []
+  captured_lines: list[str] = []
   while not (endstderr and endstdout):
     lines_before = lines_written
     if not endstdout:
@@ -1454,6 +1540,8 @@ def run_follow(command: str | list[str], cwd: str | None = None, fh: TextIO = sy
           else:
             fh.write(chars)
             fh.flush()
+            if capture_output:
+              captured_lines.append(chars)
             if "\n" in chars:
               lines_written += 1
         else:
@@ -1463,6 +1551,8 @@ def run_follow(command: str | list[str], cwd: str | None = None, fh: TextIO = sy
           else:
             fh.write("%s\n" % line.rstrip())
             fh.flush()
+            if capture_output:
+              captured_lines.append(line)
             lines_written += 1
             print_line_cr(line, lines_written, stdout=(fh == sys.stdout), tee=tee)
 
@@ -1500,18 +1590,18 @@ def run_follow(command: str | list[str], cwd: str | None = None, fh: TextIO = sy
     for line in errlines:
       fh.write("%s\n" % line.rstrip())
       fh.flush()
-  return rc
+  return rc, ("".join(captured_lines) if capture_output else None)
 
 
-def is_windows():
+def is_windows() -> bool:
   return platform.system().startswith("Win")
 
 
-def is_mac():
+def is_mac() -> bool:
   return platform.system().startswith("Darwin")
 
 
-def is_linux():
+def is_linux() -> bool:
   return platform.system().startswith("Linux")
 
 
@@ -1533,7 +1623,7 @@ class Commands(SecretYamlObject):
     vars: dict[str, Any] | None = None,
     todo_id: str | None = None,
     remove_files: list[str] | None = None,
-  ):
+  ) -> None:
     self.root_folder = root_folder
     self.commands_text = commands_text
     self.vars = vars
@@ -1544,17 +1634,17 @@ class Commands(SecretYamlObject):
     self.logs_prefix = logs_prefix
     self.enable_execute = enable_execute
     self.confirm_each_command = confirm_each_command
-    self.commands: list[Command] = commands if commands else []
+    self.commands: list[Command] = commands or []
     for c in self.commands:
       c.todo_id = todo_id
 
   @classmethod
   @override
-  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode):
+  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode) -> "Commands":
     fields = loader.construct_mapping(node, deep=True)
-    return Commands(**cast(dict[str, Any], fields))
+    return Commands(**cast("dict[str, Any]", fields))
 
-  def run(self):  # pylint: disable=inconsistent-return-statements # TODO
+  def run(self) -> bool | None:
     root = self.get_root_folder()
 
     if self.commands_text:
@@ -1600,7 +1690,7 @@ class Commands(SecretYamlObject):
           if len(commands) > 1:
             log_prefix = "%02d_" % index
           else:
-            log_prefix = self.logs_prefix if self.logs_prefix else ""
+            log_prefix = self.logs_prefix or ""
           if not log_prefix[-1:] == "_":
             log_prefix += "_"
           cwd = root
@@ -1617,6 +1707,7 @@ class Commands(SecretYamlObject):
             logfilename = cmd.logfile
             logfile = None
             cmd_to_run = "%s%s" % ("echo Dry run, command is: " if dry_run else "", cmd.get_cmd())
+            cmd_output: str | None = None
             if cmd.redirect:
               try:
                 out = run(cmd_to_run, cwd=cwd)
@@ -1625,6 +1716,7 @@ class Commands(SecretYamlObject):
                   outfile.write(out)
                   outfile.flush()
                 print("Wrote %s bytes to redirect file %s" % (len(out), cmd.get_redirect()))
+                cmd_output = out
               except Exception as e:
                 print("Command %s failed: %s" % (cmd_to_run, e))
                 success = False
@@ -1648,7 +1740,9 @@ class Commands(SecretYamlObject):
                 if cmd.comment:
                   print("# %s\n" % cmd.get_comment())
               start_time = time.time()
-              returncode = run_with_log_tail(cmd_to_run, cwd, logfile=logfile, tee=cmd.tee, tail_lines=25, live=cmd.live, shell=cmd.shell)
+              returncode, cmd_output = run_with_log_tail(
+                cmd_to_run, cwd, logfile=logfile, tee=cmd.tee, tail_lines=25, live=cmd.live, shell=cmd.shell, capture_output=bool(cmd.persist_vars) and not dry_run
+              )
               elapsed = time.time() - start_time
               if not returncode == 0:
                 if cmd.should_fail:
@@ -1664,23 +1758,38 @@ class Commands(SecretYamlObject):
                 break
               elif elapsed > 30:
                 print("Command completed in %s seconds" % elapsed)
+            # Persist variables parsed from the stdout of the command into the TODO state
+            if cmd.persist_vars and not dry_run and cmd_output:
+              try:
+                parsed_vars = parse_wizard_vars(cmd_output)
+                if parsed_vars:
+                  todo = state.get_todo_by_id(self.todo_id) if self.todo_id else None
+                  if todo:
+                    todo_state = todo.get_state()
+                    for var_name, var_value in parsed_vars.items():
+                      todo_state[var_name] = var_value
+                    state.save()
+                    for var_name, var_value in parsed_vars.items():
+                      print("Saved variable '%s' = '%s'" % (var_name, var_value))
+              except Exception as e:
+                print("WARNING: Failed to persist variables: %s" % e)
       if not success:
         print("WARNING: One or more commands failed, you may want to check the logs")
       return success
 
-  def get_root_folder(self):
-    return cast(str, self.jinjaify(self.root_folder))
+  def get_root_folder(self) -> str:
+    return cast("str", self.jinjaify(self.root_folder))
 
-  def get_commands_text(self):
+  def get_commands_text(self) -> str | list[str] | None:
     return self.jinjaify(self.commands_text)
 
-  def get_run_text(self):
+  def get_run_text(self) -> str | list[str] | None:
     return self.jinjaify(self.run_text)
 
-  def get_remove_files(self):
+  def get_remove_files(self) -> str | list[str] | None:
     return self.jinjaify(self.remove_files)
 
-  def get_vars(self):
+  def get_vars(self) -> dict[str, str]:
     myvars: dict[str, str] = {}
     if self.vars:
       for k in self.vars:
@@ -1691,14 +1800,14 @@ class Commands(SecretYamlObject):
           myvars[k] = expand_jinja(val, vars=myvars)
     return myvars
 
-  def jinjaify(self, data: str | list[str] | None, join: bool = False):
+  def jinjaify(self, data: str | list[str] | None, join: bool = False) -> str | list[str] | None:
     if not data:
       return None
     v = self.get_vars()
     if self.todo_id:
       todo = state.get_todo_by_id(self.todo_id)
       assert todo
-      v.update(todo.get_vars())
+      v.update(todo.get_vars_and_state())
     if isinstance(data, list):
       if join:
         return expand_jinja(" ".join(data), v)
@@ -1709,7 +1818,7 @@ class Commands(SecretYamlObject):
     return expand_jinja(data, v)
 
 
-def abbreviate_homedir(line: str):
+def abbreviate_homedir(line: str) -> str:
   if is_windows():
     if "HOME" in os.environ:
       return re.sub(r"([^/]|\b)%s" % os.path.expanduser("~"), "\\1%HOME%", line)
@@ -1717,6 +1826,25 @@ def abbreviate_homedir(line: str):
       return re.sub(r"([^/]|\b)%s" % os.path.expanduser("~"), "\\1%USERPROFILE%", line)
     return line
   return re.sub(r"([^/]|\b)%s" % os.path.expanduser("~"), "\\1~", line)
+
+
+def parse_wizard_vars(stdout_text: str | None) -> dict[str, str]:
+  """Parse --wizard-var markers from command stdout.
+
+  Format: --wizard-var KEY=VALUE
+
+  Returns a dict of extracted variables, with last value winning for duplicates.
+  """
+  variables: dict[str, str] = {}
+  if not stdout_text:
+    return variables
+  for line in stdout_text.splitlines():
+    if line.startswith("--wizard-var "):
+      key, sep, value = line[len("--wizard-var ") :].strip().partition("=")
+      key = key.strip()
+      if sep and key:
+        variables[key] = value.strip()
+  return variables
 
 
 class Command(SecretYamlObject):
@@ -1738,7 +1866,8 @@ class Command(SecretYamlObject):
     redirect: str | None = None,
     redirect_append: bool | None = None,
     shell: bool | None = None,
-  ):
+    persist_vars: bool | None = None,
+  ) -> None:
     self.cmd = cmd
     self.cwd = cwd
     self.comment = comment
@@ -1752,6 +1881,7 @@ class Command(SecretYamlObject):
     self.todo_id = todo_id
     self.redirect_append = redirect_append
     self.redirect = redirect
+    self.persist_vars = persist_vars
     if tee and stdout:
       self.stdout = None
       print("Command %s specifies 'tee' and 'stdout', using only 'tee'" % self.cmd)
@@ -1767,21 +1897,21 @@ class Command(SecretYamlObject):
 
   @classmethod
   @override
-  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode):
+  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode) -> "Command":
     fields = loader.construct_mapping(node, deep=True)
-    return Command(**cast(dict[str, Any], fields))
+    return Command(**cast("dict[str, Any]", fields))
 
-  def get_comment(self):
+  def get_comment(self) -> str:
     return str(self.jinjaify(self.comment))
 
-  def get_redirect(self):
+  def get_redirect(self) -> str:
     return str(self.jinjaify(self.redirect))
 
-  def get_cmd(self):
+  def get_cmd(self) -> str:
     return str(self.jinjaify(self.cmd, join=True))
 
-  def get_vars(self):
-    myvars: dict[str, str] = {}
+  def get_vars(self) -> dict[str, str]:
+    myvars = {}
     if self.vars:
       for k in self.vars:
         val = self.vars[k]
@@ -1792,17 +1922,17 @@ class Command(SecretYamlObject):
     return myvars
 
   @override
-  def __str__(self):
+  def __str__(self) -> str:
     return self.get_cmd()
 
-  def jinjaify(self, data: str | list[str] | None, join: bool = False):
+  def jinjaify(self, data: str | list[str] | None, join: bool = False) -> str | list[str] | None:
     if data is None:
       return None
     v = self.get_vars()
     if self.todo_id:
       todo = state.get_todo_by_id(self.todo_id)
       assert todo
-      v.update(todo.get_vars())
+      v.update(todo.get_vars_and_state())
     if isinstance(data, list):
       if join:
         return expand_jinja(" ".join(data), v)
@@ -1812,7 +1942,7 @@ class Command(SecretYamlObject):
       return res
     return expand_jinja(data, v)
 
-  def display_cmd(self):
+  def display_cmd(self) -> list[str]:
     lines: list[str] = []
     if self.comment:
       if is_windows():
@@ -1834,18 +1964,18 @@ class Command(SecretYamlObject):
 class UserInput(SecretYamlObject):
   yaml_tag = "!UserInput"
 
-  def __init__(self, name: str, prompt: str, type: str | None = None):
+  def __init__(self, name: str, prompt: str, type: str | None = None) -> None:
     self.type = type
     self.prompt = prompt
     self.name = name
 
   @classmethod
   @override
-  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode):
+  def from_yaml(cls, loader: yaml.Loader, node: yaml.MappingNode) -> "UserInput":
     fields = loader.construct_mapping(node, deep=True)
-    return UserInput(**cast(dict[str, Any], fields))
+    return UserInput(**cast("dict[str, Any]", fields))
 
-  def run(self, dict: dict[str, Any] | None = None):
+  def run(self, dict: dict[str, Any] | None = None) -> str | int | None:
     correct = False
     while not correct:
       try:
@@ -1861,18 +1991,17 @@ class UserInput(SecretYamlObject):
       return result
 
 
-def create_ical(_todo: Todo):  # pylint: disable=unused-argument
+def create_ical(_todo: Todo) -> bool:
   if ask_yes_no("Do you want to add a Calendar reminder for the close vote time?"):
-    # TODO: this library has broken typing and seems unmaintained, replace?
-    c = Calendar()  # pyright: ignore[reportArgumentType]
-    e = Event()  # pyright: ignore[reportArgumentType]
+    c = Calendar()
+    e = Event()
     e.name = "Lucene %s vote ends" % state.release_version
     e.begin = vote_close_72h_date()
     e.description = "Remember to sum up votes and continue release :)"
     c.events.add(e)
     ics_file = os.path.join(state.get_rc_folder(), "vote_end.ics")
     with open(ics_file, "w") as my_file:
-      my_file.writelines(c)  # pyright: ignore[reportArgumentType]
+      my_file.writelines(c.__iter__())
     open_file(ics_file)
   return True
 
@@ -1892,12 +2021,12 @@ non_working = (
 )
 
 
-def vote_close_72h_date():
+def vote_close_72h_date() -> datetime:
   # Voting open at least 72 hours according to ASF policy
   return datetime.now(tz=UTC) + timedelta(hours=73)
 
 
-def vote_close_72h_holidays():
+def vote_close_72h_holidays() -> list[str] | None:
   days = 0
   day_offset = -1
   holidays: list[str] = []
@@ -1915,7 +2044,13 @@ def vote_close_72h_holidays():
   return holidays if len(holidays) > 0 else None
 
 
-def prepare_announce_lucene(_todo: Todo):  # pylint: disable=unused-argument
+def get_lucene_news_file() -> str:
+  # Computed on demand, since the release date is only known once the maven artifacts are published
+  return os.path.join(state.get_website_git_folder(), "content", "core", "core_news", "%s-%s-available.md" % (state.get_release_date_iso(), state.release_version.replace(".", "-")))
+
+
+def prepare_announce_lucene(_todo: Todo) -> bool:
+  lucene_news_file = get_lucene_news_file()
   if not os.path.exists(lucene_news_file):
     lucene_text = expand_jinja("(( template=announce_lucene ))")
     with open(lucene_news_file, "w") as fp:
@@ -1926,7 +2061,7 @@ def prepare_announce_lucene(_todo: Todo):  # pylint: disable=unused-argument
   return True
 
 
-def check_artifacts_available(_todo: Todo):  # pylint: disable=unused-argument
+def check_artifacts_available(_todo: Todo) -> bool:
   cdnUrl = expand_jinja("https://dlcdn.apache.org/lucene/java/{{ release_version }}/lucene-{{ release_version }}-src.tgz.asc")
   try:
     load(cdnUrl)
@@ -1946,12 +2081,12 @@ def check_artifacts_available(_todo: Todo):  # pylint: disable=unused-argument
   return True
 
 
-def set_java_home(version: str):
-  os.environ["JAVA_HOME"] = state.get_java_home_for_version(version)
-  os.environ["JAVACMD"] = state.get_java_cmd_for_version(version)
+def set_java_home(branch: str) -> None:
+  os.environ["JAVA_HOME"] = state.get_java_home_for_branch(branch)
+  os.environ["JAVACMD"] = state.get_java_cmd_for_branch(branch)
 
 
-def load_lines(file: str, from_line: int = 0):
+def load_lines(file: str, from_line: int = 0) -> list[str]:
   if os.path.exists(file):
     with open(file) as fp:
       return fp.readlines()[from_line:]

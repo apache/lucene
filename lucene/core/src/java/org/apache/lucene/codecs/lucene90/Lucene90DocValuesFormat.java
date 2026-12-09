@@ -84,6 +84,9 @@ import org.apache.lucene.util.packed.DirectWriter;
  *       written as blocks of bitpacked integers, encoding the deviation from the expected delta.
  *   <li>Const-compressed: when there is only one possible value, no per-document data is needed and
  *       this value is encoded alone.
+ *   <li>Skip-index-encoded: when the field has a skip index, every document has exactly one value
+ *       and every interval of the skip index holds a single value, no per-document data is needed
+ *       as values are read from the skip index (since version 4).
  * </ul>
  *
  * <p>Depending on calculated gains, the numbers might be split into blocks of 16384 values. In that
@@ -132,6 +135,9 @@ import org.apache.lucene.util.packed.DirectWriter;
  * <ol>
  *   <li><code>.dvd</code>: DocValues data
  *   <li><code>.dvm</code>: DocValues metadata
+ *   <li><code>.dvs</code>: DocValues skip index (since version 1)
+ *   <li><code>.dvp</code>: DocValues presence, i.e. the {@link IndexedDISI} for sparse fields
+ *       (since version 3)
  * </ol>
  *
  * @lucene.experimental
@@ -158,21 +164,49 @@ public final class Lucene90DocValuesFormat extends DocValuesFormat {
   @Override
   public DocValuesConsumer fieldsConsumer(SegmentWriteState state) throws IOException {
     return new Lucene90DocValuesConsumer(
-        state, skipIndexIntervalSize, DATA_CODEC, DATA_EXTENSION, META_CODEC, META_EXTENSION);
+        state,
+        skipIndexIntervalSize,
+        DATA_CODEC,
+        DATA_EXTENSION,
+        META_CODEC,
+        META_EXTENSION,
+        SKIP_INDEX_CODEC,
+        SKIP_INDEX_EXTENSION,
+        DISI_CODEC,
+        DISI_EXTENSION);
   }
 
   @Override
   public DocValuesProducer fieldsProducer(SegmentReadState state) throws IOException {
     return new Lucene90DocValuesProducer(
-        state, DATA_CODEC, DATA_EXTENSION, META_CODEC, META_EXTENSION);
+        state,
+        DATA_CODEC,
+        DATA_EXTENSION,
+        META_CODEC,
+        META_EXTENSION,
+        SKIP_INDEX_CODEC,
+        SKIP_INDEX_EXTENSION,
+        DISI_CODEC,
+        DISI_EXTENSION);
   }
 
   static final String DATA_CODEC = "Lucene90DocValuesData";
   static final String DATA_EXTENSION = "dvd";
   static final String META_CODEC = "Lucene90DocValuesMetadata";
   static final String META_EXTENSION = "dvm";
+  static final String SKIP_INDEX_CODEC = "Lucene90DocValuesSkipIndex";
+  static final String SKIP_INDEX_EXTENSION = "dvs";
+  static final String DISI_CODEC = "Lucene90DocValuesDISI";
+  static final String DISI_EXTENSION = "dvp";
   static final int VERSION_START = 0;
-  static final int VERSION_CURRENT = VERSION_START;
+  static final int VERSION_SKIPPER_SEPARATE_FILE = 1;
+  static final int VERSION_SKIPPER_MAX_VALUE_COUNT = 2;
+  // Moves the sparse-field IndexedDISI from .dvd into a dedicated .dvp file.
+  static final int VERSION_DISI_SEPARATE_FILE = 3;
+  // Dense single-valued fields whose skip index intervals each hold a single value don't write
+  // values, they are read from the skip index instead.
+  static final int VERSION_VALUES_FROM_SKIPPER = 4;
+  static final int VERSION_CURRENT = VERSION_VALUES_FROM_SKIPPER;
 
   // indicates docvalues type
   static final byte NUMERIC = 0;

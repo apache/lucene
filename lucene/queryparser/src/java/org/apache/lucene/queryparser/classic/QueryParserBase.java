@@ -16,8 +16,6 @@
  */
 package org.apache.lucene.queryparser.classic;
 
-import static org.apache.lucene.util.automaton.Operations.DEFAULT_DETERMINIZE_WORK_LIMIT;
-
 import java.io.StringReader;
 import java.text.DateFormat;
 import java.util.Calendar;
@@ -49,7 +47,6 @@ import org.apache.lucene.search.PhraseQuery;
 import org.apache.lucene.search.PrefixQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.RegexpQuery;
-import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TermRangeQuery;
 import org.apache.lucene.search.WildcardQuery;
 import org.apache.lucene.util.BytesRef;
@@ -100,7 +97,6 @@ public abstract class QueryParserBase extends QueryBuilder
   Map<String, DateTools.Resolution> fieldToDateResolution = null;
 
   boolean autoGeneratePhraseQueries;
-  int determinizeWorkLimit = DEFAULT_DETERMINIZE_WORK_LIMIT;
 
   // So the generated QueryParser(CharStream) won't error out
   protected QueryParserBase() {
@@ -347,22 +343,6 @@ public abstract class QueryParserBase extends QueryBuilder
     return resolution;
   }
 
-  /**
-   * @param determinizeWorkLimit the maximum effort that determinizing a regexp query can spend. If
-   *     the query requires more effort, a TooComplexToDeterminizeException is thrown.
-   */
-  public void setDeterminizeWorkLimit(int determinizeWorkLimit) {
-    this.determinizeWorkLimit = determinizeWorkLimit;
-  }
-
-  /**
-   * @return the maximum effort that determinizing a regexp query can spend. If the query requires
-   *     more effort, a TooComplexToDeterminizeException is thrown.
-   */
-  public int getDeterminizeWorkLimit() {
-    return determinizeWorkLimit;
-  }
-
   protected void addClause(List<BooleanClause> clauses, int conj, int mods, Query q) {
     boolean required, prohibited;
 
@@ -410,46 +390,6 @@ public abstract class QueryParserBase extends QueryBuilder
   }
 
   /**
-   * Adds clauses generated from analysis over text containing whitespace. There are no operators,
-   * so the query's clauses can either be MUST (if the default operator is AND) or SHOULD (default
-   * OR).
-   *
-   * <p>If all of the clauses in the given Query are TermQuery-s, this method flattens the result by
-   * adding the TermQuery-s individually to the output clause list; otherwise, the given Query is
-   * added as a single clause including its nested clauses.
-   */
-  protected void addMultiTermClauses(List<BooleanClause> clauses, Query q) {
-    // We might have been passed a null query; the term might have been
-    // filtered away by the analyzer.
-    if (q == null) {
-      return;
-    }
-    boolean allNestedTermQueries = false;
-    if (q instanceof BooleanQuery) {
-      allNestedTermQueries = true;
-      for (BooleanClause clause : ((BooleanQuery) q).clauses()) {
-        if (!(clause.query() instanceof TermQuery)) {
-          allNestedTermQueries = false;
-          break;
-        }
-      }
-    }
-    if (allNestedTermQueries) {
-      clauses.addAll(((BooleanQuery) q).clauses());
-    } else {
-      BooleanClause.Occur occur =
-          operator == OR_OPERATOR ? BooleanClause.Occur.SHOULD : BooleanClause.Occur.MUST;
-      if (q instanceof BooleanQuery) {
-        for (BooleanClause clause : ((BooleanQuery) q).clauses()) {
-          clauses.add(newBooleanClause(clause.query(), occur));
-        }
-      } else {
-        clauses.add(newBooleanClause(q, occur));
-      }
-    }
-  }
-
-  /**
    * @exception org.apache.lucene.queryparser.classic.ParseException throw in overridden method to
    *     disallow
    */
@@ -480,8 +420,8 @@ public abstract class QueryParserBase extends QueryBuilder
   protected Query getFieldQuery(String field, String queryText, int slop) throws ParseException {
     Query query = getFieldQuery(field, queryText, true);
 
-    if (query instanceof PhraseQuery) {
-      query = addSlopToPhrase((PhraseQuery) query, slop);
+    if (query instanceof PhraseQuery pq) {
+      query = addSlopToPhrase(pq, slop);
     } else if (query instanceof MultiPhraseQuery mpq) {
       if (slop != mpq.getSlop()) {
         query = new MultiPhraseQuery.Builder(mpq).setSlop(slop).build();
@@ -570,12 +510,7 @@ public abstract class QueryParserBase extends QueryBuilder
    */
   protected Query newRegexpQuery(Term regexp) {
     return new RegexpQuery(
-        regexp,
-        RegExp.ALL,
-        0,
-        RegexpQuery.DEFAULT_PROVIDER,
-        determinizeWorkLimit,
-        multiTermRewriteMethod);
+        regexp, RegExp.ALL, 0, RegexpQuery.DEFAULT_PROVIDER, multiTermRewriteMethod);
   }
 
   /**
@@ -631,7 +566,7 @@ public abstract class QueryParserBase extends QueryBuilder
    * @return new MatchAllDocsQuery instance
    */
   protected Query newMatchAllDocsQuery() {
-    return new MatchAllDocsQuery();
+    return MatchAllDocsQuery.INSTANCE;
   }
 
   /**
@@ -641,7 +576,7 @@ public abstract class QueryParserBase extends QueryBuilder
    * @return new WildcardQuery instance
    */
   protected Query newWildcardQuery(Term t) {
-    return new WildcardQuery(t, determinizeWorkLimit, multiTermRewriteMethod);
+    return new WildcardQuery(t, multiTermRewriteMethod);
   }
 
   /**

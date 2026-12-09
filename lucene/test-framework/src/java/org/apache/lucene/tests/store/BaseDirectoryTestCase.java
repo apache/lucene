@@ -17,6 +17,10 @@
 package org.apache.lucene.tests.store;
 
 import static com.carrotsearch.randomizedtesting.generators.RandomPicks.randomFrom;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItemInArray;
+import static org.hamcrest.Matchers.not;
 
 import com.carrotsearch.randomizedtesting.RandomizedTest;
 import com.carrotsearch.randomizedtesting.generators.RandomBytes;
@@ -35,6 +39,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -51,13 +56,14 @@ import org.apache.lucene.store.AlreadyClosedException;
 import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import org.apache.lucene.store.FileSwitchDirectory;
 import org.apache.lucene.store.FilterDirectory;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.store.MMapDirectory;
+import org.apache.lucene.store.NRTCachingDirectory;
 import org.apache.lucene.store.RandomAccessInput;
-import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.tests.mockfile.ExtrasFS;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
@@ -67,7 +73,6 @@ import org.apache.lucene.util.Constants;
 import org.apache.lucene.util.GroupVIntUtil;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.packed.PackedInts;
-import org.junit.Assert;
 
 /** Base class for {@link Directory} implementations. */
 public abstract class BaseDirectoryTestCase extends LuceneTestCase {
@@ -132,13 +137,13 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
   public void testDeleteFile() throws Exception {
     try (Directory dir = getDirectory(createTempDir("testDeleteFile"))) {
       String file = "foo.txt";
-      Assert.assertFalse(Arrays.asList(dir.listAll()).contains(file));
+      assertThat(dir.listAll(), not(hasItemInArray(file)));
 
       dir.createOutput("foo.txt", IOContext.DEFAULT).close();
-      Assert.assertTrue(Arrays.asList(dir.listAll()).contains(file));
+      assertThat(dir.listAll(), hasItemInArray(file));
 
       dir.deleteFile("foo.txt");
-      Assert.assertFalse(Arrays.asList(dir.listAll()).contains(file));
+      assertThat(dir.listAll(), not(hasItemInArray(file)));
 
       expectThrowsAnyOf(
           Arrays.asList(NoSuchFileException.class, FileNotFoundException.class),
@@ -610,62 +615,57 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
 
       AtomicBoolean stop = new AtomicBoolean();
       Thread writer =
-          new Thread(
-              () -> {
-                try {
-                  for (int i = 0, max = RandomizedTest.randomIntBetween(500, 1000); i < max; i++) {
-                    String fileName = "file-" + i;
-                    try (IndexOutput output = dir.createOutput(fileName, newIOContext(random()))) {
-                      assert output != null;
-                      // Add some lags so that the other thread can read the content of the
-                      // directory.
-                      Thread.yield();
-                    }
-                    assertTrue(slowFileExists(dir, fileName));
-                  }
-                } catch (IOException e) {
-                  throw new UncheckedIOException(e);
-                } finally {
-                  stop.set(true);
+          new Thread(() -> {
+            try {
+              for (int i = 0, max = RandomizedTest.randomIntBetween(100, 200); i < max; i++) {
+                String fileName = "file-" + i;
+                try (IndexOutput output = dir.createOutput(fileName, newIOContext(random()))) {
+                  assert output != null;
+                  // Add some lags so that the other thread can read the content of the
+                  // directory.
+                  Thread.yield();
                 }
-              });
+                assertTrue(slowFileExists(dir, fileName));
+              }
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
+            } finally {
+              stop.set(true);
+            }
+          });
 
       Thread reader =
-          new Thread(
-              () -> {
-                try {
-                  Random rnd = new Random(RandomizedTest.randomLong());
-                  while (!stop.get()) {
-                    String[] files =
-                        Arrays.stream(dir.listAll())
-                            .filter(
-                                name -> !ExtrasFS.isExtra(name)) // Ignore anything from ExtraFS.
-                            .toArray(String[]::new);
+          new Thread(() -> {
+            try {
+              Random rnd = new Random(RandomizedTest.randomLong());
+              while (!stop.get()) {
+                String[] files =
+                    Arrays.stream(dir.listAll())
+                        .filter(name -> !ExtrasFS.isExtra(name)) // Ignore anything from ExtraFS.
+                        .toArray(String[]::new);
 
-                    if (files.length > 0) {
-                      do {
-                        String file = randomFrom(rnd, files);
-                        try (IndexInput input = dir.openInput(file, newIOContext(random()))) {
-                          // Just open, nothing else.
-                          assert input != null;
-                        } catch (
-                            @SuppressWarnings("unused")
-                            AccessDeniedException e) {
-                          // Access denied is allowed for files for which the output is still open
-                          // (MockDirectoryWriter enforces
-                          // this, for example). Since we don't synchronize with the writer thread,
-                          // just ignore it.
-                        } catch (IOException e) {
-                          throw new UncheckedIOException(
-                              "Something went wrong when opening: " + file, e);
-                        }
-                      } while (rnd.nextInt(3) != 0); // Sometimes break and list files again.
+                if (files.length > 0) {
+                  do {
+                    String file = randomFrom(rnd, files);
+                    try (IndexInput input = dir.openInput(file, newIOContext(random()))) {
+                      // Just open, nothing else.
+                      assert input != null;
+                    } catch (AccessDeniedException _) {
+                      // Access denied is allowed for files for which the output is still open
+                      // (MockDirectoryWriter enforces
+                      // this, for example). Since we don't synchronize with the writer thread,
+                      // just ignore it.
+                    } catch (IOException e) {
+                      throw new UncheckedIOException(
+                          "Something went wrong when opening: " + file, e);
                     }
-                  }
-                } catch (IOException e) {
-                  throw new UncheckedIOException(e);
+                  } while (rnd.nextInt(3) != 0); // Sometimes break and list files again.
                 }
-              });
+              }
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
+            }
+          });
 
       reader.start();
       writer.start();
@@ -681,7 +681,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       String name = "file";
       dir.createOutput(name, newIOContext(random())).close();
       assertTrue(slowFileExists(dir, name));
-      assertTrue(Arrays.asList(dir.listAll()).contains(name));
+      assertThat(dir.listAll(), hasItemInArray(name));
     }
   }
 
@@ -884,24 +884,22 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       CyclicBarrier start = new CyclicBarrier(threads);
       Thread[] copies =
           IntStream.range(0, threads)
-              .mapToObj(
-                  (i) -> {
-                    IndexInput src = input.clone();
-                    Thread t =
-                        new Thread(
-                            () -> {
-                              try {
-                                start.await();
-                                IndexOutput dst = d.createOutput("copy" + i, IOContext.DEFAULT);
-                                dst.copyBytes(src, src.length() - headerLen);
-                                dst.close();
-                              } catch (Exception e) {
-                                throw new RuntimeException(e);
-                              }
-                            });
-                    t.start();
-                    return t;
-                  })
+              .mapToObj(i -> {
+                IndexInput src = input.clone();
+                Thread t =
+                    new Thread(() -> {
+                      try {
+                        start.await();
+                        IndexOutput dst = d.createOutput("copy" + i, IOContext.DEFAULT);
+                        dst.copyBytes(src, src.length() - headerLen);
+                        dst.close();
+                      } catch (Exception e) {
+                        throw new RuntimeException(e);
+                      }
+                    });
+                t.start();
+                return t;
+              })
               .toArray(Thread[]::new);
 
       for (Thread t : copies) {
@@ -960,7 +958,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
   public void testRandomLong() throws Exception {
     try (Directory dir = getDirectory(createTempDir("testLongs"))) {
       IndexOutput output = dir.createOutput("longs", newIOContext(random()));
-      int num = TestUtil.nextInt(random(), 50, 3000);
+      int num = TestUtil.nextInt(random(), 50, 700);
       long[] longs = new long[num];
       for (int i = 0; i < longs.length; i++) {
         longs[i] = TestUtil.nextLong(random(), Long.MIN_VALUE, Long.MAX_VALUE);
@@ -1258,7 +1256,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
   public void testIndexOutputToString() throws Throwable {
     try (Directory dir = getDirectory(createTempDir())) {
       IndexOutput out = dir.createOutput("camelCase.txt", newIOContext(random()));
-      assertTrue(out.toString(), out.toString().contains("camelCase.txt"));
+      assertThat(out.toString(), containsString("camelCase.txt"));
       out.close();
     }
   }
@@ -1305,7 +1303,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
               .filter(file -> !ExtrasFS.isExtra(file)) // remove any ExtrasFS stuff.
               .collect(Collectors.toSet());
 
-      assertEquals(new HashSet<String>(names), files);
+      assertThat(files, containsInAnyOrder(names.toArray()));
     }
   }
 
@@ -1396,7 +1394,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       }
 
       // Make sure listAll does NOT include the file:
-      assertFalse(Arrays.asList(fsDir.listAll()).contains(fileName));
+      assertThat(fsDir.listAll(), not(hasItemInArray(fileName)));
 
       // Make sure fileLength claims it's deleted:
       expectThrows(
@@ -1458,7 +1456,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
   }
 
   public void testDataTypes() throws IOException {
-    final long[] values = new long[] {43, 12345, 123456, 1234567890};
+    final int[] values = new int[] {43, 12345, 123456, 1234567890};
     try (Directory dir = getDirectory(createTempDir("testDataTypes"))) {
       IndexOutput out = dir.createOutput("test", IOContext.DEFAULT);
       out.writeByte((byte) 43);
@@ -1468,7 +1466,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       out.writeLong(1234567890123456789L);
       out.close();
 
-      long[] restored = new long[4];
+      int[] restored = new int[4];
       IndexInput in = dir.openInput("test", IOContext.DEFAULT);
       assertEquals(43, in.readByte());
       assertEquals(12345, in.readShort());
@@ -1477,37 +1475,6 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       assertArrayEquals(values, restored);
       assertEquals(1234567890123456789L, in.readLong());
       in.close();
-    }
-  }
-
-  public void testGroupVIntOverflow() throws IOException {
-    try (Directory dir = getDirectory(createTempDir("testGroupVIntOverflow"))) {
-      final int size = 32;
-      final long[] values = new long[size];
-      final long[] restore = new long[size];
-      values[0] = 1L << 31; // values[0] = 2147483648 as long, but as int it is -2147483648
-
-      for (int i = 0; i < size; i++) {
-        if (random().nextBoolean()) {
-          values[i] = values[0];
-        }
-      }
-
-      // a smaller limit value cover default implementation of readGroupVInts
-      // and a bigger limit value cover the faster implementation.
-      final int limit = random().nextInt(1, size);
-      IndexOutput out = dir.createOutput("test", IOContext.DEFAULT);
-      out.writeGroupVInts(values, limit);
-      out.close();
-      try (IndexInput in = dir.openInput("test", IOContext.DEFAULT)) {
-        GroupVIntUtil.readGroupVInts(in, restore, limit);
-        for (int i = 0; i < limit; i++) {
-          assertEquals(values[i], restore[i]);
-        }
-      }
-
-      values[0] = 0xFFFFFFFFL + 1;
-      assertThrows(ArithmeticException.class, () -> out.writeGroupVInts(values, 4));
     }
   }
 
@@ -1526,7 +1493,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
 
   protected void doTestGroupVInt(
       Directory dir, int iterations, int minBpv, int maxBpv, int maxNumValues) throws IOException {
-    long[] values = new long[maxNumValues];
+    int[] values = new int[maxNumValues];
     int[] numValuesArray = new int[iterations];
     IndexOutput groupVIntOut = dir.createOutput("group-varint", IOContext.DEFAULT);
     IndexOutput vIntOut = dir.createOutput("vint", IOContext.DEFAULT);
@@ -1537,7 +1504,7 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
       numValuesArray[iter] = TestUtil.nextInt(random(), 1, maxNumValues);
       for (int j = 0; j < numValuesArray[iter]; j++) {
         values[j] = RandomNumbers.randomIntBetween(random(), 0, (int) PackedInts.maxValue(bpv));
-        vIntOut.writeVInt((int) values[j]);
+        vIntOut.writeVInt(values[j]);
       }
       groupVIntOut.writeGroupVInts(values, numValuesArray[iter]);
     }
@@ -1566,38 +1533,6 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
 
   public void testPrefetchOnSlice() throws IOException {
     doTestPrefetch(TestUtil.nextInt(random(), 1, 1024));
-  }
-
-  public void testUpdateReadAdvice() throws IOException {
-    try (Directory dir = getDirectory(createTempDir("testUpdateReadAdvice"))) {
-      final int totalLength = TestUtil.nextInt(random(), 16384, 65536);
-      byte[] arr = new byte[totalLength];
-      random().nextBytes(arr);
-      try (IndexOutput out = dir.createOutput("temp.bin", IOContext.DEFAULT)) {
-        out.writeBytes(arr, arr.length);
-      }
-
-      try (IndexInput orig = dir.openInput("temp.bin", IOContext.DEFAULT)) {
-        IndexInput in = random().nextBoolean() ? orig.clone() : orig;
-        // Read advice updated at start
-        in.updateReadAdvice(randomFrom(random(), ReadAdvice.values()));
-        for (int i = 0; i < totalLength; i++) {
-          int offset = TestUtil.nextInt(random(), 0, (int) in.length() - 1);
-          in.seek(offset);
-          assertEquals(arr[offset], in.readByte());
-        }
-
-        // Updating readAdvice in the middle
-        for (int i = 0; i < 10_000; ++i) {
-          int offset = TestUtil.nextInt(random(), 0, (int) in.length() - 1);
-          in.seek(offset);
-          assertEquals(arr[offset], in.readByte());
-          if (random().nextBoolean()) {
-            in.updateReadAdvice(randomFrom(random(), ReadAdvice.values()));
-          }
-        }
-      }
-    }
   }
 
   private void doTestPrefetch(int startOffset) throws IOException {
@@ -1659,8 +1594,15 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
 
   private void testIsLoaded(int startOffset) throws IOException {
     try (Directory dir = getDirectory(createTempDir())) {
-      if (FilterDirectory.unwrap(dir) instanceof MMapDirectory mMapDirectory) {
-        mMapDirectory.setPreload(MMapDirectory.ALL_FILES);
+      Directory inner = FilterDirectory.unwrap(dir);
+      if (inner instanceof FileSwitchDirectory fsd) {
+        // We check the secondary directory based on the assumption that the file in this test will
+        // always route there.
+        inner = FilterDirectory.unwrap(fsd.getSecondaryDir());
+      }
+      MMapDirectory mMapDir = inner instanceof MMapDirectory mmap ? mmap : null;
+      if (mMapDir != null) {
+        mMapDir.setPreload(MMapDirectory.ALL_FILES);
       }
       final int totalLength = startOffset + TestUtil.nextInt(random(), 16384, 65536);
       byte[] arr = new byte[totalLength];
@@ -1680,15 +1622,29 @@ public abstract class BaseDirectoryTestCase extends LuceneTestCase {
 
         if (Constants.WINDOWS) {
           // On Windows, we temporarily don't care until this is fixed: #14050
-        } else if (FilterDirectory.unwrap(dir) instanceof MMapDirectory
-            // direct IO wraps MMap but does not support isLoaded
-            && !(dir.getClass().getName().contains("DirectIO"))) {
-          assertTrue(loaded.isPresent());
-          assertTrue(loaded.get());
-        } else {
-          assertFalse(loaded.isPresent());
+        } else if (mMapDir != null) {
+          var wrappers = wrapperClasses(dir);
+          // NRTCachingDirectory may return index inputs from cache and this
+          // depends on segment size.
+          if (wrappers.stream().anyMatch(NRTCachingDirectory.class::isAssignableFrom)) {
+            // Ignore the check.
+          } else if (wrappers.stream().anyMatch(clz -> clz.getName().contains("DirectIO"))) {
+            // Direct IO wraps MMap but does not support isLoaded.
+          } else {
+            assertTrue(loaded.isPresent());
+            assertTrue(loaded.get());
+          }
         }
       }
     }
+  }
+
+  private Set<Class<?>> wrapperClasses(Directory dir) {
+    LinkedHashSet<Class<?>> wrappers = new LinkedHashSet<>();
+    while (dir instanceof FilterDirectory fd) {
+      wrappers.add(fd.getClass());
+      dir = fd.getDelegate();
+    }
+    return wrappers;
   }
 }

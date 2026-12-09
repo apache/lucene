@@ -127,7 +127,7 @@ public class TestAlwaysRefreshDirectoryTaxonomyReader extends FacetTestCase {
   @Ignore("LUCENE-10482: need to make this work on Windows too")
   public void testAlwaysRefreshDirectoryTaxonomyReader() throws IOException {
     testAlwaysRefreshDirectoryTaxonomyReader(
-        (dir) -> {
+        dir -> {
           try {
             return new DirectoryTaxonomyReader(dir);
           } catch (IOException e) {
@@ -137,7 +137,7 @@ public class TestAlwaysRefreshDirectoryTaxonomyReader extends FacetTestCase {
         },
         ArrayIndexOutOfBoundsException.class);
     testAlwaysRefreshDirectoryTaxonomyReader(
-        (dir) -> {
+        dir -> {
           try {
             return new AlwaysRefreshDirectoryTaxonomyReader(dir);
           } catch (IOException e) {
@@ -167,8 +167,6 @@ public class TestAlwaysRefreshDirectoryTaxonomyReader extends FacetTestCase {
 
     @Override
     protected DirectoryTaxonomyReader doOpenIfChanged() throws IOException {
-      boolean success = false;
-
       // the getInternalIndexReader() function performs the ensureOpen() check
       final DirectoryReader reader = DirectoryReader.openIfChanged(super.getInternalIndexReader());
       if (reader == null) {
@@ -181,14 +179,10 @@ public class TestAlwaysRefreshDirectoryTaxonomyReader extends FacetTestCase {
         // Returning a AlwaysRefreshDirectoryTaxonomyReader ensures that the recreated taxonomy
         // reader also uses the overridden doOpenIfChanged
         // method (that always recomputes values).
-        final AlwaysRefreshDirectoryTaxonomyReader newTaxonomyReader =
-            new AlwaysRefreshDirectoryTaxonomyReader(reader);
-        success = true;
-        return newTaxonomyReader;
-      } finally {
-        if (!success) {
-          IOUtils.closeWhileHandlingException(reader);
-        }
+        return new AlwaysRefreshDirectoryTaxonomyReader(reader);
+      } catch (Throwable t) {
+        IOUtils.closeWhileSuppressingExceptions(t, reader);
+        throw t;
       }
     }
   }

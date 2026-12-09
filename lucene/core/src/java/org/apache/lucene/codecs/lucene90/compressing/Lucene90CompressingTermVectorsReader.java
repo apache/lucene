@@ -46,6 +46,7 @@ import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.Fields;
 import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.IndexFileNames;
+import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentInfo;
 import org.apache.lucene.index.SlowImpactsEnum;
@@ -56,11 +57,13 @@ import org.apache.lucene.store.ByteArrayDataInput;
 import org.apache.lucene.store.ByteBuffersDataInput;
 import org.apache.lucene.store.ByteBuffersDataOutput;
 import org.apache.lucene.store.ChecksumIndexInput;
+import org.apache.lucene.store.DataAccessHint;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FileTypeHint;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.NoReuseHint;
 import org.apache.lucene.store.RandomAccessInput;
-import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOUtils;
@@ -137,7 +140,6 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
       throws IOException {
     this.compressionMode = compressionMode;
     final String segment = si.name;
-    boolean success = false;
     fieldInfos = fn;
     numDocs = si.maxDoc();
 
@@ -146,7 +148,11 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
       // Open the data file
       final String vectorsStreamFN =
           IndexFileNames.segmentFileName(segment, segmentSuffix, VECTORS_EXTENSION);
-      vectorsStream = d.openInput(vectorsStreamFN, context.withReadAdvice(ReadAdvice.RANDOM));
+      vectorsStream =
+          d.openInput(
+              vectorsStreamFN,
+              context.overrideHints(
+                  FileTypeHint.DATA, DataAccessHint.RANDOM, NoReuseHint.INSTANCE));
       version =
           CodecUtil.checkIndexHeader(
               vectorsStream, formatName, VERSION_START, VERSION_CURRENT, si.getId(), segmentSuffix);
@@ -225,18 +231,16 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
 
       this.prefetchedBlockIDCache = new long[PREFETCH_CACHE_SIZE];
       Arrays.fill(prefetchedBlockIDCache, -1);
-
-      success = true;
     } catch (Throwable t) {
-      if (metaIn != null) {
-        CodecUtil.checkFooter(metaIn, t);
-        throw new AssertionError("unreachable");
-      } else {
-        throw t;
-      }
-    } finally {
-      if (!success) {
-        IOUtils.closeWhileHandlingException(this, metaIn);
+      try {
+        if (metaIn != null) {
+          CodecUtil.checkFooter(metaIn, t);
+          throw new AssertionError("unreachable");
+        } else {
+          throw t;
+        }
+      } finally {
+        IOUtils.closeWhileSuppressingExceptions(t, this, metaIn);
       }
     }
   }
@@ -341,6 +345,8 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
 
   private record BlockState(long startPointer, int docBase, int chunkDocs) {}
 
+  private long decompressedStartPointer = -1;
+
   @Override
   public void prefetch(int docID) throws IOException {
     final long blockID = indexReader.getBlockID(docID);
@@ -439,7 +445,8 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
     {
       final int bitsPerOff = DirectWriter.bitsRequired(fieldNums.length - 1);
       final LongValues allFieldNumOffs = DirectReader.getInstance(slice(vectorsStream), bitsPerOff);
-      switch (vectorsStream.readVInt()) {
+      final int flagsFormat = vectorsStream.readVInt();
+      switch (flagsFormat) {
         case 0:
           final LongValues fieldFlags = DirectReader.getInstance(slice(vectorsStream), FLAGS_BITS);
           final ByteBuffersDataOutput out = new ByteBuffersDataOutput();
@@ -456,7 +463,8 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
           flags = DirectReader.getInstance(slice(vectorsStream), FLAGS_BITS);
           break;
         default:
-          throw new AssertionError();
+          throw new IllegalStateException(
+              "Unknown flags format: " + flagsFormat + " in " + vectorsStream);
       }
       for (int i = 0; i < numFields; ++i) {
         fieldNumOffs[i] = (int) allFieldNumOffs.get(skip + i);
@@ -703,12 +711,18 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
 
     // decompress data
     final BytesRef suffixBytes = new BytesRef();
+    boolean reuseIfPossible = startPointer == decompressedStartPointer;
+    decompressedStartPointer = -1;
     decompressor.decompress(
         vectorsStream,
         totalLen + totalPayloadLength,
         docOff + payloadOff,
         docLen + payloadLen,
-        suffixBytes);
+        suffixBytes,
+        reuseIfPossible);
+    if (docLen + payloadLen > 0) {
+      decompressedStartPointer = startPointer;
+    }
     suffixBytes.length = docLen;
     final BytesRef payloadBytes =
         new BytesRef(suffixBytes.bytes, suffixBytes.offset + docLen, payloadLen);
@@ -874,7 +888,7 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
 
     @Override
     public Iterator<String> iterator() {
-      return new Iterator<String>() {
+      return new Iterator<>() {
         int i = 0;
 
         @Override
@@ -899,7 +913,7 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
     }
 
     @Override
-    public Terms terms(String field) throws IOException {
+    public Terms terms(String field) {
       final FieldInfo fieldInfo = fieldInfos.fieldInfo(field);
       if (fieldInfo == null) {
         return null;
@@ -1018,17 +1032,17 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
     }
 
     @Override
-    public long getSumTotalTermFreq() throws IOException {
+    public long getSumTotalTermFreq() {
       return totalTermFreq;
     }
 
     @Override
-    public long getSumDocFreq() throws IOException {
+    public long getSumDocFreq() {
       return numTerms;
     }
 
     @Override
-    public int getDocCount() throws IOException {
+    public int getDocCount() {
       return 1;
     }
 
@@ -1177,10 +1191,10 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
     }
 
     @Override
-    public final PostingsEnum postings(PostingsEnum reuse, int flags) throws IOException {
+    public PostingsEnum postings(PostingsEnum reuse, int flags) throws IOException {
       final TVPostingsEnum docsEnum;
-      if (reuse != null && reuse instanceof TVPostingsEnum) {
-        docsEnum = (TVPostingsEnum) reuse;
+      if (reuse != null && reuse instanceof TVPostingsEnum tvpe) {
+        docsEnum = tvpe;
       } else {
         docsEnum = new TVPostingsEnum();
       }
@@ -1350,9 +1364,9 @@ public final class Lucene90CompressingTermVectorsReader extends TermVectorsReade
   }
 
   @Override
-  public void checkIntegrity() throws IOException {
-    indexReader.checkIntegrity();
-    CodecUtil.checksumEntireFile(vectorsStream);
+  public void checkIntegrity(MergePolicy.OneMerge merge) throws IOException {
+    indexReader.checkIntegrity(merge);
+    CodecUtil.checksumEntireFile(vectorsStream, merge);
   }
 
   @Override
