@@ -656,29 +656,7 @@ public class TestMultiCollector extends LuceneTestCase {
     LeafCollector lc = MultiCollector.wrap(collectors).getLeafCollector(ctx);
 
     FixedBitSet window = randomWindow();
-    DocIdStream in = new BitSetDocIdStream(window, 0);
-    DocIdStream stream =
-        new DocIdStream() {
-          @Override
-          public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
-            in.forEach(upTo, consumer);
-          }
-
-          @Override
-          public int count(int upTo) throws IOException {
-            return in.count(upTo);
-          }
-
-          @Override
-          public int intoArray(int upTo, int[] array) {
-            return in.intoArray(upTo, array);
-          }
-
-          @Override
-          public boolean mayHaveRemaining() {
-            return in.mayHaveRemaining();
-          }
-        };
+    DocIdStream stream = notForkable(new BitSetDocIdStream(window, 0));
     assertNull(stream.fork());
     lc.collect(stream);
 
@@ -743,6 +721,78 @@ public class TestMultiCollector extends LuceneTestCase {
 
     reader.close();
     dir.close();
+  }
+
+  public void testCollectDocIdStreamWithoutForkSupportCollectionTermination() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
+    iw.addDocument(new Document());
+    DirectoryReader reader = iw.getReader();
+    iw.close();
+    final LeafReaderContext ctx = reader.leaves().get(0);
+
+    FixedBitSet window = randomWindow();
+    List<Integer> docs = docs(window, 0);
+
+    // c1 terminates within the window, c2 doesn't: the stream is fully collected into c2
+    int terminateAfter = random().nextInt(docs.size());
+    DocIdStreamRecordingCollector c1 =
+        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter);
+    DocIdStreamRecordingCollector c2 =
+        new DocIdStreamRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE);
+    LeafCollector lc1 = MultiCollector.wrap(c1, c2).getLeafCollector(ctx);
+    lc1.collect(notForkable(new BitSetDocIdStream(window, 0)));
+    assertTrue(c1.finishCalled);
+    assertFalse(c2.finishCalled);
+    assertEquals(docs.subList(0, terminateAfter), c1.docs);
+    assertEquals(docs, c2.docs);
+    assertEquals(0, c1.streamCalls);
+    assertEquals(0, c2.streamCalls);
+
+    // Both collectors terminate within the window: the exception propagates so that the caller
+    // stops collecting this leaf
+    int terminateAfter3 = random().nextInt(docs.size());
+    int terminateAfter4 = random().nextInt(docs.size());
+    DocIdStreamRecordingCollector c3 =
+        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter3);
+    DocIdStreamRecordingCollector c4 =
+        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter4);
+    LeafCollector lc2 = MultiCollector.wrap(c3, c4).getLeafCollector(ctx);
+    expectThrows(
+        CollectionTerminatedException.class,
+        () -> lc2.collect(notForkable(new BitSetDocIdStream(window, 0))));
+    assertTrue(c3.finishCalled);
+    assertTrue(c4.finishCalled);
+    assertEquals(docs.subList(0, terminateAfter3), c3.docs);
+    assertEquals(docs.subList(0, terminateAfter4), c4.docs);
+
+    reader.close();
+    dir.close();
+  }
+
+  /** Wrap the given stream so that it doesn't support forking. */
+  private static DocIdStream notForkable(DocIdStream in) {
+    return new DocIdStream() {
+      @Override
+      public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
+        in.forEach(upTo, consumer);
+      }
+
+      @Override
+      public int count(int upTo) throws IOException {
+        return in.count(upTo);
+      }
+
+      @Override
+      public int intoArray(int upTo, int[] array) {
+        return in.intoArray(upTo, array);
+      }
+
+      @Override
+      public boolean mayHaveRemaining() {
+        return in.mayHaveRemaining();
+      }
+    };
   }
 
   public void testCollectDocIdStreamRandomQueries() throws IOException {
