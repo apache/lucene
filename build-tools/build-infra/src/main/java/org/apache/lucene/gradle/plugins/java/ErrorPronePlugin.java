@@ -308,6 +308,7 @@ public class ErrorPronePlugin extends LuceneGradlePlugin {
     "BindingToUnqualifiedCommonType:OFF", // TODO: new, not checked if applicable to Lucene
     "BooleanLiteral:ERROR",
     "BooleanParameter:OFF", // TODO: new, not checked if applicable to Lucene
+    "BootclasspathShadowing:OFF", // TODO: new, not checked if applicable to Lucene
     "BoxedPrimitiveConstructor:OFF", // we have forbiddenapis for that
     "BoxedPrimitiveEquality:OFF", // TODO: there are problems
     "BoxingComparator:ERROR",
@@ -370,6 +371,7 @@ public class ErrorPronePlugin extends LuceneGradlePlugin {
     "DifferentNameButSame:OFF", // TODO: new, not checked if applicable to Lucene
     "DirectInvocationOnMock:OFF", // we don't use mocking libraries
     "DiscardedPostfixExpression:ERROR",
+    "DiscouragedHashKey:WARN",
     "DistinctVarargsChecker:OFF", // we don't use google collections
     "DoNotCall:OFF", // we don't use this annotation
     "DoNotCallSuggester:OFF", // we don't use this annotation

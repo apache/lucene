@@ -28,6 +28,18 @@ with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
+
+`IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
+returns the largest width of any interval the source can return. Disjunctions use it to combine
+alternatives that always have the same width, which avoids expanding them into a cross product
+when they sit under an unordered, ordered or `maxgaps` source.
+
+Custom `IntervalsSource` subclasses must implement it. If the width of your intervals is not
+bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. Only return a
+value equal to `minExtent()` if every interval your source returns has exactly that width in
+every document, including at the start and end of a field.
+
 ### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
 
 `QueryTree#collectTerms(TermCollector)` is now the abstract method, and
@@ -460,6 +472,23 @@ Automaton dfa = Operations.determinize(WildcardQuery.toAutomaton(new Term("myfie
 Query query = new AutomatonQuery(new Term("myfield", pattern), dfa);
 ```
 
+### Implicit determinization removed from SimplePatternTokenizer and SimplePatternSplitTokenizer (GITHUB#16999)
+
+`SimplePatternTokenizer` and `SimplePatternSplitTokenizer` now accept non-deterministic automata, and
+only determinize as-needed while matching. The `(AttributeFactory, String, int determinizeWorkLimit)`
+constructors have been removed; use `(AttributeFactory, new RegExp(regexp).toAutomaton())` instead.
+The `determinizeWorkLimit` argument of `SimplePatternTokenizerFactory` and
+`SimplePatternSplitTokenizerFactory` has also been removed.
+
+If you'd like to force the previous behavior, determinize the automaton yourself and pass it to the
+tokenizer:
+
+```java
+String re = "ab|ac";
+Automaton dfa = Operations.determinize(new RegExp(re).toAutomaton(), 10000);
+Tokenizer tokenizer = new SimplePatternTokenizer(dfa);
+```
+
 ### `QueryVisitor.consumeTermsMatching` takes `Supplier<ByteRunnable>`
 
 Because automata may now be a DFA or an NFA, `consumeTermsMatching` takes
@@ -617,35 +646,32 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache.clearCoreCacheKey` now takes `CacheKey` (GITHUB#15558)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
-([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) partitions the
-query cache; keys are `(query, segment)`. `clearCoreCacheKey` takes
-`IndexReader.CacheKey` instead of `Object`. The old `onQueryCache` /
-`onDocIdSetCache` / eviction hooks still compile but now fire once per
-`(segment, query)` entry. Prefer `onCacheEntryInserted` /
-`onCacheEntryEvicted`.
+([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
+query cache into partitions to reduce lock contention. `clearCoreCacheKey` now
+takes `IndexReader.CacheKey` instead of `Object`:
 
 ```java
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
-
-class MyQueryCache extends LRUQueryCache {
-    MyQueryCache(int maxSize, long maxRamBytesUsed) {
-        super(maxSize, maxRamBytesUsed);
-    }
-
-    @Override
-    protected void onCacheEntryInserted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) insertion
-    }
-
-    @Override
-    protected void onCacheEntryEvicted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) eviction
-    }
-}
 ```
+
+The constructors now reject `maxSize <= 0`
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
+off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+`numberOfPartitions` yourself, it must be a power of two and no greater than
+`maxSize`.
+
+`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
+queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
+if you pass `CacheCleanUpParameters` with an executor.
+
+The stats callbacks fire as often as in 10.x. `onQueryCache` and
+`onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
+`onDocIdSetEviction` fire once per `(segment, query)` entry. Clearing a segment
+now fires `onDocIdSetEviction` once per entry instead of once per segment, and
+the reported byte counts differ slightly from 10.x.
 
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 
