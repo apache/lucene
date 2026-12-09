@@ -72,6 +72,7 @@ import org.apache.lucene.search.CollectorManager;
 import org.apache.lucene.search.ConstantScoreQuery;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Explanation;
+import org.apache.lucene.search.FieldDoc;
 import org.apache.lucene.search.FieldExistsQuery;
 import org.apache.lucene.search.FilterScorer;
 import org.apache.lucene.search.IndexSearcher;
@@ -85,6 +86,7 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.Scorer;
 import org.apache.lucene.search.ScorerSupplier;
 import org.apache.lucene.search.SimpleCollector;
+import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.TopScoreDocCollectorManager;
@@ -510,6 +512,76 @@ public class TestJoinUtil extends LuceneTestCase {
     context.close();
   }
 
+  public void testGlobalOrdinalsJoinWithSegmentPartitions() throws Exception {
+    // Sometimes use more keys than one block of the collector's per-block locks.
+    final int numKeys;
+    final int docsPerKey;
+    if (random().nextInt(4) == 0) {
+      numKeys = TestUtil.nextInt(random(), 4097, 9000);
+      docsPerKey = TestUtil.nextInt(random(), 2, 3);
+    } else {
+      numKeys = TestUtil.nextInt(random(), 1, 64);
+      docsPerKey = TestUtil.nextInt(random(), 16, 128);
+    }
+    final int numDocs = numKeys * docsPerKey;
+    final int numPartitions = TestUtil.nextInt(random(), 2, 6);
+    try (Directory dir = newDirectory();
+        IndexWriter w =
+            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(newLogMergePolicy()))) {
+      for (int i = 0; i < numDocs; i++) {
+        w.addDocument(
+            List.of(
+                new SortedDocValuesField("key", new BytesRef(Integer.toString(i % numKeys))),
+                new NumericDocValuesField("score", TestUtil.nextInt(random(), 1, 1000))));
+      }
+      w.forceMerge(1);
+      ExecutorService executor =
+          Executors.newFixedThreadPool(4, new NamedThreadFactory("TestJoinUtil"));
+      try (DirectoryReader reader = DirectoryReader.open(w)) {
+        assertEquals(1, reader.leaves().size());
+        // Partitions of the single segment, searched concurrently.
+        IndexSearcher concurrent =
+            new IndexSearcher(reader, executor) {
+              @Override
+              protected LeafSlice[] slices(List<LeafReaderContext> leaves) {
+                return IndexSearcher.slices(
+                    leaves, (numDocs + numPartitions - 1) / numPartitions, 1, true);
+              }
+            };
+        assertTrue(concurrent.getSlices().length > 1);
+        IndexSearcher sequential = new IndexSearcher(reader);
+        Query from = numericDocValuesScoreQuery("score");
+        Query to = MatchAllDocsQuery.INSTANCE;
+        for (ScoreMode mode : ScoreMode.values()) {
+          // Exact occurrence bounds: every key must be counted exactly docsPerKey times.
+          for (int min : new int[] {0, docsPerKey}) {
+            int max = min == 0 ? Integer.MAX_VALUE : docsPerKey;
+            Query expectedJoin =
+                JoinUtil.createJoinQuery("key", from, to, sequential, mode, null, min, max);
+            Query actualJoin =
+                JoinUtil.createJoinQuery("key", from, to, concurrent, mode, null, min, max);
+            TopDocs expected = sequential.search(expectedJoin, numDocs, Sort.INDEXORDER, true);
+            TopDocs actual = concurrent.search(actualJoin, numDocs, Sort.INDEXORDER, true);
+            assertEquals(numDocs, expected.scoreDocs.length);
+            assertEquals(mode + " min=" + min, numDocs, actual.scoreDocs.length);
+            for (int i = 0; i < numDocs; i++) {
+              assertEquals(expected.scoreDocs[i].doc, actual.scoreDocs[i].doc);
+              if (mode != ScoreMode.None) {
+                assertEquals(
+                    mode + " min=" + min,
+                    ((FieldDoc) expected.scoreDocs[i]).score,
+                    ((FieldDoc) actual.scoreDocs[i]).score,
+                    0f);
+              }
+            }
+          }
+        }
+      } finally {
+        TestUtil.shutdownExecutorService(executor);
+      }
+    }
+  }
+
   public void testMinMaxScore() throws Exception {
     String priceField = "price";
     Query priceQuery = numericDocValuesScoreQuery(priceField);
@@ -778,6 +850,55 @@ public class TestJoinUtil extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+  }
+
+  /**
+   * ScoreMode.None with min/max filtering scores a match as 1, same as the unfiltered None join.
+   */
+  public void testScoreModeNoneWithMinMaxScoresConstant() throws Exception {
+    Directory dir = newDirectory();
+    IndexWriter w =
+        new IndexWriter(
+            dir,
+            newIndexWriterConfig(new MockAnalyzer(random()))
+                .setMergePolicy(NoMergePolicy.INSTANCE));
+    // Parent "a" is referred to by two children, parent "b" by one. Two segments, so the join
+    // goes through the ordinal map.
+    addJoinDoc(w, "a", "to");
+    addJoinDoc(w, "a", "from");
+    w.commit();
+    addJoinDoc(w, "a", "from");
+    addJoinDoc(w, "b", "to");
+    addJoinDoc(w, "b", "from");
+    w.commit();
+
+    DirectoryReader reader = DirectoryReader.open(w);
+    w.close();
+    IndexSearcher searcher = newSearcher(reader);
+    SortedDocValues[] values = new SortedDocValues[reader.leaves().size()];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = DocValues.getSorted(reader.leaves().get(i).reader(), "join");
+    }
+    OrdinalMap ordinalMap = OrdinalMap.build(null, values, PackedInts.DEFAULT);
+    Query fromQuery = new TermQuery(new Term("type", "from"));
+    Query toQuery = new TermQuery(new Term("type", "to"));
+    Query joinQuery =
+        JoinUtil.createJoinQuery(
+            "join", fromQuery, toQuery, searcher, ScoreMode.None, ordinalMap, 2, Integer.MAX_VALUE);
+    TopDocs result = searcher.search(joinQuery, 10);
+    assertEquals(1, result.totalHits.value());
+    assertEquals(1f, result.scoreDocs[0].score, 0f);
+    checkBoost(joinQuery, searcher);
+
+    reader.close();
+    dir.close();
+  }
+
+  private static void addJoinDoc(IndexWriter w, String joinValue, String type) throws IOException {
+    Document doc = new Document();
+    doc.add(new StringField("type", type, Field.Store.NO));
+    doc.add(new SortedDocValuesField("join", new BytesRef(joinValue)));
+    w.addDocument(doc);
   }
 
   // TermsWithScoreCollector.MV.Avg forgets to grow beyond
