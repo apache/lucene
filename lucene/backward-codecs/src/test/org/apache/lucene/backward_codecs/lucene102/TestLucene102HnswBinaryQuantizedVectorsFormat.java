@@ -201,26 +201,56 @@ public class TestLucene102HnswBinaryQuantizedVectorsFormat extends BaseKnnVector
   }
 
   /**
-   * Merges and sequential values reach the raw vectors reader, which opens the raw vectors again
-   * for sequential reads and closes them with the reader.
+   * Merges and sequential values open both raw and quantized vectors again for sequential reads and
+   * close them with the reader.
    */
   public void testMergeInstanceOpensTheRawVectors() throws IOException {
     List<AtomicBoolean> mergeOpens = new CopyOnWriteArrayList<>();
+    List<AtomicBoolean> quantizedMergeOpens = new CopyOnWriteArrayList<>();
     AtomicInteger mergeSlices = new AtomicInteger();
+    AtomicInteger quantizedMergeReads = new AtomicInteger();
     try (Directory dir =
         new FilterDirectory(newDirectory()) {
           @Override
           public IndexInput openInput(String name, IOContext context) throws IOException {
             IndexInput in = super.openInput(name, context);
-            if (name.endsWith(".vec") == false) {
+            boolean isVec = name.endsWith(".vec");
+            boolean isVeb = name.endsWith(".veb");
+            if (isVec == false && isVeb == false) {
               return in;
             }
             boolean sequential = context.hints().contains(DataAccessHint.SEQUENTIAL);
             AtomicBoolean closed = new AtomicBoolean();
             if (sequential) {
-              mergeOpens.add(closed);
+              if (isVec) {
+                mergeOpens.add(closed);
+              } else {
+                quantizedMergeOpens.add(closed);
+              }
             }
-            return new FilterIndexInput(name, in) {
+            return wrapInput(
+                in,
+                name,
+                context,
+                isVec,
+                isVeb,
+                sequential,
+                closed,
+                mergeSlices,
+                quantizedMergeReads);
+          }
+
+          private IndexInput wrapInput(
+              IndexInput input,
+              String name,
+              IOContext context,
+              boolean isVec,
+              boolean isVeb,
+              boolean sequential,
+              AtomicBoolean closed,
+              AtomicInteger mergeSlices,
+              AtomicInteger quantizedMergeReads) {
+            return new FilterIndexInput(name, input) {
               // reads like a memory-mapped input using ADVISE_BY_CONTEXT
               @Override
               public boolean isEfficientFor(IOContext other) {
@@ -230,12 +260,55 @@ public class TestLucene102HnswBinaryQuantizedVectorsFormat extends BaseKnnVector
               }
 
               @Override
+              public IndexInput clone() {
+                return wrapInput(
+                    in.clone(),
+                    name,
+                    context,
+                    isVec,
+                    isVeb,
+                    sequential,
+                    closed,
+                    mergeSlices,
+                    quantizedMergeReads);
+              }
+
+              @Override
+              public byte readByte() throws IOException {
+                if (sequential && isVeb) {
+                  quantizedMergeReads.incrementAndGet();
+                }
+                return super.readByte();
+              }
+
+              @Override
+              public void readBytes(byte[] b, int offset, int len) throws IOException {
+                if (sequential && isVeb) {
+                  quantizedMergeReads.incrementAndGet();
+                }
+                super.readBytes(b, offset, len);
+              }
+
+              @Override
               public IndexInput slice(String sliceDescription, long offset, long length)
                   throws IOException {
                 if (sequential) {
-                  mergeSlices.incrementAndGet(); // the vectors are read through slices
+                  if (isVec) {
+                    mergeSlices.incrementAndGet(); // the vectors are read through slices
+                  } else {
+                    quantizedMergeReads.incrementAndGet();
+                  }
                 }
-                return super.slice(sliceDescription, offset, length);
+                return wrapInput(
+                    super.slice(sliceDescription, offset, length),
+                    name,
+                    context,
+                    isVec,
+                    isVeb,
+                    sequential,
+                    closed,
+                    mergeSlices,
+                    quantizedMergeReads);
               }
 
               @Override
@@ -262,8 +335,16 @@ public class TestLucene102HnswBinaryQuantizedVectorsFormat extends BaseKnnVector
         KnnVectorsReader vectors =
             ((CodecReader) getOnlyLeafReader(reader)).getVectorReader().unwrapReaderForField("f");
         assertEquals(List.of(), mergeOpens);
+        assertEquals(List.of(), quantizedMergeOpens);
         KnnVectorsReader merging = vectors.getMergeInstance();
         assertEquals("the raw vectors were not opened for the merge", 1, mergeOpens.size());
+        assertEquals(
+            "the quantized vectors were not opened for the merge", 1, quantizedMergeOpens.size());
+
+        merging.checkIntegrity(null);
+        assertTrue(
+            "checkIntegrity did not read the sequential quantized input",
+            quantizedMergeReads.get() > 0);
 
         FloatVectorValues actual = merging.getFloatVectorValues("f");
         assertTrue("the merge instance did not read what was opened for it", mergeSlices.get() > 0);
@@ -274,14 +355,20 @@ public class TestLucene102HnswBinaryQuantizedVectorsFormat extends BaseKnnVector
         }
 
         int slices = mergeSlices.get();
+        int qReads = quantizedMergeReads.get();
         vectors.getFloatVectorValues("f", DataAccessHint.SEQUENTIAL);
         assertTrue("sequential values read the same input", mergeSlices.get() > slices);
+        assertTrue(
+            "sequential values read the same quantized input", quantizedMergeReads.get() > qReads);
         assertEquals(1, mergeOpens.size());
+        assertEquals(1, quantizedMergeOpens.size());
 
         merging.finishMerge();
         assertFalse("kept while the reader is open", mergeOpens.get(0).get());
+        assertFalse("kept while the reader is open", quantizedMergeOpens.get(0).get());
       }
       assertTrue("closed with the reader", mergeOpens.get(0).get());
+      assertTrue("closed with the reader", quantizedMergeOpens.get(0).get());
     }
   }
 }
