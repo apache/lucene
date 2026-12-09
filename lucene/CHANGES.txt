@@ -453,6 +453,8 @@ Optimizations
   whose skip index intervals each hold a single value; values are read from the skip index
   instead. (Ignacio Vera)
 
+* GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
+
 Bug Fixes
 ---------------------
 * GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
