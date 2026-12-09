@@ -31,7 +31,7 @@ Optimizations
 
 Bug Fixes
 ---------------------
-* GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
+(No changes)
 
 Other
 ---------------------
@@ -41,6 +41,15 @@ Other
 
 API Changes
 ---------------------
+* GITHUB#17056: Throw exception on LRUQueryCache maxSize <= 0, use IndexSearcher#setQueryCache(null) to
+  disable caching. (Sagar Upadhyaya)
+
+* GITHUB#17111: Remove the deprecated IndexSearcher#search(Query, Collector) overload in favor of
+  IndexSearcher#search(Query, CollectorManager). (Michael Sokolov)
+
+* GITHUB#17054: HNSW vector formats now reject maxConn=1, since merging an HNSW graph with
+  maxConn=1 after deletions never terminates. (Jianliang Qi)
+
 * GITHUB#16997: Monitor's QueryTree subclasses now implement collectTerms(TermCollector), and
   collectTerms(BiConsumer) is final. (Luke Kot-Zaniewski)
 
@@ -345,6 +354,9 @@ Optimizations
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)
 
+* GITHUB#17083: Restore Lucene 10.5's performance for expensive MUST_NOT clauses while preserving
+  10.6's speedups for numeric exclusions. (Evan Darke)
+
 * GITHUB#16145: Bound the prefetch backoff in MemorySegmentIndexInput. The gap between page-cache probes used to
   grow without limit, so under memory pressure prefetch effectively stopped working. A file now probes on every
   prefetch call until 1024 consecutive hits, then every 256th call; a miss goes back to probing on every call.
@@ -426,6 +438,9 @@ Optimizations
 
 * GITHUB#16757: Speed up building cached bit sets in LRUQueryCache. (Ke Wei)
 
+* GITHUB#17059: Building overlapping numeric range facets skips tree branches outside each requested
+  range, reducing setup time for large numbers of overlapping ranges. (Asharam)
+
 * GITHUB#17045: LSBRadixSorter sorts values that are clustered in a small part of their range with
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
@@ -435,12 +450,24 @@ Optimizations
   hit, and no longer opens postings when the segment has too few docs left to pay for them.
   (Asharam)
 
-* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
-  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
-  Character calls. (Ilia Permiashkin)
+* GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
+  instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
+  (Mayya Sharipova)
+
+* GITHUB#17121: Lucene90DocValuesFormat no longer writes values for dense single-valued fields
+  whose skip index intervals each hold a single value; values are read from the skip index
+  instead. (Ignacio Vera)
 
 Bug Fixes
 ---------------------
+* GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
+  splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
+  two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
+
+* GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
+  computing matches (used in highlighting), not just to terms present in the document.
+  (Andrea Cosentino)
+
 * GITHUB#17070: Fix the connection context ids that Nori assigns to user dictionary nouns. They
   were off by one, so the noun was treated as a state-change noun and particles after it were
   chosen as if the presence of a final consonant was reversed. Since this can change the tokens
@@ -450,8 +477,14 @@ Bug Fixes
 * GITHUB#17020: Reduce CachingTokenFilter memory use by not copying stale term bytes in
   CharTermAttributeImpl#clone. (Eugene Rizhkov)
 
+* GITHUB#17028: Fix lost matches and scores in JoinUtil global ordinal joins over a single segment
+  when concurrent search splits the segment into several slices. (Asharam)
+
 * GITHUB#16983: UnifiedHighlighter.Builder#withFlags is no longer ignored when building the
   highlighter. (Christoph Büscher)
+
+* GITHUB#16986: SortingCodecReader's vector values now support copy(), so code that reads them on
+  several threads works with sorted readers. (Ankur Goel)
 
 * GITHUB#17000: Fix ramBytesUsed of the hppc *ObjectHashMap classes to measure values rather than
   cursors. (Chris Parrinello)
@@ -526,6 +559,8 @@ Bug Fixes
 
 * GITHUB#16972: Fix Brazilian "logias" stem replacement. (Simranjeet Singh)
 
+* GITHUB#16993: Preserve distinct suggestions when a duplicate arrives. (Simranjeet Singh)
+
 * GITHUB#16947: Disable index-sort early termination for indexes with parent-child docs.  Index sorts
   only apply to parent documents so naive early termination checks can read the sort value from a child
   document as meaning no later documents would be competitive, and incorrectly miss parent documents.
@@ -541,6 +576,17 @@ Bug Fixes
 * GITHUB#17019: Fix int overflow bugs when sizing FuzzySet. (Greg Miller)
 
 * GITHUB#17053: Avoid flushing pending DocValues updates to disk for merging segments. (Ke Wei)
+
+* GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
+
+* GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
+  when the length does not fit in an int (2GB or more). (Frank Triolo)
+
+* GITHUB#17072: Fix tessellator failure when a hole's leftmost vertex rounds onto an edge of the
+  outer ring. (Ignacio Vera)
+
+* GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
+  updates. (Alan Woodward)
 
 Changes in Runtime Behavior
 ---------------------
@@ -643,6 +689,10 @@ Other
 
 * GITHUB#17080: Add delegate constructors to all Asserting*Format classes. (Simon Cooper)
 
+* GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
+
+* GITHUB#16534: Correct termBytePool reference in FreqProxTermsEnum and clarify pool sharing. (neoremind)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
@@ -653,6 +703,21 @@ Bug Fixes
 * GITHUB#17018: Fix NPE when a span query searches over masked fields that don't have any indexed docs in them (Simon Cooper)
 
 * GITHUB#16896: Fix long overflow in GCD-encoded DocValues range transform. (Ke Wei)
+
+* GITHUB#17107: Fix intoBitSet in SortedSetSelector wrappers, which consumed the current document's
+  ordinals a second time when the iterator was already at or past upTo, selecting the wrong value
+  or reading past the document's last ordinal. (Jianliang Qi)
+
+* GITHUB#17096: Fix ToParentBlockJoinSortField child missing values: siblings excluded by the child
+  filter no longer count as children with a missing value, STRING sorts no longer fail when a
+  missing child value is selected, and a null STRING child missing value now skips children without
+  a value, as documented. (Houston Putman, Nick Shanin)
+
+Optimizations
+---------------------
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
 
 ======================= Lucene 10.6.0 =======================
 

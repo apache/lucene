@@ -50,6 +50,7 @@ import org.apache.lucene.tests.analysis.MockTokenizer;
 import org.apache.lucene.tests.codecs.asserting.AssertingCodec;
 import org.apache.lucene.tests.codecs.asserting.AssertingDocValuesFormat;
 import org.apache.lucene.tests.index.RandomIndexWriter;
+import org.apache.lucene.tests.store.MockDirectoryWrapper;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.RandomLongValues;
 import org.apache.lucene.tests.util.TestUtil;
@@ -1955,5 +1956,78 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     assertEquals(0, cachingDir.listCachedFiles().length);
 
     IOUtils.close(reader, writer, cachingDir);
+  }
+
+  public void testFailureReopeningReaderAfterWritingUpdates() throws Exception {
+    MockDirectoryWrapper dir = newMockDirectory();
+    dir.setCheckIndexOnClose(false);
+    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriter writer = new IndexWriter(dir, conf);
+    final int numDocs = 10;
+    for (int i = 0; i < numDocs; i++) {
+      Document doc = new Document();
+      doc.add(new StringField("id", "doc" + i, Store.NO));
+      doc.add(new NumericDocValuesField("f", 1L));
+      writer.addDocument(doc);
+    }
+    writer.commit();
+
+    DirectoryReader reader = DirectoryReader.open(writer);
+    writer.updateNumericDocValue(new Term("id", "doc0"), "f", 2L);
+    reader = reopenWithFailureCreatingReader(dir, writer, reader);
+    assertEquals(2L + (numDocs - 1), sumOfValues(reader));
+    writer.updateNumericDocValue(new Term("id", "doc1"), "f", 3L);
+    reader.close();
+    writer.commit();
+    writer.close();
+
+    DirectoryReader committed = DirectoryReader.open(dir);
+    assertEquals(2L + 3L + (numDocs - 2), sumOfValues(committed));
+    committed.close();
+    TestUtil.checkIndex(dir);
+    dir.close();
+  }
+
+  private static long sumOfValues(DirectoryReader reader) throws IOException {
+    long sum = 0;
+    for (LeafReaderContext context : reader.leaves()) {
+      NumericDocValues values = context.reader().getNumericDocValues("f");
+      for (int doc = 0; doc < context.reader().maxDoc(); doc++) {
+        assertEquals(doc, values.advance(doc));
+        sum += values.longValue();
+      }
+    }
+    return sum;
+  }
+
+  private DirectoryReader reopenWithFailureCreatingReader(
+      MockDirectoryWrapper dir, IndexWriter writer, DirectoryReader reader) throws IOException {
+    AtomicInteger failures = new AtomicInteger();
+    MockDirectoryWrapper.Failure failure =
+        new MockDirectoryWrapper.Failure() {
+          @Override
+          public void eval(MockDirectoryWrapper dir) throws IOException {
+            if (doFail && failures.get() == 0) {
+              for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                if (frame.getMethodName().equals("createNewReaderWithLatestLiveDocs")) {
+                  failures.incrementAndGet();
+                  throw new IOException("simulated failure while reopening the segment reader");
+                }
+              }
+            }
+          }
+        };
+    dir.failOn(failure);
+    failure.setDoFail();
+    DirectoryReader reopened;
+    try {
+      reopened = DirectoryReader.openIfChanged(reader, writer);
+    } finally {
+      failure.clearDoFail();
+    }
+    assertEquals(1, failures.get());
+    assertNotNull(reopened);
+    reader.close();
+    return reopened;
   }
 }
