@@ -251,8 +251,9 @@ final class SegmentTermsEnum extends BaseTermsEnum {
   }
 
   private IOBooleanSupplier prepareSeekExact(BytesRef target, boolean prefetch) throws IOException {
-    long rewoundBlockFP = -1;
-    int rewoundBlockLimit = 0;
+    // Record rewind without reload block's state.
+    long withOutReloadFp = -1;
+    int origNextEnt = -1;
 
     if (fr.size() > 0 && (target.compareTo(fr.getMin()) < 0 || target.compareTo(fr.getMax()) > 0)) {
       return null;
@@ -360,17 +361,22 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         //   System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-        int previousEntry = lastFrame.nextEnt;
-        if (lastFrame.rewindForSeek()
-            && lastFrame == currentFrame
-            && termExists
-            && lastFrame.isLeafBlock
-            && previousEntry > 0) {
-          // The previous term is greater than the target, so we can stop there.
-          rewoundBlockFP = lastFrame.fp;
-          rewoundBlockLimit = previousEntry;
-        }
+        // We got lastFrame by comparing target and last seeked term(at this point, currentFrame is
+        // last seeked block), and less than last seeked term. If lastFrame's fp is same with
+        // currentFrame's fp, and finally we seek the same block, we can reduce entCount to nextEnt.
+        boolean currentIsLast = currentFrame.fp == lastFrame.fp;
         currentFrame = lastFrame;
+
+        if (shouldRewind()) {
+          currentFrame.rewind();
+        } else {
+          // Prepare to reduce entCount.
+          if (currentIsLast && currentFrame.isLeafBlock) {
+            origNextEnt = currentFrame.nextEnt;
+            withOutReloadFp = currentFrame.fp;
+          }
+          currentFrame.rewindWithoutReload();
+        }
       } else {
         // Target is exactly the same as current term
         assert term.length() == target.length;
@@ -446,7 +452,7 @@ final class SegmentTermsEnum extends BaseTermsEnum {
           return null;
         }
 
-        return getIOBooleanSupplier(target, prefetch, rewoundBlockFP, rewoundBlockLimit);
+        return getIOBooleanSupplier(target, prefetch, withOutReloadFp, origNextEnt);
       } else {
         // Follow this node
         node = nextNode;
@@ -483,12 +489,11 @@ final class SegmentTermsEnum extends BaseTermsEnum {
       return null;
     }
 
-    return getIOBooleanSupplier(target, prefetch, rewoundBlockFP, rewoundBlockLimit);
+    return getIOBooleanSupplier(target, prefetch, withOutReloadFp, origNextEnt);
   }
 
   private IOBooleanSupplier getIOBooleanSupplier(
-      BytesRef target, boolean prefetch, long rewoundBlockFP, int rewoundBlockLimit)
-      throws IOException {
+      BytesRef target, boolean prefetch, long withOutReloadFp, int origNextEnt) throws IOException {
     boolean doDefer;
     if (prefetch) {
       doDefer = currentFrame.prefetchBlock();
@@ -501,8 +506,20 @@ final class SegmentTermsEnum extends BaseTermsEnum {
       public boolean get() throws IOException {
         currentFrame.loadBlock();
 
-        final SeekStatus result =
-            currentFrame.scanToTerm(target, true, rewoundBlockFP, rewoundBlockLimit);
+        // If we still stay on withOutReload frame, reduce entCount to nextEnt.
+        int origEntCount = -1;
+        if (currentFrame.fp == withOutReloadFp && origNextEnt != 0) {
+          origEntCount = currentFrame.entCount;
+          currentFrame.entCount = origNextEnt;
+        }
+
+        final SeekStatus result = currentFrame.scanToTerm(target, true);
+
+        // Restore entCount to origEntCount.
+        if (origEntCount != -1) {
+          currentFrame.entCount = origEntCount;
+        }
+
         if (result == SeekStatus.FOUND) {
           // if (DEBUG) {
           //   System.out.println("  return FOUND term=" + term.utf8ToString() + " " + term);
@@ -538,8 +555,9 @@ final class SegmentTermsEnum extends BaseTermsEnum {
 
   @Override
   public SeekStatus seekCeil(BytesRef target) throws IOException {
-    long rewoundBlockFP = -1;
-    int rewoundBlockLimit = 0;
+    // Record rewind without reload block's state.
+    long withOutReloadFp = -1;
+    int origNextEnt = -1;
 
     term.grow(1 + target.length);
 
@@ -641,17 +659,22 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         // System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-        int previousEntry = lastFrame.nextEnt;
-        if (lastFrame.rewindForSeek()
-            && lastFrame == currentFrame
-            && termExists
-            && lastFrame.isLeafBlock
-            && previousEntry > 0) {
-          // The previous term is greater than the target, so we can stop there.
-          rewoundBlockFP = lastFrame.fp;
-          rewoundBlockLimit = previousEntry;
-        }
+        // We got lastFrame by comparing target and last seeked term(at this point, currentFrame is
+        // last seeked block), and less than last seeked term. If lastFrame's fp is same with
+        // currentFrame's fp, and finally we seek the same block, we can reduce entCount to nextEnt.
+        boolean currentIsLast = currentFrame.fp == lastFrame.fp;
         currentFrame = lastFrame;
+
+        if (shouldRewind()) {
+          currentFrame.rewind();
+        } else {
+          // Prepare to reduce entCount.
+          if (currentIsLast && currentFrame.isLeafBlock) {
+            origNextEnt = currentFrame.nextEnt;
+            withOutReloadFp = currentFrame.fp;
+          }
+          currentFrame.rewindWithoutReload();
+        }
       } else {
         // Target is exactly the same as current term
         assert term.length() == target.length;
@@ -716,9 +739,21 @@ final class SegmentTermsEnum extends BaseTermsEnum {
 
         currentFrame.loadBlock();
 
+        // If we still stay on withOutReload frame, reduce entCount to nextEnt.
+        int origEntCount = -1;
+        if (currentFrame.fp == withOutReloadFp && origNextEnt != 0) {
+          origEntCount = currentFrame.entCount;
+          currentFrame.entCount = origNextEnt;
+        }
+
         // if (DEBUG) System.out.println("  now scanToTerm");
-        final SeekStatus result =
-            currentFrame.scanToTerm(target, false, rewoundBlockFP, rewoundBlockLimit);
+        final SeekStatus result = currentFrame.scanToTerm(target, false);
+
+        // Restore entCount to origEntCount.
+        if (origEntCount != -1) {
+          currentFrame.entCount = origEntCount;
+        }
+
         if (result == SeekStatus.END) {
           term.copyBytes(target);
           termExists = false;
@@ -769,8 +804,19 @@ final class SegmentTermsEnum extends BaseTermsEnum {
 
     currentFrame.loadBlock();
 
-    final SeekStatus result =
-        currentFrame.scanToTerm(target, false, rewoundBlockFP, rewoundBlockLimit);
+    // If we still stay on withOutReload frame, reduce entCount to nextEnt.
+    int origEntCount = -1;
+    if (currentFrame.fp == withOutReloadFp && origNextEnt != 0) {
+      origEntCount = currentFrame.entCount;
+      currentFrame.entCount = origNextEnt;
+    }
+
+    final SeekStatus result = currentFrame.scanToTerm(target, false);
+
+    // Restore entCount to origEntCount.
+    if (origEntCount != -1) {
+      currentFrame.entCount = origEntCount;
+    }
 
     if (result == SeekStatus.END) {
       term.copyBytes(target);
@@ -789,6 +835,20 @@ final class SegmentTermsEnum extends BaseTermsEnum {
     } else {
       return result;
     }
+  }
+
+  // We should rewind a block in two cases:
+  // 1: currentFrame.fp != currentFrame.fpOrig. This is a floor multi-block and not the first one.
+  // 2: currentFrame.nextEnt == -1. This is a block we pushed in stack but haven't loaded its data,
+  // or a block we just changed its fp and set nextEnt to -1 by scanToFloorFrame to prepare reload.
+  // This means we only rewindWithoutReload for non-floor block or first floor block.
+  // TODO: We need currentFrame's first entry to judge whether we can rewindWithoutReload for
+  // non-first floor blocks.
+  private boolean shouldRewind() {
+    if (currentFrame.fp != currentFrame.fpOrig || currentFrame.nextEnt == -1) {
+      return true;
+    }
+    return false;
   }
 
   @SuppressWarnings("unused")

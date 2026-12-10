@@ -302,26 +302,6 @@ final class SegmentTermsEnumFrame {
     */
   }
 
-  // Reuse the buffers only for a loaded block at its original file pointer.
-  boolean rewindForSeek() {
-    if (fp != fpOrig || nextEnt == -1) {
-      rewind();
-      return false;
-    }
-
-    nextEnt = 0;
-    hasTerms = hasTermsOrig;
-    suffixesReader.setPosition(0);
-    suffixLengthsReader.setPosition(0);
-    statsReader.setPosition(0);
-    bytesReader.setPosition(0);
-    metaDataUpto = 0;
-    statsSingletonRunLength = 0;
-    state.termBlockOrd = 0;
-    lastSubFP = -1;
-    return true;
-  }
-
   // Decodes next entry; returns true if it's a sub-block
   public boolean next() throws IOException {
     if (isLeafBlock) {
@@ -560,15 +540,12 @@ final class SegmentTermsEnumFrame {
   }
 
   // NOTE: sets startBytePos/suffix as a side effect
-  SeekStatus scanToTerm(
-      BytesRef target, boolean exactOnly, long rewoundBlockFP, int rewoundBlockLimit)
-      throws IOException {
+  public SeekStatus scanToTerm(BytesRef target, boolean exactOnly) throws IOException {
     if (isLeafBlock) {
-      int limit = fp == rewoundBlockFP ? rewoundBlockLimit : entCount;
       if (allEqual) {
-        return binarySearchTermLeaf(target, exactOnly, limit);
+        return binarySearchTermLeaf(target, exactOnly);
       } else {
-        return scanToTermLeaf(target, exactOnly, limit);
+        return scanToTermLeaf(target, exactOnly);
       }
     } else {
       return scanToTermNonLeaf(target, exactOnly);
@@ -582,7 +559,7 @@ final class SegmentTermsEnumFrame {
 
   // Target's prefix matches this block's prefix; we
   // scan the entries to check if the suffix matches.
-  private SeekStatus scanToTermLeaf(BytesRef target, boolean exactOnly, int limit) {
+  public SeekStatus scanToTermLeaf(BytesRef target, boolean exactOnly) throws IOException {
 
     // if (DEBUG) System.out.println("    scanToTermLeaf: block fp=" + fp + " prefix=" + prefix +
     // " nextEnt=" + nextEnt + " (of " + entCount + ") target=" +
@@ -594,7 +571,7 @@ final class SegmentTermsEnumFrame {
     ste.termExists = true;
     subCode = 0;
 
-    if (nextEnt == limit) {
+    if (nextEnt == entCount) {
       if (exactOnly) {
         fillTerm();
       }
@@ -652,7 +629,7 @@ final class SegmentTermsEnumFrame {
         // if (DEBUG) System.out.println("        found!");
         return SeekStatus.FOUND;
       }
-    } while (nextEnt < limit);
+    } while (nextEnt < entCount);
 
     // It is possible (and OK) that terms index pointed us
     // at this block, but, we scanned the entire block and
@@ -677,7 +654,7 @@ final class SegmentTermsEnumFrame {
   // Target's prefix matches this block's prefix;
   // And all suffixes have the same length in this block,
   // we binary search the entries to check if the suffix matches.
-  private SeekStatus binarySearchTermLeaf(BytesRef target, boolean exactOnly, int limit) {
+  public SeekStatus binarySearchTermLeaf(BytesRef target, boolean exactOnly) throws IOException {
     // if (DEBUG) System.out.println("    binarySearchTermLeaf: block fp=" + fp + " prefix=" +
     // prefix + "
     // nextEnt=" + nextEnt + " (of " + entCount + ") target=" + brToString(target) + " term=" +
@@ -688,7 +665,7 @@ final class SegmentTermsEnumFrame {
     ste.termExists = true;
     subCode = 0;
 
-    if (nextEnt == limit) {
+    if (nextEnt == entCount) {
       if (exactOnly) {
         fillTerm();
       }
@@ -701,7 +678,7 @@ final class SegmentTermsEnumFrame {
     // TODO early terminate when target length unequals suffix + prefix.
     // But we need to keep the same status with scanToTermLeaf.
     int start = nextEnt;
-    int end = limit - 1;
+    int end = entCount - 1;
     // Binary search the entries (terms) in this leaf block:
     int cmp = 0;
     while (start <= end) {
@@ -742,7 +719,7 @@ final class SegmentTermsEnumFrame {
     // bee fop).
     // if (DEBUG) System.out.println("      block end");
     SeekStatus seekStatus;
-    if (end < limit - 1) {
+    if (end < entCount - 1) {
       seekStatus = SeekStatus.NOT_FOUND;
       // If binary search ended at the less term, and greater term exists.
       // We need to advance to the greater term.

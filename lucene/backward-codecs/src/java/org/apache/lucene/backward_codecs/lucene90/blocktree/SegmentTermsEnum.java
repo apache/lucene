@@ -309,9 +309,6 @@ final class SegmentTermsEnum extends BaseTermsEnum {
   }
 
   private IOBooleanSupplier prepareSeekExact(BytesRef target, boolean prefetch) throws IOException {
-    long rewoundBlockFP = -1;
-    int rewoundBlockLimit = 0;
-
     if (fr.index == null) {
       throw new IllegalStateException("terms index was not loaded");
     }
@@ -424,18 +421,8 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         //   System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-
-        int previousEntry = lastFrame.nextEnt;
-        if (lastFrame.rewindForSeek()
-            && lastFrame == currentFrame
-            && termExists
-            && lastFrame.isLeafBlock
-            && previousEntry > 0) {
-          // The previous term is greater than the target, so we can stop there.
-          rewoundBlockFP = lastFrame.fp;
-          rewoundBlockLimit = previousEntry;
-        }
         currentFrame = lastFrame;
+        currentFrame.rewind();
       } else {
         // Target is exactly the same as current term
         assert term.length() == target.length;
@@ -520,13 +507,10 @@ final class SegmentTermsEnum extends BaseTermsEnum {
           currentFrame.prefetchBlock();
         }
 
-        long blockFP = rewoundBlockFP;
-        int blockLimit = rewoundBlockLimit;
         return () -> {
           currentFrame.loadBlock();
 
-          final SeekStatus result = currentFrame.scanToTerm(target, true, blockFP, blockLimit);
-
+          final SeekStatus result = currentFrame.scanToTerm(target, true);
           if (result == SeekStatus.FOUND) {
             // if (DEBUG) {
             //   System.out.println("  return FOUND term=" + term.utf8ToString() + " " + term);
@@ -584,13 +568,10 @@ final class SegmentTermsEnum extends BaseTermsEnum {
       currentFrame.prefetchBlock();
     }
 
-    long blockFP = rewoundBlockFP;
-    int blockLimit = rewoundBlockLimit;
     return () -> {
       currentFrame.loadBlock();
 
-      final SeekStatus result = currentFrame.scanToTerm(target, true, blockFP, blockLimit);
-
+      final SeekStatus result = currentFrame.scanToTerm(target, true);
       if (result == SeekStatus.FOUND) {
         // if (DEBUG) {
         //   System.out.println("  return FOUND term=" + term.utf8ToString() + " " + term);
@@ -620,8 +601,6 @@ final class SegmentTermsEnum extends BaseTermsEnum {
 
   @Override
   public SeekStatus seekCeil(BytesRef target) throws IOException {
-    long rewoundBlockFP = -1;
-    int rewoundBlockLimit = 0;
 
     if (fr.index == null) {
       throw new IllegalStateException("terms index was not loaded");
@@ -729,18 +708,8 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         // System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-
-        int previousEntry = lastFrame.nextEnt;
-        if (lastFrame.rewindForSeek()
-            && lastFrame == currentFrame
-            && termExists
-            && lastFrame.isLeafBlock
-            && previousEntry > 0) {
-          // The previous term is greater than the target, so we can stop there.
-          rewoundBlockFP = lastFrame.fp;
-          rewoundBlockLimit = previousEntry;
-        }
         currentFrame = lastFrame;
+        currentFrame.rewind();
       } else {
         // Target is exactly the same as current term
         assert term.length() == target.length;
@@ -811,9 +780,7 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         currentFrame.loadBlock();
 
         // if (DEBUG) System.out.println("  now scanToTerm");
-        final SeekStatus result =
-            currentFrame.scanToTerm(target, false, rewoundBlockFP, rewoundBlockLimit);
-
+        final SeekStatus result = currentFrame.scanToTerm(target, false);
         if (result == SeekStatus.END) {
           term.copyBytes(target);
           termExists = false;
@@ -869,8 +836,7 @@ final class SegmentTermsEnum extends BaseTermsEnum {
 
     currentFrame.loadBlock();
 
-    final SeekStatus result =
-        currentFrame.scanToTerm(target, false, rewoundBlockFP, rewoundBlockLimit);
+    final SeekStatus result = currentFrame.scanToTerm(target, false);
 
     if (result == SeekStatus.END) {
       term.copyBytes(target);
