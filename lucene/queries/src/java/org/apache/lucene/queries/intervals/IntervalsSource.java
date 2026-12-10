@@ -76,29 +76,18 @@ public abstract class IntervalsSource {
   /**
    * Expert: return the set of disjunctions that make up this IntervalsSource
    *
-   * <p>This allows sources that minimize their intervals (for example Ordered or Unordered) to
-   *
-   * <p>Alternatives of the same fixed width can never strictly contain one another, so minimizing
-   * over a group of them never hides one behind another, and a source may combine them into a
-   * single disjunction rather than expand them. A source built over a group of them can still hide
-   * intervals: it is wider or narrower depending on which alternative matched, and a narrower one
-   * hides a wider one it contains. That is only safe if the source has a fixed width however its
-   * alternatives are combined, as a phrase does, or if the parent does not need the wider one.
-   *
-   * <p>A parent that discards intervals with more than {@code maxGaps} gaps does not need the wider
-   * ones. Ordered and unordered sources can apply the limit as they minimize, so that a narrower
-   * interval with too many gaps cannot hide a wider one that is within it. They may then combine
-   * alternatives freely, and should return sources that apply the limit. A source that wraps
-   * another and returns its intervals as they are should pass the limit on; one that looks at the
-   * extent of the intervals it wraps needs all of them, so should pull them up without a limit, and
-   * then apply it.
+   * <p>Sources that minimize their subintervals (for example, ordered and unordered) can miss
+   * matches if the subinterval can vary in width across a document.  To avoid this, sources
+   * can pull up the disjunctions of their sub-sources and rewrite themselves so that, for
+   * example, {@code ordered("a", or("b", "c d"))} becomes
+   * {@code or(ordered("a", "b"), ordered("a", "c d"))}.
    *
    * <p>Sources that combine or wrap other sources should ask them for their disjunctions, and
    * rebuild themselves around each one. Most other implementations can return {@code
    * Collections.singleton(this)}
    *
-   * @param maxGaps the most gaps that the parent will accept in an interval of this source, or
-   *     {@link Integer#MAX_VALUE} if it does not limit them
+   * @param maxGaps the maximum gaps that the parent will accept in an interval of this source,
+   *                or {@link Integer#MAX_VALUE} if it does not limit them
    */
   public abstract Collection<IntervalsSource> pullUpDisjunctions(int maxGaps);
 

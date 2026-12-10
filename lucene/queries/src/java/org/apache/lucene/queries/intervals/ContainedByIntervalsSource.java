@@ -89,17 +89,16 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
 
   @Override
   public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
-    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
-      List<IntervalsSource> pulledUp = new ArrayList<>();
-      for (IntervalsSource limited : small.pullUpDisjunctions(maxGaps)) {
-        pulledUp.addAll(
-            Disjunctions.pullUpThrough(
-                big, Disjunctions.UNLIMITED_GAPS, s -> new ContainedByIntervalsSource(limited, s)));
-      }
-      return pulledUp;
+    // the gaps are those of small, but it is big that needs all of its intervals
+    Collection<IntervalsSource> smalls =
+        maxGaps == Disjunctions.UNLIMITED_GAPS ? List.of(small) : small.pullUpDisjunctions(maxGaps);
+    List<IntervalsSource> pulledUp = new ArrayList<>();
+    for (IntervalsSource s : smalls) {
+      pulledUp.addAll(
+          Disjunctions.pullUpThrough(
+              big, Disjunctions.UNLIMITED_GAPS, b -> new ContainedByIntervalsSource(s, b)));
     }
-    return Disjunctions.pullUpThenLimitGaps(
-        big, maxGaps, s -> new ContainedByIntervalsSource(small, s));
+    return pulledUp;
   }
 
   @Override
