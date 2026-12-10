@@ -231,12 +231,21 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     assertNotEquals(ifRewritten, actual);
   }
 
+  // The number of separate sources that a maxgaps source was rewritten into
+  private static int alternatives(IntervalsSource source) {
+    return source instanceof DisjunctionIntervalsSource disjunction
+        ? disjunction.subSources.size()
+        : 1;
+  }
+
   public void testFixedWidthAlternativesAreGrouped() {
     IntervalsSource source =
-        Intervals.unordered(
-            term("a"), or(phrase("b", "c"), phrase("d", "e"), term("f"), term("g")));
+        maxgaps(
+            5,
+            Intervals.unordered(
+                term("a"), or(phrase("b", "c"), phrase("d", "e"), term("f"), term("g"))));
     // one group of width 2, one of width 1
-    assertEquals(2, source.pullUpDisjunctions().size());
+    assertEquals(2, alternatives(source));
   }
 
   public void testFixedWidthGroupingShrinksCrossProduct() {
@@ -250,14 +259,13 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     IntervalsSource right =
         or(phrase("j", "k"), phrase("l", "m"), term("n"), phrase("o", "p", "q"));
     // 3 widths on each side
-    assertEquals(9, Intervals.unordered(left, right).pullUpDisjunctions().size());
-    assertEquals(9, maxgaps(3, Intervals.unordered(left, right)).pullUpDisjunctions().size());
+    assertEquals(9, alternatives(maxgaps(3, Intervals.unordered(left, right))));
   }
 
   public void testFixedWidthIsCarriedThroughWrappers() {
     IntervalsSource wrapped =
         or(maxgaps(0, phrase("a", "b")), containing(phrase("c", "d"), term("c")), phrase("e", "f"));
-    assertEquals(1, Intervals.unordered(term("x"), wrapped).pullUpDisjunctions().size());
+    assertEquals(1, alternatives(maxgaps(3, Intervals.unordered(term("x"), wrapped))));
   }
 
   public void testVariableWidthAlternativesAreNotGrouped() {
@@ -265,9 +273,8 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     IntervalsSource variable2 = Intervals.ordered(term("d"), term("e"));
     assertEquals(
         4,
-        Intervals.unordered(term("x"), or(variable, variable2, phrase("f", "g")))
-            .pullUpDisjunctions()
-            .size());
+        alternatives(
+            maxgaps(3, Intervals.unordered(term("x"), or(variable, variable2, phrase("f", "g"))))));
   }
 
   public void testMaxExtent() {
@@ -288,38 +295,40 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     IntervalsSource disjunction =
         or(Intervals.extend(term("court"), 1, 0), phrase("court", "order"));
     IntervalsSource source = Intervals.unordered(disjunction, term("ruling"));
-    assertEquals(2, source.pullUpDisjunctions().size());
+    assertEquals(2, alternatives(maxgaps(2, source)));
   }
 
-  public void testMaxGapsSplitsGroupsNextToVariableWidthClause() {
+  public void testMaxGapsGroupsNextToVariableWidthClause() {
     IntervalsSource source =
         Intervals.unordered(or(term("a"), term("b")), term("c"), ordered(term("e"), term("f")));
-    // only maxgaps counts gaps, so the group stays together without it
-    assertEquals(1, source.pullUpDisjunctions().size());
-    assertEquals(2, maxgaps(2, source).pullUpDisjunctions().size());
-    assertEquals(2, maxgaps(2, containing(source, term("x"))).pullUpDisjunctions().size());
+    // maxgaps applies its limit while the unordered source minimizes, so it needs no expansion
+    assertEquals(1, alternatives(maxgaps(2, source)));
+    // anything else that looks at the intervals needs them all, so nothing is grouped
+    assertEquals(2, source.pullUpDisjunctions(IntervalsSource.Grouping.FIXED).size());
+    assertEquals(2, alternatives(containing(source, term("x"))));
+    assertEquals(2, alternatives(maxgaps(2, containing(source, term("x")))));
   }
 
-  public void testMaxGapsSplitsOnlyCombinationsWithVariableWidthClause() {
-    // the variable-width alternative of the second clause sits only in some combinations
+  public void testMaxGapsGroupsEveryCombination() {
     IntervalsSource source =
         Intervals.unordered(
             or(term("a"), term("b")), or(term("c"), term("d"), ordered(term("e"), term("f"))));
-    // [or(a,b), or(c,d)] stays grouped; [or(a,b), ORDERED(e,f)] is split in two
-    assertEquals(3, maxgaps(2, source).pullUpDisjunctions().size());
+    // [or(a,b), or(c,d)] and [or(a,b), ORDERED(e,f)]
+    assertEquals(2, alternatives(maxgaps(2, source)));
   }
 
-  public void testMaxGapsFallsBackToGroupingWhenSplitIsTooLarge() {
+  public void testMaxGapsDoesNotExpandWhereOtherSourcesMust() {
     IntervalsSource source =
         Intervals.unordered(
             or(term("a"), term("b"), term("c")),
             or(term("d"), term("e"), term("f")),
             ordered(term("x"), term("y")));
-    assertEquals(9, maxgaps(2, source).pullUpDisjunctions().size());
     int maxClauseCount = IndexSearcher.getMaxClauseCount();
     try {
       IndexSearcher.setMaxClauseCount(4);
-      assertEquals(1, maxgaps(2, source).pullUpDisjunctions().size());
+      assertEquals(1, alternatives(maxgaps(2, source)));
+      // 3 x 3 combinations cannot be grouped, as the unordered source is not fixed width
+      expectThrows(IllegalArgumentException.class, () -> containing(source, term("x")));
     } finally {
       IndexSearcher.setMaxClauseCount(maxClauseCount);
     }

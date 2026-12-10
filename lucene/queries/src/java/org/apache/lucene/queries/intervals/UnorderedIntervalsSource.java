@@ -57,7 +57,11 @@ class UnorderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
   }
 
   private UnorderedIntervalsSource(List<IntervalsSource> sources) {
-    super(sources);
+    this(sources, Integer.MAX_VALUE);
+  }
+
+  private UnorderedIntervalsSource(List<IntervalsSource> sources, int maxGaps) {
+    super(sources, maxGaps);
   }
 
   @Override
@@ -80,24 +84,20 @@ class UnorderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-  }
-
-  @Override
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
-    return Disjunctions.pullUp(subSources, grouping, UnorderedIntervalsSource::new);
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+    int limit = grouping instanceof Grouping.MaxGaps(int gaps) ? Math.min(gaps, maxGaps) : maxGaps;
+    return Disjunctions.pullUp(subSources, grouping, s -> new UnorderedIntervalsSource(s, limit));
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(this.subSources);
+    return Objects.hash(this.subSources, maxGaps);
   }
 
   @Override
   public boolean equals(Object other) {
     if (other instanceof UnorderedIntervalsSource o) {
-      return Objects.equals(this.subSources, o.subSources);
+      return maxGaps == o.maxGaps && Objects.equals(this.subSources, o.subSources);
     }
     return false;
   }
@@ -149,37 +149,53 @@ class UnorderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
       }
     }
 
+    // Candidates within a round share the same right end and run from widest to narrowest. The
+    // narrowest that onMatch accepts is returned, so a candidate that is rejected cannot hide a
+    // wider one that is not.
     @Override
     public int nextInterval() throws IOException {
-      // first, find a matching interval
-      while (this.queue.size() == subIterators.length && queue.top().start() == start) {
-        IntervalIterator it = queue.pop();
-        if (it != null && it.nextInterval() != IntervalIterator.NO_MORE_INTERVALS) {
-          queue.add(it);
-          updateRightExtreme(it);
+      while (true) {
+        // first, find a matching interval
+        while (this.queue.size() == subIterators.length && queue.top().start() == start) {
+          IntervalIterator it = queue.pop();
+          if (it != null && it.nextInterval() != IntervalIterator.NO_MORE_INTERVALS) {
+            queue.add(it);
+            updateRightExtreme(it);
+          }
         }
-      }
-      if (this.queue.size() < subIterators.length)
-        return start = end = IntervalIterator.NO_MORE_INTERVALS;
-      // then, minimize it
-      do {
-        start = queue.top().start();
-        end = queueEnd;
-        slop = width();
-        for (IntervalIterator it : subIterators) {
-          slop -= it.width();
-        }
-        onMatch.onMatch();
-        if (queue.top().end() == end) {
+        if (this.queue.size() < subIterators.length)
+          return start = end = IntervalIterator.NO_MORE_INTERVALS;
+        // then, minimize it
+        boolean accepted = false;
+        int candidateStart, candidateEnd;
+        do {
+          candidateStart = queue.top().start();
+          candidateEnd = queueEnd;
+          int candidateSlop = candidateEnd - candidateStart + 1;
+          for (IntervalIterator it : subIterators) {
+            candidateSlop -= it.width();
+          }
+          if (onMatch.onMatch(candidateSlop)) {
+            accepted = true;
+            start = candidateStart;
+            end = candidateEnd;
+            slop = candidateSlop;
+          }
+          if (queue.top().end() == candidateEnd) {
+            break;
+          }
+          IntervalIterator it = queue.pop();
+          if (it != null && it.nextInterval() != IntervalIterator.NO_MORE_INTERVALS) {
+            queue.add(it);
+            updateRightExtreme(it);
+          }
+        } while (this.queue.size() == subIterators.length && candidateEnd == queueEnd);
+        if (accepted) {
           return start;
         }
-        IntervalIterator it = queue.pop();
-        if (it != null && it.nextInterval() != IntervalIterator.NO_MORE_INTERVALS) {
-          queue.add(it);
-          updateRightExtreme(it);
-        }
-      } while (this.queue.size() == subIterators.length && end == queueEnd);
-      return start;
+        // every candidate in this round was rejected, so skip past it and look for the next one
+        start = candidateStart;
+      }
     }
 
     @Override

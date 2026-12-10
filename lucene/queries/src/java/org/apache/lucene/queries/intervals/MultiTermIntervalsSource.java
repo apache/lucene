@@ -168,7 +168,7 @@ class MultiTermIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singleton(this);
   }
 

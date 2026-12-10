@@ -62,14 +62,9 @@ class FixedFieldIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-  }
-
-  @Override
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     Collection<IntervalsSource> inner = Disjunctions.pullUpDisjunctions(source, grouping);
-    if (inner.size() == 1) {
+    if (inner.size() == 1 && inner.iterator().next() == source) {
       return Collections.singleton(this);
     }
     return inner.stream()

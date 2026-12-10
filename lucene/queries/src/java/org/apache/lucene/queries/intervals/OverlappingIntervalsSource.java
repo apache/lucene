@@ -18,6 +18,7 @@
 package org.apache.lucene.queries.intervals;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -28,7 +29,15 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   private final IntervalsSource source;
   private final IntervalsSource reference;
 
-  OverlappingIntervalsSource(IntervalsSource source, IntervalsSource reference) {
+  static IntervalsSource build(IntervalsSource source, IntervalsSource reference) {
+    return Intervals.or(
+        Disjunctions.pullUp(
+            Arrays.asList(source, reference),
+            Grouping.FIXED,
+            ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1))));
+  }
+
+  private OverlappingIntervalsSource(IntervalsSource source, IntervalsSource reference) {
     super(Arrays.asList(source, reference));
     this.source = source;
     this.reference = reference;
@@ -81,16 +90,25 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-  }
-
-  @Override
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
-    return Disjunctions.pullUp(
-        Arrays.asList(source, reference),
-        grouping,
-        ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+    Grouping expanded = grouping instanceof Grouping.MaxGaps ? Grouping.FIXED : grouping;
+    List<IntervalsSource> pulledUp =
+        Disjunctions.pullUp(
+            Arrays.asList(source, reference),
+            expanded,
+            ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
+    if (grouping instanceof Grouping.MaxGaps maxGaps) {
+      // the expanded sources have nothing left to expand, so this only applies the limit
+      List<IntervalsSource> limited = new ArrayList<>();
+      for (IntervalsSource overlapping : pulledUp) {
+        OverlappingIntervalsSource o = (OverlappingIntervalsSource) overlapping;
+        for (IntervalsSource limitedSource : Disjunctions.limitGaps(List.of(o.source), maxGaps)) {
+          limited.add(new OverlappingIntervalsSource(limitedSource, o.reference));
+        }
+      }
+      return limited;
+    }
+    return pulledUp;
   }
 
   @Override

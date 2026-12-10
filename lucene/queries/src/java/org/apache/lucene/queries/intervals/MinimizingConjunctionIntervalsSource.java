@@ -29,10 +29,20 @@ import org.apache.lucene.search.QueryVisitor;
 abstract class MinimizingConjunctionIntervalsSource extends IntervalsSource {
 
   protected final List<IntervalsSource> subSources;
+  // matches with more gaps than this are not accepted, and so cannot hide ones with fewer
+  protected final int maxGaps;
 
-  protected MinimizingConjunctionIntervalsSource(List<IntervalsSource> subSources) {
+  protected MinimizingConjunctionIntervalsSource(List<IntervalsSource> subSources, int maxGaps) {
     assert subSources.size() > 1;
     this.subSources = subSources;
+    this.maxGaps = maxGaps;
+  }
+
+  private MatchCallback limitGaps(MatchCallback callback) {
+    if (maxGaps == Integer.MAX_VALUE) {
+      return callback;
+    }
+    return gaps -> gaps <= maxGaps && callback.onMatch(gaps);
   }
 
   protected abstract IntervalIterator combine(
@@ -48,7 +58,7 @@ abstract class MinimizingConjunctionIntervalsSource extends IntervalsSource {
       }
       subIntervals.add(it);
     }
-    return combine(subIntervals, MatchCallback.NO_OP);
+    return combine(subIntervals, limitGaps(MatchCallback.NO_OP));
   }
 
   @Override
@@ -65,7 +75,7 @@ abstract class MinimizingConjunctionIntervalsSource extends IntervalsSource {
     IntervalIterator it =
         combine(
             subs.stream().map(m -> IntervalMatches.wrapMatches(m, doc)).toList(),
-            cacheIterators(subs));
+            limitGaps(cacheIterators(subs)));
     if (it.advance(doc) != doc) {
       return null;
     }
@@ -86,17 +96,24 @@ abstract class MinimizingConjunctionIntervalsSource extends IntervalsSource {
 
   interface MatchCallback {
 
-    /** Called when the parent iterator has found a match */
-    void onMatch() throws IOException;
+    /**
+     * Called when the parent iterator has found a candidate match
+     *
+     * @param gaps the number of gaps in the candidate
+     * @return whether to accept the candidate. An iterator that minimizes returns the narrowest
+     *     candidate that is accepted, so one that is not cannot hide a wider one that is
+     */
+    boolean onMatch(int gaps) throws IOException;
 
-    MatchCallback NO_OP = () -> {};
+    MatchCallback NO_OP = _ -> true;
   }
 
   static MatchCallback cacheIterators(Collection<CachingMatchesIterator> its) {
-    return () -> {
+    return _ -> {
       for (CachingMatchesIterator it : its) {
         it.cache();
       }
+      return true;
     };
   }
 }

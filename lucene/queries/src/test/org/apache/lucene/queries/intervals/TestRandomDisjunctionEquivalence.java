@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.TextField;
@@ -72,15 +73,13 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
           }
           // -1 means no gap limit
           int maxGaps = random().nextInt(7) - 1;
-          IntervalsSource actual = combine(ordered, maxGaps, toDisjunctions(alternatives));
-          IntervalsSource expected = expand(ordered, maxGaps, alternatives);
+          Function<IntervalsSource, IntervalsSource> wrapper = randomWrapper();
+          IntervalsSource actual =
+              wrapper.apply(combine(ordered, maxGaps, toDisjunctions(alternatives)));
+          IntervalsSource expected = expand(ordered, maxGaps, alternatives, wrapper);
           for (LeafReaderContext ctx : reader.leaves()) {
             assertEquals(
-                (ordered ? "ordered" : "unordered")
-                    + " maxGaps="
-                    + maxGaps
-                    + " clauses="
-                    + alternatives,
+                actual + " maxGaps=" + maxGaps + " clauses=" + alternatives,
                 minimalMatches(expected, ctx),
                 minimalMatches(actual, ctx));
           }
@@ -149,7 +148,7 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
     assertSameMatches(
         text,
         combine(ordered, maxGaps, toDisjunctions(alternatives)),
-        expand(ordered, maxGaps, alternatives));
+        expand(ordered, maxGaps, alternatives, s -> s));
   }
 
   private static void assertSameMatches(
@@ -173,6 +172,134 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
     }
   }
 
+  // The gap limit has to be applied before minimization. Here the narrowest candidate that ends at
+  // the last i is too gappy, but a wider one that uses a different e..f interval is not
+  public void testGapLimitIsAppliedBeforeMinimization() throws IOException {
+    String text = "c i i c c e b x x x f e f i x c e i";
+    try (Directory dir = newDirectory()) {
+      try (RandomIndexWriter writer =
+          new RandomIndexWriter(
+              random(),
+              dir,
+              newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false)))) {
+        Document doc = new Document();
+        doc.add(new TextField(FIELD, text, Field.Store.NO));
+        writer.addDocument(doc);
+      }
+      IntervalsSource first = Intervals.prefix(new BytesRef("c"));
+      IntervalsSource second = Intervals.maxgaps(0, Intervals.term("b"));
+      IntervalsSource variable = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+      IntervalsSource last = Intervals.term("i");
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        for (boolean ordered : new boolean[] {true, false}) {
+          IntervalsSource actual =
+              combine(ordered, 2, List.of(Intervals.or(first, second), variable, last));
+          IntervalsSource expected =
+              Intervals.or(
+                  false,
+                  combine(ordered, 2, List.of(first, variable, last)),
+                  combine(ordered, 2, List.of(second, variable, last)));
+          LeafReaderContext ctx = reader.leaves().get(0);
+          Set<String> expectedMatches = minimalMatches(expected, ctx);
+          assertTrue(
+              expectedMatches.toString(), expectedMatches.contains(ordered ? "0:4-13" : "0:5-13"));
+          assertEquals(expectedMatches, minimalMatches(actual, ctx));
+        }
+      }
+    }
+  }
+
+  // Grouping alternatives is only safe if what wraps them cannot be confused by a narrower match
+  // hiding a wider one. In this document the narrowest match of the grouped alternatives does not
+  // contain the x..x interval, but the wider match of the b alternative does.
+  public void testWrapperSeesAlternativesInFull() throws IOException {
+    String text = "b x c e x f i f";
+    try (Directory dir = newDirectory()) {
+      try (RandomIndexWriter writer =
+          new RandomIndexWriter(
+              random(),
+              dir,
+              newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false)))) {
+        Document doc = new Document();
+        doc.add(new TextField(FIELD, text, Field.Store.NO));
+        writer.addDocument(doc);
+      }
+      IntervalsSource first = Intervals.prefix(new BytesRef("c"));
+      IntervalsSource second = Intervals.term("b");
+      IntervalsSource variable = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+      IntervalsSource last = Intervals.term("i");
+      IntervalsSource small = Intervals.ordered(Intervals.term("x"), Intervals.term("x"));
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        for (boolean ordered : new boolean[] {true, false}) {
+          for (int maxGaps : new int[] {-1, 2}) {
+            Function<IntervalsSource, IntervalsSource> wrapper =
+                s -> Intervals.containing(s, small);
+            IntervalsSource actual =
+                wrapper.apply(
+                    combine(
+                        ordered, maxGaps, List.of(Intervals.or(first, second), variable, last)));
+            IntervalsSource expected =
+                Intervals.or(
+                    false,
+                    wrapper.apply(combine(ordered, maxGaps, List.of(first, variable, last))),
+                    wrapper.apply(combine(ordered, maxGaps, List.of(second, variable, last))));
+            LeafReaderContext ctx = reader.leaves().get(0);
+            Set<String> expectedMatches = minimalMatches(expected, ctx);
+            assertTrue(expectedMatches.toString(), expectedMatches.contains("0:0-6"));
+            assertEquals(expectedMatches, minimalMatches(actual, ctx));
+          }
+        }
+      }
+    }
+  }
+
+  // A gap limit around a wrapper has to reach the source it wraps. Here
+  // the narrowest match of the grouped alternatives has too many gaps, but a wider one does not
+  public void testGapLimitIsPassedThroughWrappers() throws IOException {
+    String text = "i f i x b c x b e c i x f e f i f f i";
+    try (Directory dir = newDirectory()) {
+      try (RandomIndexWriter writer =
+          new RandomIndexWriter(
+              random(),
+              dir,
+              newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false)))) {
+        Document doc = new Document();
+        doc.add(new TextField(FIELD, text, Field.Store.NO));
+        writer.addDocument(doc);
+      }
+      IntervalsSource first = Intervals.prefix(new BytesRef("c"));
+      IntervalsSource second = Intervals.maxgaps(0, Intervals.term("b"));
+      IntervalsSource variable = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+      IntervalsSource last = Intervals.term("i");
+      List<Function<IntervalsSource, IntervalsSource>> wrappers =
+          List.of(
+              s -> Intervals.fixField(FIELD, s),
+              s -> Intervals.extend(s, 0, 1),
+              s -> Intervals.maxwidth(20, s),
+              s -> Intervals.maxgaps(5, s));
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        for (Function<IntervalsSource, IntervalsSource> wrapper : wrappers) {
+          IntervalsSource actual =
+              Intervals.maxgaps(
+                  2,
+                  wrapper.apply(
+                      combine(true, -1, List.of(Intervals.or(first, second), variable, last))));
+          IntervalsSource expected =
+              Intervals.or(
+                  false,
+                  Intervals.maxgaps(
+                      2, wrapper.apply(combine(true, -1, List.of(first, variable, last)))),
+                  Intervals.maxgaps(
+                      2, wrapper.apply(combine(true, -1, List.of(second, variable, last)))));
+          LeafReaderContext ctx = reader.leaves().get(0);
+          Set<String> expectedMatches = minimalMatches(expected, ctx);
+          assertFalse(expected.toString(), expectedMatches.isEmpty());
+          assertEquals(actual.toString(), expectedMatches, minimalMatches(actual, ctx));
+        }
+      }
+    }
+  }
+
   private static List<IntervalsSource> toDisjunctions(List<List<IntervalsSource>> alternatives) {
     List<IntervalsSource> disjunctions = new ArrayList<>();
     for (List<IntervalsSource> alts : alternatives) {
@@ -190,7 +317,10 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
 
   // Reference: one source per element of the cross product of the alternatives, with no grouping
   private static IntervalsSource expand(
-      boolean ordered, int maxGaps, List<List<IntervalsSource>> alternatives) {
+      boolean ordered,
+      int maxGaps,
+      List<List<IntervalsSource>> alternatives,
+      Function<IntervalsSource, IntervalsSource> wrapper) {
     List<List<IntervalsSource>> product = new ArrayList<>();
     product.add(new ArrayList<>());
     for (List<IntervalsSource> alts : alternatives) {
@@ -206,9 +336,49 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
     }
     List<IntervalsSource> sources = new ArrayList<>();
     for (List<IntervalsSource> clauses : product) {
-      sources.add(combine(ordered, maxGaps, clauses));
+      sources.add(wrapper.apply(combine(ordered, maxGaps, clauses)));
     }
     return Intervals.or(false, sources);
+  }
+
+  // Wraps the source in something that can be sensitive to the width of the source
+  private static Function<IntervalsSource, IntervalsSource> randomWrapper() {
+    IntervalsSource other =
+        random().nextBoolean()
+            ? Intervals.term(VOCAB[random().nextInt(VOCAB.length)])
+            : Intervals.ordered(
+                Intervals.term(VOCAB[random().nextInt(VOCAB.length)]),
+                Intervals.term(VOCAB[random().nextInt(VOCAB.length)]));
+    // chosen here so that every source the wrapper is applied to gets the same one
+    int amount = random().nextInt(4);
+    switch (random().nextInt(13)) {
+      case 0:
+        return s -> Intervals.containing(s, other);
+      case 1:
+        return s -> Intervals.containedBy(s, other);
+      case 2:
+        return s -> Intervals.overlapping(s, other);
+      case 3:
+        return s -> Intervals.notContaining(s, other);
+      case 4:
+        return s -> Intervals.notContainedBy(s, other);
+      case 5:
+        return s -> Intervals.nonOverlapping(s, other);
+      case 6:
+        return s -> Intervals.extend(s, 0, amount);
+      case 7:
+        return s -> Intervals.fixField(FIELD, s);
+      case 8:
+        return s -> Intervals.phrase(other, s);
+      case 9:
+        return s -> Intervals.ordered(s, other);
+      case 10:
+        return s -> Intervals.unordered(s, other);
+      case 11:
+        return s -> Intervals.maxgaps(amount, s);
+      default:
+        return s -> s;
+    }
   }
 
   private static List<IntervalsSource> randomAlternatives(int clause, int minCount) {

@@ -34,7 +34,12 @@ class NonOverlappingIntervalsSource extends DifferenceIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+    if (grouping instanceof Grouping.MaxGaps) {
+      // a narrower minuend overlaps less, so hiding a wider one loses nothing
+      return Disjunctions.pullUpThrough(
+          minuend, grouping, m -> new NonOverlappingIntervalsSource(m, subtrahend));
+    }
     return Collections.singletonList(this);
   }
 

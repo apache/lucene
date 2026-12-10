@@ -74,20 +74,56 @@ public abstract class IntervalsSource {
   public abstract int maxExtent();
 
   /**
-   * Expert: return the set of disjunctions that make up this IntervalsSource
+   * What a parent needs from the disjunctions pulled up out of a source, which decides whether
+   * alternatives of the same fixed width may be combined into a single disjunction rather than
+   * expanded. See {@link IntervalsSource#pullUpDisjunctions(Grouping)}.
    *
-   * <p>Most implementations can return {@code Collections.singleton(this)}
+   * <p>Alternatives of the same fixed width can never strictly contain one another, so minimizing
+   * over a group of them never hides one behind another. A source built over a group of them can
+   * still do so: its intervals are wider or narrower depending on which alternative matched, and a
+   * narrower one hides a wider one it contains. That only matters to a parent that needs the wider
+   * one.
    */
-  public abstract Collection<IntervalsSource> pullUpDisjunctions();
+  public sealed interface Grouping {
+
+    /** Every interval of the source matters, so nothing below a combination is grouped */
+    Grouping NONE = new None();
+
+    /**
+     * Only sources that have a fixed width however their alternatives are combined may be grouped,
+     * as phrases are. Alternatives under any other source, such as ordered or unordered intervals,
+     * are expanded.
+     */
+    Grouping FIXED = new Fixed();
+
+    /** See {@link #NONE} */
+    record None() implements Grouping {}
+
+    /** See {@link #FIXED} */
+    record Fixed() implements Grouping {}
+
+    /**
+     * The parent limits the gaps of the intervals, so ordered and unordered sources apply the limit
+     * as they minimize, which means that a narrower interval with too many gaps cannot hide a wider
+     * one that is within the limit. They may group alternatives, and return sources that apply the
+     * limit.
+     *
+     * <p>Sources that only pass the intervals of a source they wrap through, such as {@code
+     * extend}, ask the wrapped source for the same grouping. Sources that look at the extent of the
+     * intervals they wrap expand them as {@link #FIXED} does, and then apply the limit.
+     */
+    record MaxGaps(int gaps) implements Grouping {}
+  }
 
   /**
-   * Returns the set of disjunctions that make up this IntervalsSource, grouped as far as the
-   * enclosing source allows. Sources whose disjunctions combine sub-sources override this; the
-   * default ignores the grouping.
+   * Expert: return the set of disjunctions that make up this IntervalsSource, grouped as far as the
+   * given {@link Grouping} allows
+   *
+   * <p>Sources that combine or wrap other sources should ask them for their disjunctions, and
+   * rebuild themselves around each one. Most other implementations can return {@code
+   * Collections.singleton(this)}
    */
-  Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
-    return pullUpDisjunctions();
-  }
+  public abstract Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping);
 
   @Override
   public abstract int hashCode();

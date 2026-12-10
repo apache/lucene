@@ -28,9 +28,12 @@ import org.apache.lucene.search.QueryVisitor;
 public abstract class FilteredIntervalsSource extends IntervalsSource {
 
   public static IntervalsSource maxGaps(IntervalsSource in, int maxGaps) {
-    // the gaps of in are counted, so its disjunctions are grouped only where that is safe
+    // Ordered and unordered sources apply the limit while minimizing, so they can group the
+    // alternatives of a disjunction. The filter is kept for sources that cannot do that, and so
+    // that the result still prints as a MaxGaps
     return Intervals.or(
-        Disjunctions.pullUp(in, Disjunctions.Grouping.GAPS, s -> new MaxGaps(s, maxGaps)));
+        Disjunctions.pullUpThrough(
+            in, new Grouping.MaxGaps(maxGaps), s -> new MaxGaps(s, maxGaps)));
   }
 
   private static class MaxGaps extends FilteredIntervalsSource {
@@ -40,6 +43,11 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     MaxGaps(IntervalsSource in, int maxGaps) {
       super("MAXGAPS/" + maxGaps, in);
       this.maxGaps = maxGaps;
+    }
+
+    @Override
+    public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+      return Disjunctions.pullUpThrough(in, grouping, s -> new MaxGaps(s, maxGaps));
     }
 
     @Override
@@ -72,13 +80,9 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     }
 
     @Override
-    public Collection<IntervalsSource> pullUpDisjunctions() {
-      return pullUpDisjunctions(Disjunctions.Grouping.BY_WIDTH);
-    }
-
-    @Override
-    Collection<IntervalsSource> pullUpDisjunctions(Disjunctions.Grouping grouping) {
-      return Disjunctions.pullUp(in, grouping, s -> new MaxWidth(s, maxWidth));
+    public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+      Grouping below = grouping instanceof Grouping.MaxGaps ? Grouping.FIXED : grouping;
+      return Disjunctions.pullUpThrough(in, below, s -> new MaxWidth(s, maxWidth));
     }
   }
 
@@ -143,7 +147,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singletonList(this);
   }
 

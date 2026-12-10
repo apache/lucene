@@ -20,13 +20,17 @@ package org.apache.lucene.queries.intervals;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
 
   static IntervalsSource build(IntervalsSource minuend, IntervalsSource subtrahend) {
     return Intervals.or(
-        Disjunctions.pullUp(subtrahend, s -> new NotContainedByIntervalsSource(minuend, s)));
+        Disjunctions.pullUp(
+            List.of(minuend, subtrahend),
+            Grouping.FIXED,
+            ss -> new NotContainedByIntervalsSource(ss.get(0), ss.get(1))));
   }
 
   private NotContainedByIntervalsSource(IntervalsSource minuend, IntervalsSource subtrahend) {
@@ -39,7 +43,12 @@ class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+    if (grouping instanceof Grouping.MaxGaps) {
+      // the disjunctions were pulled up when this was built, so this only applies the limit
+      return Disjunctions.pullUpObserving(
+          minuend, grouping, m -> new NotContainedByIntervalsSource(m, subtrahend));
+    }
     return Collections.singletonList(this);
   }
 

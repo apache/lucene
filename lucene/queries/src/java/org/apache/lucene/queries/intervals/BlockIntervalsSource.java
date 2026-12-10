@@ -31,7 +31,7 @@ class BlockIntervalsSource extends ConjunctionIntervalsSource {
     if (subSources.size() == 1) {
       return subSources.get(0);
     }
-    return Intervals.or(Disjunctions.pullUp(subSources, BlockIntervalsSource::new));
+    return Intervals.or(Disjunctions.pullUp(subSources, Grouping.FIXED, BlockIntervalsSource::new));
   }
 
   private static List<IntervalsSource> flatten(List<IntervalsSource> sources) {
@@ -75,7 +75,7 @@ class BlockIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
     return Collections.singletonList(this); // Disjunctions already pulled up in build()
   }
 
