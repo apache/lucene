@@ -89,7 +89,10 @@ public abstract class LuceneBuildGlobalsExtension {
   /** Return the root randomization seed as a {@code long} value. */
   public abstract Property<Long> getRootSeedAsLong();
 
-  /** Minimum Java version required for this version of Lucene. */
+  /**
+   * Minimum Java version required for this version of Lucene. This is the compilation JVM's version
+   * if preview features are enabled via the {@code javac.args} build option.
+   */
   public abstract Property<JavaVersion> getMinJavaVersion();
 
   /** If set, returns certain flags helpful for configuring the build for the intellij idea IDE. */

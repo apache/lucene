@@ -19,6 +19,7 @@ package org.apache.lucene.gradle.plugins.java;
 import com.carrotsearch.gradle.buildinfra.buildoptions.BuildOptionsExtension;
 import java.util.List;
 import org.apache.lucene.gradle.plugins.LuceneGradlePlugin;
+import org.apache.tools.ant.types.Commandline;
 import org.gradle.api.JavaVersion;
 import org.gradle.api.Project;
 import org.gradle.api.plugins.JavaPlugin;
@@ -29,6 +30,19 @@ import org.gradle.api.tasks.compile.JavaCompile;
 
 /** Sets up various JavaCompile task options. */
 public class JavacConfigurationPlugin extends LuceneGradlePlugin {
+  public static final String OPT_JAVAC_ARGS = "javac.args";
+
+  /**
+   * Registers the {@link #OPT_JAVAC_ARGS} build option and returns its value, split into individual
+   * arguments.
+   */
+  public static List<String> addJavacArgsOption(BuildOptionsExtension buildOptions) {
+    Provider<String> option =
+        buildOptions.addOption(
+            OPT_JAVAC_ARGS, "Additional arguments passed to javac in JavaCompile tasks.");
+    return List.of(Commandline.translateCommandline(option.getOrElse("")));
+  }
+
   @Override
   public void apply(Project project) {
     requiresAppliedPlugin(project, JavaPlugin.class);
@@ -40,6 +54,7 @@ public class JavacConfigurationPlugin extends LuceneGradlePlugin {
     Provider<Boolean> failOnWarningsOption =
         buildOptions.addBooleanOption(
             "javac.failOnWarnings", "Triggers failures on javac warnings.", true);
+    List<String> javacArgs = addJavacArgsOption(buildOptions);
 
     JavaPluginExtension javaExtension =
         project.getExtensions().getByType(JavaPluginExtension.class);
@@ -124,6 +139,9 @@ public class JavacConfigurationPlugin extends LuceneGradlePlugin {
               compilerArgs.add("-Werror");
             }
           }
+
+          // Any extra arguments go last.
+          compilerArgs.addAll(javacArgs);
         });
   }
 }
