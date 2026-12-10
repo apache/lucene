@@ -18,6 +18,7 @@ package org.apache.lucene.gradle.plugins.spotless;
 
 import io.github.costajohnt.groovyfmt.GroovyfmtPlugin;
 import io.github.costajohnt.groovyfmt.GroovyfmtTask;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.apache.lucene.gradle.plugins.LuceneGradlePlugin;
@@ -37,7 +38,29 @@ public class GradleGroovyFormatPlugin extends LuceneGradlePlugin {
     // attaches the first two to 'check'.
     project.getPlugins().apply(GroovyfmtPlugin.class);
 
-    project.getTasks().named("tidy").configure(task -> task.dependsOn(":groovyfmtFormat"));
+    // Add a task applying automatic corrections to those lint violations that can
+    // be corrected. The task fails if any violations remain.
+    var tasks = project.getTasks();
+    var lintFixTask =
+        tasks.register(
+            "groovyfmtLintFix",
+            GroovyfmtTask.class,
+            task -> {
+              task.setGroup("formatting");
+              task.setDescription(
+                  "Fixes groovyfmt lint violations that can be fixed automatically and"
+                      + " fails if any violations remain.");
+              task.getMode().set("lint");
+              task.getArgs().add("--fix");
+            });
+
+    // lint fixes first, then formatting, then any validation tasks.
+    tasks.named("groovyfmtFormat").configure(task -> task.mustRunAfter(lintFixTask));
+    for (String name : List.of("groovyfmtCheck", "groovyfmtLint")) {
+      tasks.named(name).configure(task -> task.mustRunAfter(lintFixTask));
+    }
+
+    tasks.named("tidy").configure(task -> task.dependsOn(lintFixTask, ":groovyfmtFormat"));
 
     // groovyfmt is a native binary, only available for certain platforms. Skip
     // groovyfmt tasks elsewhere (with a warning).
@@ -45,8 +68,7 @@ public class GradleGroovyFormatPlugin extends LuceneGradlePlugin {
     String osName = providers.systemProperty("os.name").get();
     String osArch = providers.systemProperty("os.arch").get();
     if (!isSupportedPlatform(osName, osArch)) {
-      project
-          .getTasks()
+      tasks
           .withType(GroovyfmtTask.class)
           .configureEach(task ->
               task.onlyIf(
