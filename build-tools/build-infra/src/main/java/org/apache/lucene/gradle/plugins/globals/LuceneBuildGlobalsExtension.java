@@ -76,12 +76,6 @@ public abstract class LuceneBuildGlobalsExtension {
   public boolean isCIBuild;
 
   /**
-   * {@code true} if Java preview features are enabled for this project ({@code --enable-preview}
-   * passed in the {@code javac.args} build option).
-   */
-  public boolean javaPreviewEnabled;
-
-  /**
    * @see #getPublishedProjects()
    */
   Set<Project> publishedProjects;
@@ -97,7 +91,7 @@ public abstract class LuceneBuildGlobalsExtension {
 
   /**
    * Minimum Java version required for this version of Lucene. This is the compilation JVM's version
-   * if {@link #javaPreviewEnabled preview features are enabled}.
+   * if preview features are enabled via the {@code javac.args} build option.
    */
   public abstract Property<JavaVersion> getMinJavaVersion();
 

@@ -83,24 +83,32 @@ public class RegisterBuildGlobalsPlugin extends LuceneGradlePlugin {
     long rootSeedLong = SeedUtils.parseSeedChain(rootSeed)[0];
 
     // Parse the minimum Java version required to run Lucene.
-    JavaVersion minJavaVersion =
+    JavaVersion catalogMinJavaVersion =
         JavaVersion.toVersion(getVersionCatalog(project).findVersion("minJava").get().toString());
 
     // javac only accepts --enable-preview at the release level equal to its own version. If
     // preview features are requested, compile everything at the compilation JVM's level.
-    boolean previewEnabled =
-        JavacConfigurationPlugin.addJavacArgsOption(buildOptions).contains("--enable-preview");
-    JavaVersion previewJavaVersion;
-    if (previewEnabled) {
+    JavaVersion minJavaVersion;
+    if (JavacConfigurationPlugin.addJavacArgsOption(buildOptions).contains("--enable-preview")) {
       project.getPlugins().apply(AlternativeJdkSupportPlugin.RootHooksPlugin.class);
-      previewJavaVersion =
+      minJavaVersion =
           project
               .getExtensions()
               .getByType(AlternativeJdkSupportPlugin.AltJvmExtension.class)
               .getCompilationJvmVersion()
               .get();
+
+      // Gradle patches module-info.class with the module's main class using its bundled ASM,
+      // which may not support class files of the compilation JVM. Don't set the main class
+      // for such builds (after project evaluation, so that build scripts are overridden).
+      project.allprojects(p ->
+          p.afterEvaluate(_ ->
+              p.getTasks()
+                  .withType(JavaCompile.class)
+                  .configureEach(
+                      task -> task.getOptions().getJavaModuleMainClass().set((String) null))));
     } else {
-      previewJavaVersion = null;
+      minJavaVersion = catalogMinJavaVersion;
     }
 
     boolean isIdea = Boolean.parseBoolean(System.getProperty("idea.active", "false"));
@@ -156,24 +164,7 @@ public class RegisterBuildGlobalsPlugin extends LuceneGradlePlugin {
           .getProjectSeedAsLong()
           .convention(rootSeedLong ^ p.getPath().hashCode())
           .finalizeValue();
-
-      // Build tools run inside gradle: these never use preview features.
-      globals.javaPreviewEnabled = previewEnabled && !p.getPath().startsWith(":build-tools:");
-      globals
-          .getMinJavaVersion()
-          .convention(globals.javaPreviewEnabled ? previewJavaVersion : minJavaVersion)
-          .finalizeValue();
-
-      if (globals.javaPreviewEnabled) {
-        // Gradle patches module-info.class with the module's main class using its bundled ASM,
-        // which may not support class files of the compilation JVM. Don't set the main class
-        // for such builds (after project evaluation, so that build scripts are overridden).
-        p.afterEvaluate(_ ->
-            p.getTasks()
-                .withType(JavaCompile.class)
-                .configureEach(
-                    task -> task.getOptions().getJavaModuleMainClass().set((String) null)));
-      }
+      globals.getMinJavaVersion().convention(minJavaVersion).finalizeValue();
       globals
           .getIntellijIdea()
           .convention(new IntellijIdea(isIdea, isIdeaSync, isIdeaBuild))

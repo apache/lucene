@@ -17,7 +17,6 @@
 package org.apache.lucene.gradle.plugins.java;
 
 import com.carrotsearch.gradle.buildinfra.buildoptions.BuildOptionsExtension;
-import java.util.ArrayList;
 import java.util.List;
 import org.apache.lucene.gradle.plugins.LuceneGradlePlugin;
 import org.apache.tools.ant.types.Commandline;
@@ -55,11 +54,7 @@ public class JavacConfigurationPlugin extends LuceneGradlePlugin {
     Provider<Boolean> failOnWarningsOption =
         buildOptions.addBooleanOption(
             "javac.failOnWarnings", "Triggers failures on javac warnings.", true);
-    List<String> javacArgs = new ArrayList<>(addJavacArgsOption(buildOptions));
-    if (!getLuceneBuildGlobals(project).javaPreviewEnabled) {
-      // Not all projects use preview features, even if requested (build tools).
-      javacArgs.remove("--enable-preview");
-    }
+    List<String> javacArgs = addJavacArgsOption(buildOptions);
 
     JavaPluginExtension javaExtension =
         project.getExtensions().getByType(JavaPluginExtension.class);

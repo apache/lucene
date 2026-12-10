@@ -107,11 +107,6 @@ public class EcjLintPlugin extends LuceneGradlePlugin {
       task.setEnabled(false);
     }
 
-    // ECJ lags behind javac: skip linting if preview features are in use.
-    if (getLuceneBuildGlobals(task.getProject()).javaPreviewEnabled) {
-      task.setEnabled(false);
-    }
-
     List<String> args = new ArrayList<>();
     args.add("-d");
     args.add("none");
