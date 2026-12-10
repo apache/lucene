@@ -17,26 +17,27 @@
 package org.apache.lucene.search;
 
 import java.io.IOException;
-import org.apache.lucene.tests.util.LuceneTestCase;
-import org.apache.lucene.util.FixedBitSet;
+import org.apache.lucene.tests.search.BaseDocIdStreamTestCase;
+import org.apache.lucene.tests.util.TestUtil;
 
-public class TestRangeDocIdStream extends LuceneTestCase {
+public class TestRangeDocIdStream extends BaseDocIdStreamTestCase {
 
-  public void testForEach() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    int[] expected = new int[] {42};
-    stream.forEach(doc -> {
-      assertEquals(expected[0]++, doc);
-    });
-    assertEquals(100, expected[0]);
+  @Override
+  protected int[] randomDocs() {
+    int min = random().nextInt(1000);
+    int[] docs = new int[TestUtil.nextInt(random(), 1, 300)];
+    for (int i = 0; i < docs.length; ++i) {
+      docs[i] = min + i;
+    }
+    return docs;
   }
 
-  public void testCount() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    assertEquals(100 - 42, stream.count());
+  @Override
+  protected DocIdStream newStream(int[] docs) {
+    return new RangeDocIdStream(docs[0], docs[docs.length - 1] + 1);
   }
 
-  public void testIntoArray() throws IOException {
+  public void testIntoArrayFillsArray() throws IOException {
     RangeDocIdStream stream = new RangeDocIdStream(42, 100);
     int[] array = new int[16];
     int o = array.length;
@@ -46,6 +47,7 @@ public class TestRangeDocIdStream extends LuceneTestCase {
       if (o == count) {
         count = stream.intoArray(array);
         o = 0;
+        // Unlike what the DocIdStream contract allows, ranges always fill the array
         if (100 - i >= array.length) {
           assertEquals(array.length, count);
         }
@@ -53,104 +55,5 @@ public class TestRangeDocIdStream extends LuceneTestCase {
       assertEquals(i, array[o++]);
     }
     assertEquals(count, o);
-  }
-
-  public void testIntoBitSet() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    FixedBitSet bitSet = new FixedBitSet(58);
-
-    stream.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 42);
-
-    assertEquals(58, bitSet.cardinality());
-    assertFalse(stream.mayHaveRemaining());
-  }
-
-  public void testForEachUpTo() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    int[] expected = new int[] {42};
-
-    assertTrue(stream.mayHaveRemaining());
-    stream.forEach(20, _ -> fail());
-
-    assertTrue(stream.mayHaveRemaining());
-    stream.forEach(
-        65,
-        doc -> {
-          assertEquals(expected[0]++, doc);
-        });
-    assertEquals(65, expected[0]);
-
-    assertTrue(stream.mayHaveRemaining());
-    stream.forEach(
-        120,
-        doc -> {
-          assertEquals(expected[0]++, doc);
-        });
-    assertEquals(100, expected[0]);
-
-    assertFalse(stream.mayHaveRemaining());
-  }
-
-  public void testCountUpTo() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    assertTrue(stream.mayHaveRemaining());
-    assertEquals(0, stream.count(20));
-    assertTrue(stream.mayHaveRemaining());
-    assertEquals(65 - 42, stream.count(65));
-    assertTrue(stream.mayHaveRemaining());
-    assertEquals(100 - 65, stream.count(120));
-    assertFalse(stream.mayHaveRemaining());
-  }
-
-  public void testIntoArrayUpTo() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    int[] array = new int[16];
-    int o = array.length;
-    int count = array.length;
-
-    for (int upTo = 42; upTo < 100; ) {
-      int newUpTo = Math.min(upTo + random().nextInt(40), 100);
-      for (int i = upTo; i < newUpTo; ++i) {
-        if (o == count) {
-          count = stream.intoArray(newUpTo, array);
-          o = 0;
-          if (newUpTo - i >= array.length) {
-            assertEquals(array.length, count);
-          }
-        }
-        assertEquals(i, array[o++]);
-      }
-      assertEquals(count, o);
-      upTo = newUpTo;
-    }
-  }
-
-  public void testMixForEachCountUpTo() throws IOException {
-    RangeDocIdStream stream = new RangeDocIdStream(42, 100);
-    int[] expected = new int[] {42};
-    assertTrue(stream.mayHaveRemaining());
-    stream.forEach(
-        65,
-        doc -> {
-          assertEquals(expected[0]++, doc);
-        });
-    assertEquals(65, expected[0]);
-
-    assertTrue(stream.mayHaveRemaining());
-    assertEquals(80 - 65, stream.count(80));
-
-    expected[0] = 80;
-    assertTrue(stream.mayHaveRemaining());
-    stream.forEach(
-        90,
-        doc -> {
-          assertEquals(expected[0]++, doc);
-        });
-    assertEquals(90, expected[0]);
-
-    assertTrue(stream.mayHaveRemaining());
-    assertEquals(100 - 90, stream.count(120));
-
-    assertFalse(stream.mayHaveRemaining());
   }
 }
