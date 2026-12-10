@@ -646,35 +646,32 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache.clearCoreCacheKey` now takes `CacheKey` (GITHUB#15558)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
-([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) partitions the
-query cache; keys are `(query, segment)`. `clearCoreCacheKey` takes
-`IndexReader.CacheKey` instead of `Object`. The old `onQueryCache` /
-`onDocIdSetCache` / eviction hooks still compile but now fire once per
-`(segment, query)` entry. Prefer `onCacheEntryInserted` /
-`onCacheEntryEvicted`.
+([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
+query cache into partitions to reduce lock contention. `clearCoreCacheKey` now
+takes `IndexReader.CacheKey` instead of `Object`:
 
 ```java
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
-
-class MyQueryCache extends LRUQueryCache {
-    MyQueryCache(int maxSize, long maxRamBytesUsed) {
-        super(maxSize, maxRamBytesUsed);
-    }
-
-    @Override
-    protected void onCacheEntryInserted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) insertion
-    }
-
-    @Override
-    protected void onCacheEntryEvicted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) eviction
-    }
-}
 ```
+
+The constructors now reject `maxSize <= 0`
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
+off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+`numberOfPartitions` yourself, it must be a power of two and no greater than
+`maxSize`.
+
+`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
+queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
+if you pass `CacheCleanUpParameters` with an executor.
+
+The stats callbacks fire as often as in 10.x. `onQueryCache` and
+`onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
+`onDocIdSetEviction` fire once per `(segment, query)` entry. Clearing a segment
+now fires `onDocIdSetEviction` once per entry instead of once per segment, and
+the reported byte counts differ slightly from 10.x.
 
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 
