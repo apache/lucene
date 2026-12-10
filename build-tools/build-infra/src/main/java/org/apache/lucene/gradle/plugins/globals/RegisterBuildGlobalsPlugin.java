@@ -29,10 +29,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.lucene.gradle.plugins.LuceneGradlePlugin;
+import org.apache.lucene.gradle.plugins.java.AlternativeJdkSupportPlugin;
+import org.apache.lucene.gradle.plugins.java.JavacConfigurationPlugin;
 import org.gradle.api.GradleException;
 import org.gradle.api.JavaVersion;
 import org.gradle.api.Project;
 import org.gradle.api.provider.Provider;
+import org.gradle.api.tasks.compile.JavaCompile;
 
 /** Registers global build constants and extensions. */
 public class RegisterBuildGlobalsPlugin extends LuceneGradlePlugin {
@@ -80,8 +83,33 @@ public class RegisterBuildGlobalsPlugin extends LuceneGradlePlugin {
     long rootSeedLong = SeedUtils.parseSeedChain(rootSeed)[0];
 
     // Parse the minimum Java version required to run Lucene.
-    JavaVersion minJavaVersion =
+    JavaVersion catalogMinJavaVersion =
         JavaVersion.toVersion(getVersionCatalog(project).findVersion("minJava").get().toString());
+
+    // javac only accepts --enable-preview at the release level equal to its own version. If
+    // preview features are requested, compile everything at the compilation JVM's level.
+    JavaVersion minJavaVersion;
+    if (JavacConfigurationPlugin.addJavacArgsOption(buildOptions).contains("--enable-preview")) {
+      project.getPlugins().apply(AlternativeJdkSupportPlugin.RootHooksPlugin.class);
+      minJavaVersion =
+          project
+              .getExtensions()
+              .getByType(AlternativeJdkSupportPlugin.AltJvmExtension.class)
+              .getCompilationJvmVersion()
+              .get();
+
+      // Gradle patches module-info.class with the module's main class using its bundled ASM,
+      // which may not support class files of the compilation JVM. Don't set the main class
+      // for such builds (after project evaluation, so that build scripts are overridden).
+      project.allprojects(p ->
+          p.afterEvaluate(_ ->
+              p.getTasks()
+                  .withType(JavaCompile.class)
+                  .configureEach(
+                      task -> task.getOptions().getJavaModuleMainClass().set((String) null))));
+    } else {
+      minJavaVersion = catalogMinJavaVersion;
+    }
 
     boolean isIdea = Boolean.parseBoolean(System.getProperty("idea.active", "false"));
     boolean isIdeaSync = Boolean.parseBoolean(System.getProperty("idea.sync.active", "false"));

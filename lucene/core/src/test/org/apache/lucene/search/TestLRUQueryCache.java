@@ -249,7 +249,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
   public void testCleanUpDoesNotRaceWithCacheInserts() throws Exception {
     try (Directory dir = newDirectory();
         RandomIndexWriter w = new RandomIndexWriter(random(), dir)) {
-      // Add a document so that queries actually match and get cached.
+      // Index one document so there is a segment for entries to be cached on.
       Document doc = new Document();
       doc.add(new StringField("color", "red", Store.NO));
       w.addDocument(doc);
@@ -284,7 +284,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
                     for (int i = 0; i < numIterations; i++) {
                       int queryId = threadId * numIterations + i;
                       Query q = new TermQuery(new Term("color", "q" + queryId));
-                      searcher.count(q);
+                      searcher.search(new ConstantScoreQuery(q), 1);
                       if ((i & 3) == 0 && i > 0) {
                         Query toClear =
                             new TermQuery(new Term("color", "q" + (queryId - numQueryThreads)));
@@ -340,6 +340,10 @@ public class TestLRUQueryCache extends LuceneTestCase {
           }
         }
 
+        // Sanity check: entries were cached, and cleanUp() removed the cleared ones
+        queryCache.cleanUp();
+        assertTrue("nothing was cached", queryCache.getCacheCount() > 0);
+        assertTrue("cleanUp removed nothing", queryCache.getEvictionCount() > 0);
         queryCache.assertConsistent();
       }
     }

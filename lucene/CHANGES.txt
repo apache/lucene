@@ -452,10 +452,6 @@ Optimizations
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
-* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
-  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
-  Character calls. (Ilia Permiashkin)
-
 * GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
@@ -463,6 +459,8 @@ Optimizations
 * GITHUB#17121: Lucene90DocValuesFormat no longer writes values for dense single-valued fields
   whose skip index intervals each hold a single value; values are read from the skip index
   instead. (Ignacio Vera)
+
+* GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
 
 Bug Fixes
 ---------------------
@@ -565,6 +563,8 @@ Bug Fixes
 
 * GITHUB#16972: Fix Brazilian "logias" stem replacement. (Simranjeet Singh)
 
+* GITHUB#16993: Preserve distinct suggestions when a duplicate arrives. (Simranjeet Singh)
+
 * GITHUB#16947: Disable index-sort early termination for indexes with parent-child docs.  Index sorts
   only apply to parent documents so naive early termination checks can read the sort value from a child
   document as meaning no later documents would be competitive, and incorrectly miss parent documents.
@@ -598,6 +598,9 @@ Changes in Runtime Behavior
 
 Build
 ---------------------
+* GITHUB#17147: Add javac.args build option to pass additional arguments to javac.
+  (Dawid Weiss)
+
 * GITHUB#15327: New low-level build options to detect abuse of LuceneTestCase.random():
   tests.random.maxacquires and tests.random.maxcalls (Robert Muir, Dawid Weiss)
 
@@ -695,6 +698,10 @@ Other
 
 * GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
 
+* GITHUB#16534: Correct termBytePool reference in FreqProxTermsEnum and clarify pool sharing. (neoremind)
+
+* GITHUB#17120: Ensure QuantizedVectorWriters check for vector field existence before loading values (Simon Cooper)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
@@ -714,6 +721,12 @@ Bug Fixes
   filter no longer count as children with a missing value, STRING sorts no longer fail when a
   missing child value is selected, and a null STRING child missing value now skips children without
   a value, as documented. (Houston Putman, Nick Shanin)
+
+Optimizations
+---------------------
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
 
 ======================= Lucene 10.6.0 =======================
 
