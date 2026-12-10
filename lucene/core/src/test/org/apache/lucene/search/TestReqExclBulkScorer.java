@@ -59,31 +59,7 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
     final DocIdSet req = reqBuilder.build();
     final DocIdSet excl = exclBuilder.build();
 
-    final BulkScorer reqBulkScorer =
-        new BulkScorer() {
-          final DocIdSetIterator iterator = req.iterator();
-
-          @Override
-          public int score(LeafCollector collector, Bits acceptDocs, int min, int max)
-              throws IOException {
-            int doc = iterator.docID();
-            if (iterator.docID() < min) {
-              doc = iterator.advance(min);
-            }
-            while (doc < max) {
-              if (acceptDocs == null || acceptDocs.get(doc)) {
-                collector.collect(doc);
-              }
-              doc = iterator.nextDoc();
-            }
-            return doc;
-          }
-
-          @Override
-          public long cost() {
-            return iterator.cost();
-          }
-        };
+    final BulkScorer reqBulkScorer = new CountingReqBulkScorer(req.iterator());
 
     ReqExclBulkScorer reqExcl;
     if (twoPhase) {
@@ -109,42 +85,7 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
       }
     }
     Bits acceptDocs = random().nextBoolean() ? null : acceptedDocs.asReadOnlyBits();
-    if (random().nextBoolean()) {
-      reqExcl.score(
-          new LeafCollector() {
-            @Override
-            public void setScorer(Scorable scorer) throws IOException {}
-
-            @Override
-            public void collect(int doc) throws IOException {
-              actualMatches.set(doc);
-            }
-          },
-          acceptDocs,
-          0,
-          DocIdSetIterator.NO_MORE_DOCS);
-    } else {
-      int next = 0;
-      while (next < maxDoc) {
-        final int min = next;
-        final int max = min + random().nextInt(10);
-        next =
-            reqExcl.score(
-                new LeafCollector() {
-                  @Override
-                  public void setScorer(Scorable scorer) throws IOException {}
-
-                  @Override
-                  public void collect(int doc) throws IOException {
-                    actualMatches.set(doc);
-                  }
-                },
-                acceptDocs,
-                min,
-                max);
-        assertTrue(next >= max);
-      }
-    }
+    scoreRandomly(reqExcl, collector(actualMatches), acceptDocs, maxDoc, 10);
 
     final FixedBitSet expectedMatches = new FixedBitSet(maxDoc);
     expectedMatches.or(req.iterator());
@@ -303,6 +244,144 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
     assertEquals(0, target.cardinality());
   }
 
+  public void testSkipsLongExcludedRun() throws IOException {
+    int maxDoc = 100_000;
+    CountingReqBulkScorer req = new CountingReqBulkScorer(DocIdSetIterator.all(maxDoc));
+    DocIdSetIterator excl = DocIdSetIterator.range(1_000, 99_000);
+    ReqExclBulkScorer scorer;
+    if (random().nextBoolean()) {
+      scorer = new ReqExclBulkScorer(req, excl, maxDoc);
+    } else {
+      // Like a doc-values skipper that proves a fully matching block.
+      TwoPhaseIterator twoPhase =
+          new TwoPhaseIterator(excl) {
+            @Override
+            public boolean matches() {
+              return true;
+            }
+
+            @Override
+            public float matchCost() {
+              return 0f;
+            }
+
+            @Override
+            public int docIDRunEnd() throws IOException {
+              return approximation.docIDRunEnd();
+            }
+          };
+      scorer = new ReqExclBulkScorer(req, twoPhase, maxDoc);
+    }
+    FixedBitSet actual = score(scorer, maxDoc);
+
+    FixedBitSet expected = new FixedBitSet(maxDoc);
+    expected.set(0, 1_000);
+    expected.set(99_000, maxDoc);
+    assertArrayEquals(expected.getBits(), actual.getBits());
+    // The first window may extend into the run before reaching it, the rest of the run is skipped.
+    assertTrue(
+        "visited " + req.visitedDocs + " docs",
+        req.visitedDocs <= 2_000 + ReqExclBulkScorer.WINDOW_SIZE);
+    assertTrue("called req " + req.scoreCalls + " times", req.scoreCalls <= 3);
+  }
+
+  public void testDoesNotJumpShortExcludedRuns() throws IOException {
+    int maxDoc = 100_000;
+    FixedBitSet excluded = new FixedBitSet(maxDoc);
+    excluded.set(0, maxDoc);
+    for (int doc = 999; doc < maxDoc; doc += 1_000) {
+      excluded.clear(doc);
+    }
+    CountingReqBulkScorer req = new CountingReqBulkScorer(DocIdSetIterator.all(maxDoc));
+    int[] runEndCalls = {0};
+    // Report runs of a single doc, like disjunctions of interleaved postings do.
+    DocIdSetIterator excl =
+        new FilterDocIdSetIterator(new BitSetIterator(excluded, excluded.cardinality())) {
+          @Override
+          public int docIDRunEnd() throws IOException {
+            runEndCalls[0]++;
+            return super.docIDRunEnd();
+          }
+        };
+    FixedBitSet actual = score(new ReqExclBulkScorer(req, excl, maxDoc), maxDoc);
+
+    FixedBitSet expected = new FixedBitSet(maxDoc);
+    expected.set(0, maxDoc);
+    expected.andNot(excluded);
+    assertArrayEquals(expected.getBits(), actual.getBits());
+    int numWindows = (maxDoc + ReqExclBulkScorer.WINDOW_SIZE - 1) / ReqExclBulkScorer.WINDOW_SIZE;
+    assertEquals(maxDoc, req.visitedDocs);
+    assertTrue("called docIDRunEnd " + runEndCalls[0] + " times", runEndCalls[0] > 0);
+    assertTrue("called docIDRunEnd " + runEndCalls[0] + " times", runEndCalls[0] <= numWindows);
+    assertTrue("called req " + req.scoreCalls + " times", req.scoreCalls <= numWindows + 1);
+  }
+
+  public void testRandomLongExcludedRuns() throws IOException {
+    final int iters = atLeast(20);
+    for (int iter = 0; iter < iters; ++iter) {
+      doTestRandomLongExcludedRuns(random().nextBoolean());
+    }
+  }
+
+  private void doTestRandomLongExcludedRuns(boolean twoPhase) throws IOException {
+    final int windowSize = ReqExclBulkScorer.WINDOW_SIZE;
+    final int maxDoc = TestUtil.nextInt(random(), 3 * windowSize, 4 * windowSize);
+    FixedBitSet required = new FixedBitSet(maxDoc);
+    int requiredInverseDensity = TestUtil.nextInt(random(), 1, 10);
+    for (int doc = 0; doc < maxDoc; doc++) {
+      if (random().nextInt(requiredInverseDensity) == 0) {
+        required.set(doc);
+      }
+    }
+    FixedBitSet excluded = new FixedBitSet(maxDoc);
+    int numRuns = TestUtil.nextInt(random(), 1, 3);
+    for (int i = 0; i < numRuns; i++) {
+      int start = random().nextInt(maxDoc);
+      int length = TestUtil.nextInt(random(), windowSize / 2, 2 * windowSize);
+      excluded.set(start, Math.min(maxDoc, start + length));
+    }
+    int numScattered = random().nextInt(100);
+    for (int i = 0; i < numScattered; i++) {
+      excluded.set(random().nextInt(maxDoc));
+    }
+    FixedBitSet accepted = new FixedBitSet(maxDoc);
+    for (int doc = 0; doc < maxDoc; doc++) {
+      if (random().nextInt(10) != 0) {
+        accepted.set(doc);
+      }
+    }
+    Bits acceptDocs = random().nextBoolean() ? null : accepted.asReadOnlyBits();
+
+    BulkScorer req =
+        new CountingReqBulkScorer(new BitSetIterator(required, required.cardinality()));
+    DocIdSetIterator exclIterator = new BitSetIterator(excluded, excluded.cardinality());
+    ReqExclBulkScorer scorer;
+    if (twoPhase) {
+      scorer =
+          new ReqExclBulkScorer(
+              req,
+              new RandomTwoPhaseView(random(), exclIterator) {
+                @Override
+                public float matchCost() {
+                  return 0f;
+                }
+              },
+              maxDoc);
+    } else {
+      scorer = new ReqExclBulkScorer(req, exclIterator, maxDoc);
+    }
+
+    FixedBitSet actual = new FixedBitSet(maxDoc);
+    scoreRandomly(scorer, collector(actual), acceptDocs, maxDoc, 2 * windowSize);
+
+    FixedBitSet expected = required.clone();
+    expected.andNot(excluded);
+    if (acceptDocs != null) {
+      expected.and(accepted);
+    }
+    assertArrayEquals(expected.getBits(), actual.getBits());
+  }
+
   public void testShouldUseWindow() {
     final int maxDoc = 1_000_000;
     // Dense required clause with dense exclusion uses bitset only if refinement is cheap
@@ -315,5 +394,69 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
     // Empty required never evaluates exclusions
     assertFalse(ReqExclBulkScorer.shouldUseWindow(0, 1, 0f, maxDoc));
     assertFalse(ReqExclBulkScorer.shouldUseWindow(1, 0, 0f, maxDoc));
+  }
+
+  private static FixedBitSet score(BulkScorer scorer, int maxDoc) throws IOException {
+    FixedBitSet matches = new FixedBitSet(maxDoc);
+    scorer.score(collector(matches), null, 0, DocIdSetIterator.NO_MORE_DOCS);
+    return matches;
+  }
+
+  private static void scoreRandomly(
+      BulkScorer scorer, LeafCollector collector, Bits acceptDocs, int maxDoc, int maxChunk)
+      throws IOException {
+    if (random().nextBoolean()) {
+      scorer.score(collector, acceptDocs, 0, DocIdSetIterator.NO_MORE_DOCS);
+    } else {
+      int next = 0;
+      while (next < maxDoc) {
+        int min = next;
+        int max = min + random().nextInt(maxChunk);
+        next = scorer.score(collector, acceptDocs, min, max);
+        assertTrue(next >= max);
+      }
+    }
+  }
+
+  private static LeafCollector collector(FixedBitSet matches) {
+    return new LeafCollector() {
+      @Override
+      public void setScorer(Scorable scorer) {}
+
+      @Override
+      public void collect(int doc) {
+        matches.set(doc);
+      }
+    };
+  }
+
+  private static class CountingReqBulkScorer extends BulkScorer {
+    private final DocIdSetIterator iterator;
+    int scoreCalls;
+    int visitedDocs;
+
+    CountingReqBulkScorer(DocIdSetIterator iterator) {
+      this.iterator = iterator;
+    }
+
+    @Override
+    public int score(LeafCollector collector, Bits acceptDocs, int min, int max)
+        throws IOException {
+      scoreCalls++;
+      int doc = iterator.docID() < min ? iterator.advance(min) : iterator.docID();
+      while (doc < max) {
+        visitedDocs++;
+        if (acceptDocs == null || acceptDocs.get(doc)) {
+          collector.collect(doc);
+        }
+        doc = iterator.nextDoc();
+      }
+      return doc;
+    }
+
+    @Override
+    public long cost() {
+      return iterator.cost();
+    }
   }
 }
