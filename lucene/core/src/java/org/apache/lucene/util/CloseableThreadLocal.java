@@ -46,10 +46,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class CloseableThreadLocal<T> implements Closeable {
 
   /**
-   * Values are wrapped in a holder because weak references can only point at objects
-   * with identity. When value classes are introduced (preview in JDK 28), certain
-   * types will become value classes automatically (Boolean, Integer). This keeps
-   * the API of CloseableThreadLocal consistent for any existing downstream consumers.
+   * Values are wrapped in a holder because weak references can only point at objects with identity.
+   * When value classes are introduced (preview in JDK 28), certain types will become value classes
+   * automatically (Boolean, Integer). This keeps the API of CloseableThreadLocal consistent for any
+   * existing downstream consumers.
    */
   private static final class Holder<T> {
     final T value;
