@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Filters and Queries that add to core Lucene'
 
 dependencies {

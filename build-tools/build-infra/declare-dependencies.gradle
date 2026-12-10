@@ -18,7 +18,6 @@
 // These are dependencies on gradle plugins. This file is extracted
 // from the main build.gradle because it's reused in build-infra-shadow.
 
-
 // Convert a plugin dependency to a regular dependency so that we can
 // use [plugins] section in the top-level libs.versions.toml but
 // redeclare them as regular project dependencies.
