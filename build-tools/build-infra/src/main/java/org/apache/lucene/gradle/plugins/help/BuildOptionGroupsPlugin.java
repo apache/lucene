@@ -24,6 +24,7 @@ import org.apache.lucene.gradle.plugins.documentation.DocumentationConfigPlugin;
 import org.apache.lucene.gradle.plugins.hacks.DumpGradleStateOnStalledBuildsPlugin;
 import org.apache.lucene.gradle.plugins.ide.EclipseSupportPlugin;
 import org.apache.lucene.gradle.plugins.java.ErrorPronePlugin;
+import org.apache.lucene.gradle.plugins.java.JavacConfigurationPlugin;
 import org.apache.lucene.gradle.plugins.misc.MeasureTaskTimesPlugin;
 import org.apache.lucene.gradle.plugins.regenerate.RegenerateTasksSupportPlugin;
 import org.gradle.api.Plugin;
@@ -88,6 +89,7 @@ public class BuildOptionGroupsPlugin implements Plugin<Project> {
                     MeasureTaskTimesPlugin.OPT_TASK_TIMES_AGGREGATE,
                     DumpGradleStateOnStalledBuildsPlugin.OPT_TRACK_GRADLE_STATE,
                     "javac.failOnWarnings",
+                    JavacConfigurationPlugin.OPT_JAVAC_ARGS,
                     "tests.slowestSuites",
                     "tests.slowestSuites.minTime",
                     "tests.slowestTests",
