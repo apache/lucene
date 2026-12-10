@@ -166,8 +166,8 @@ final class Disjunctions {
    * <p>The wrapped source is pulled up with no limit, so it expands its disjunctions in full and
    * nothing under it is grouped, and the limit is then applied to each of the expanded
    * alternatives. Used by sources that look at the extent of the intervals they wrap, such as
-   * {@code containing} or the not-sources: if the wrapped source grouped its alternatives,
-   * a narrower interval could hide a wider one that the source would have accepted.
+   * {@code containing} or the not-sources: if the wrapped source grouped its alternatives, a
+   * narrower interval could hide a wider one that the source would have accepted.
    */
   static List<IntervalsSource> pullUpThenLimitGaps(
       IntervalsSource source, int maxGaps, Function<IntervalsSource, IntervalsSource> function) {

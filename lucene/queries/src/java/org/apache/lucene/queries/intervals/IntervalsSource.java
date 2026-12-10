@@ -77,17 +77,16 @@ public abstract class IntervalsSource {
    * Expert: return the set of disjunctions that make up this IntervalsSource
    *
    * <p>Sources that minimize their subintervals (for example, ordered and unordered) can miss
-   * matches if the subinterval can vary in width across a document.  To avoid this, sources
-   * can pull up the disjunctions of their sub-sources and rewrite themselves so that, for
-   * example, {@code ordered("a", or("b", "c d"))} becomes
-   * {@code or(ordered("a", "b"), ordered("a", "c d"))}.
+   * matches if the subinterval can vary in width across a document. To avoid this, sources can pull
+   * up the disjunctions of their sub-sources and rewrite themselves so that, for example, {@code
+   * ordered("a", or("b", "c d"))} becomes {@code or(ordered("a", "b"), ordered("a", "c d"))}.
    *
    * <p>Sources that combine or wrap other sources should ask them for their disjunctions, and
    * rebuild themselves around each one. Most other implementations can return {@code
    * Collections.singleton(this)}
    *
-   * @param maxGaps the maximum gaps that the parent will accept in an interval of this source,
-   *                or {@link Integer#MAX_VALUE} if it does not limit them
+   * @param maxGaps the maximum gaps that the parent will accept in an interval of this source, or
+   *     {@link Integer#MAX_VALUE} if it does not limit them
    */
   public abstract Collection<IntervalsSource> pullUpDisjunctions(int maxGaps);
 
