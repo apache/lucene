@@ -361,8 +361,8 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         //   System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-        // We got lastFrame by comparing target and last seeked term(at this point, currentFrame is
-        // last seeked block), and less than last seeked term. If lastFrame's fp is same with
+        // We got lastFrame by comparing target and last sought term(at this point, currentFrame is
+        // last sought block), and less than last sought term. If lastFrame's fp is same with
         // currentFrame's fp, and finally we seek the same block, we can reduce entCount to nextEnt.
         boolean currentIsLast = currentFrame.fp == lastFrame.fp;
         currentFrame = lastFrame;
@@ -659,8 +659,8 @@ final class SegmentTermsEnum extends BaseTermsEnum {
         // System.out.println("  target is before current (shares prefixLen=" + targetUpto + ");
         // rewind frame ord=" + lastFrame.ord);
         // }
-        // We got lastFrame by comparing target and last seeked term(at this point, currentFrame is
-        // last seeked block), and less than last seeked term. If lastFrame's fp is same with
+        // We got lastFrame by comparing target and last sought term(at this point, currentFrame is
+        // last sought block), and less than last sought term. If lastFrame's fp is same with
         // currentFrame's fp, and finally we seek the same block, we can reduce entCount to nextEnt.
         boolean currentIsLast = currentFrame.fp == lastFrame.fp;
         currentFrame = lastFrame;
