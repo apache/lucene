@@ -81,7 +81,6 @@ public class BuildOptionGroupsPlugin implements Plugin<Project> {
             optionGroups.group(
                 "Build control and information",
                 explicitList(
-                    "lucene.spotlessGradleScripts",
                     "lucene.gjf.batchSize",
                     RegenerateTasksSupportPlugin.OPT_REGENERATE_FORCE,
                     MeasureTaskTimesPlugin.OPT_TASK_TIMES,

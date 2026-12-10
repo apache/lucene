@@ -34,7 +34,11 @@ possible).
 
 ## Gradle scripts
 
-Groovy and gradle code is also automatically formatted and this formatting is enforced. This is unfortunately a heavy
-download and runtime-costly application. If you'd like to temporarily skip this validation step, set the
-`lucene.spotlessGradleScripts` option to false - either on command line using `-Plucene.spotlessGradleScripts=false`,
-in your local `build-options.local.properties` or by any other means build options can be set.
+Groovy and gradle code is also automatically formatted (and linted) using groovyfmt
+(<https://github.com/costajohnt/groovyfmt>) and this formatting is enforced by gradle's `check` task. The `tidy` task
+reformats these scripts in place. Formatting options are configured in `.groovyfmt.toml`, at the root of the repository.
+
+The build downloads a native groovyfmt binary from the project's GitHub releases on first use and caches it under
+gradle's user home (`groovyfmt/`). Lint violations are reported by the `groovyfmtLint` task and have to be corrected
+manually. On platforms groovyfmt has no binaries for (anything other than Linux and macOS on x86_64 or arm64 and
+Windows on x86_64), these tasks are skipped with a warning.
