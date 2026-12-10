@@ -16,89 +16,64 @@
  */
 package org.apache.lucene.gradle.plugins.spotless;
 
-import com.diffplug.gradle.spotless.GroovyGradleExtension;
-import com.diffplug.gradle.spotless.SpotlessExtension;
-import com.diffplug.gradle.spotless.SpotlessPlugin;
-import java.util.List;
+import io.github.costajohnt.groovyfmt.GroovyfmtPlugin;
+import io.github.costajohnt.groovyfmt.GroovyfmtTask;
+import java.util.Locale;
+import java.util.Set;
 import org.apache.lucene.gradle.plugins.LuceneGradlePlugin;
 import org.gradle.api.Project;
-import org.gradle.api.provider.Provider;
-import org.gradle.api.tasks.TaskContainer;
 
-/** This adds automatic gradle/groovy code formatting and format compliance checks. */
+/**
+ * This adds automatic gradle/groovy code formatting and format compliance checks (using <a
+ * href="https://github.com/costajohnt/groovyfmt">groovyfmt</a>). Formatting options and the set of
+ * excluded files are configured in {@code .groovyfmt.toml}, at the root of the repository.
+ */
 public class GradleGroovyFormatPlugin extends LuceneGradlePlugin {
   @Override
   public void apply(Project project) {
     applicableToRootProjectOnly(project);
 
-    project.getPlugins().apply(SpotlessPlugin.class);
+    // This registers groovyfmtCheck, groovyfmtLint and groovyfmtFormat and
+    // attaches the first two to 'check'.
+    project.getPlugins().apply(GroovyfmtPlugin.class);
 
-    // register an option to turn this formatting on or off (it is heavy).
-    String spotlessGradleScriptsOptionName = "lucene.spotlessGradleScripts";
-    Provider<Boolean> spotlessGradleScriptsOption =
-        getBuildOptions(project)
-            .addBooleanOption(
-                spotlessGradleScriptsOptionName,
-                "Enable formatting and validation of groovy/gradle scripts (you may want to turn it on locally if you"
-                    + " work with gradle/groovy scripts)",
-                false);
+    project.getTasks().named("tidy").configure(task -> task.dependsOn(":groovyfmtFormat"));
 
-    if (!spotlessGradleScriptsOption.get()) {
-      // register empty stubs for the corresponding set of spotless tasks, if disabled.
-      registerEmptyStubs(project, spotlessGradleScriptsOptionName);
-    } else {
-      var spotless = project.getExtensions().getByType(SpotlessExtension.class);
-      spotless.format(
-          "gradleScripts",
-          GroovyGradleExtension.class,
-          ext -> {
-            ext.greclipse();
-            ext.leadingTabsToSpaces(2);
-            ext.trimTrailingWhitespace();
-            ext.endWithNewline();
-            ext.target("build-tools/**/*.gradle", "build-tools/**/*.groovy", "**/build.gradle");
-          });
-    }
-
-    TaskContainer tasks = project.getTasks();
-    tasks.named(
-        "spotlessGradleScripts",
-        task -> {
-          task.mustRunAfter(
-              List.of(
-                  ":build-tools:build-infra-shadow:applyGoogleJavaFormat",
-                  ":build-tools:build-infra-shadow:compileJava",
-                  ":build-tools:build-infra-shadow:pluginDescriptors",
-                  ":build-tools:build-infra-shadow:pluginUnderTestMetadata",
-                  ":build-tools:missing-doclet:applyGoogleJavaFormat",
-                  ":build-tools:missing-doclet:compileJava",
-                  ":build-tools:missing-doclet:renderJavadoc"));
-        });
-
-    tasks.named("tidy").configure(task -> task.dependsOn(":spotlessGradleScriptsApply"));
-    tasks.named("check").configure(task -> task.dependsOn(":spotlessGradleScriptsCheck"));
-  }
-
-  private static void registerEmptyStubs(Project project, String spotlessGradleScriptsOptionName) {
-    for (var taskName :
-        List.of(
-            "spotlessGradleScripts", "spotlessGradleScriptsApply", "spotlessGradleScriptsCheck")) {
+    // groovyfmt is a native binary, only available for certain platforms. Skip
+    // groovyfmt tasks elsewhere (with a warning).
+    var providers = project.getProviders();
+    String osName = providers.systemProperty("os.name").get();
+    String osArch = providers.systemProperty("os.arch").get();
+    if (!isSupportedPlatform(osName, osArch)) {
       project
           .getTasks()
-          .register(
-              taskName,
-              spec -> {
-                spec.doFirst(t -> {
-                  t.getLogger()
-                      .info(
-                          "Spotless is turned off for gradle/groovy scripts. CI "
-                              + "checks may not pass if you have formatting "
-                              + "differences (enable '"
-                              + spotlessGradleScriptsOptionName
-                              + "' build option to check"
-                              + "and apply gradle/groovy formatting).");
-                });
-              });
+          .withType(GroovyfmtTask.class)
+          .configureEach(task ->
+              task.onlyIf(
+                  "groovyfmt is available for this platform",
+                  t -> {
+                    t.getLogger()
+                        .warn(
+                            "WARNING: groovyfmt is not available for this platform ({}, {}),"
+                                + " skipping gradle/groovy script formatting task {}. CI checks"
+                                + " may not pass if you have formatting differences.",
+                            osName,
+                            osArch,
+                            t.getPath());
+                    return false;
+                  }));
     }
+  }
+
+  /** This mirrors the set of platforms groovyfmt publishes its binaries for. */
+  static boolean isSupportedPlatform(String osName, String osArch) {
+    String os = osName.toLowerCase(Locale.ROOT);
+    String arch = osArch.toLowerCase(Locale.ROOT);
+    boolean x64 = Set.of("x86_64", "amd64").contains(arch);
+    boolean arm64 = Set.of("aarch64", "arm64").contains(arch);
+    if (os.equals("linux") || os.startsWith("mac")) {
+      return x64 || arm64;
+    }
+    return os.startsWith("windows") && x64;
   }
 }
