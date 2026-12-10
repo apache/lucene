@@ -153,14 +153,14 @@ class DisjunctionIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     if (pullUpDisjunctions == false) {
       return Collections.singletonList(this);
     }
     // the sub-sources may themselves group disjunctions in a way the caller cannot accept
     List<IntervalsSource> pulledUp = new ArrayList<>();
     for (IntervalsSource subSource : subSources) {
-      pulledUp.addAll(Disjunctions.pullUpDisjunctions(subSource, grouping));
+      pulledUp.addAll(subSource.pullUpDisjunctions(maxGaps));
     }
     return pulledUp;
   }

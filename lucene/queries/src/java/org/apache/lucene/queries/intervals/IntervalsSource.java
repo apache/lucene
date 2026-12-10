@@ -74,56 +74,33 @@ public abstract class IntervalsSource {
   public abstract int maxExtent();
 
   /**
-   * What a parent needs from the disjunctions pulled up out of a source, which decides whether
-   * alternatives of the same fixed width may be combined into a single disjunction rather than
-   * expanded. See {@link IntervalsSource#pullUpDisjunctions(Grouping)}.
+   * Expert: return the set of disjunctions that make up this IntervalsSource
+   *
+   * <p>This allows sources that minimize their intervals (for example Ordered or Unordered) to
    *
    * <p>Alternatives of the same fixed width can never strictly contain one another, so minimizing
-   * over a group of them never hides one behind another. A source built over a group of them can
-   * still do so: its intervals are wider or narrower depending on which alternative matched, and a
-   * narrower one hides a wider one it contains. That only matters to a parent that needs the wider
-   * one.
-   */
-  public sealed interface Grouping {
-
-    /** Every interval of the source matters, so nothing below a combination is grouped */
-    Grouping NONE = new None();
-
-    /**
-     * Only sources that have a fixed width however their alternatives are combined may be grouped,
-     * as phrases are. Alternatives under any other source, such as ordered or unordered intervals,
-     * are expanded.
-     */
-    Grouping FIXED = new Fixed();
-
-    /** See {@link #NONE} */
-    record None() implements Grouping {}
-
-    /** See {@link #FIXED} */
-    record Fixed() implements Grouping {}
-
-    /**
-     * The parent limits the gaps of the intervals, so ordered and unordered sources apply the limit
-     * as they minimize, which means that a narrower interval with too many gaps cannot hide a wider
-     * one that is within the limit. They may group alternatives, and return sources that apply the
-     * limit.
-     *
-     * <p>Sources that only pass the intervals of a source they wrap through, such as {@code
-     * extend}, ask the wrapped source for the same grouping. Sources that look at the extent of the
-     * intervals they wrap expand them as {@link #FIXED} does, and then apply the limit.
-     */
-    record MaxGaps(int gaps) implements Grouping {}
-  }
-
-  /**
-   * Expert: return the set of disjunctions that make up this IntervalsSource, grouped as far as the
-   * given {@link Grouping} allows
+   * over a group of them never hides one behind another, and a source may combine them into a
+   * single disjunction rather than expand them. A source built over a group of them can still hide
+   * intervals: it is wider or narrower depending on which alternative matched, and a narrower one
+   * hides a wider one it contains. That is only safe if the source has a fixed width however its
+   * alternatives are combined, as a phrase does, or if the parent does not need the wider one.
+   *
+   * <p>A parent that discards intervals with more than {@code maxGaps} gaps does not need the wider
+   * ones. Ordered and unordered sources can apply the limit as they minimize, so that a narrower
+   * interval with too many gaps cannot hide a wider one that is within it. They may then combine
+   * alternatives freely, and should return sources that apply the limit. A source that wraps
+   * another and returns its intervals as they are should pass the limit on; one that looks at the
+   * extent of the intervals it wraps needs all of them, so should pull them up without a limit, and
+   * then apply it.
    *
    * <p>Sources that combine or wrap other sources should ask them for their disjunctions, and
    * rebuild themselves around each one. Most other implementations can return {@code
    * Collections.singleton(this)}
+   *
+   * @param maxGaps the most gaps that the parent will accept in an interval of this source, or
+   *     {@link Integer#MAX_VALUE} if it does not limit them
    */
-  public abstract Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping);
+  public abstract Collection<IntervalsSource> pullUpDisjunctions(int maxGaps);
 
   @Override
   public abstract int hashCode();

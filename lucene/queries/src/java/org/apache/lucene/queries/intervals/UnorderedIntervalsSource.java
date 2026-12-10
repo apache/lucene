@@ -84,9 +84,12 @@ class UnorderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-    int limit = grouping instanceof Grouping.MaxGaps(int gaps) ? Math.min(gaps, maxGaps) : maxGaps;
-    return Disjunctions.pullUp(subSources, grouping, s -> new UnorderedIntervalsSource(s, limit));
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    int limit = Math.min(maxGaps, this.maxGaps);
+    return Disjunctions.pullUp(
+        subSources,
+        maxGaps != Disjunctions.UNLIMITED_GAPS,
+        s -> new UnorderedIntervalsSource(s, limit));
   }
 
   @Override

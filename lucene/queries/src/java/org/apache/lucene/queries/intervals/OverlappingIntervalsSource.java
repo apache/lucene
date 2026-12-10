@@ -33,7 +33,7 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
     return Intervals.or(
         Disjunctions.pullUp(
             Arrays.asList(source, reference),
-            Grouping.FIXED,
+            false,
             ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1))));
   }
 
@@ -90,14 +90,13 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-    Grouping expanded = grouping instanceof Grouping.MaxGaps ? Grouping.FIXED : grouping;
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     List<IntervalsSource> pulledUp =
         Disjunctions.pullUp(
             Arrays.asList(source, reference),
-            expanded,
+            false,
             ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
-    if (grouping instanceof Grouping.MaxGaps maxGaps) {
+    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
       // the expanded sources have nothing left to expand, so this only applies the limit
       List<IntervalsSource> limited = new ArrayList<>();
       for (IntervalsSource overlapping : pulledUp) {

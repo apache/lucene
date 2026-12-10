@@ -101,7 +101,7 @@ class RepeatingIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     return Collections.singleton(this);
   }
 

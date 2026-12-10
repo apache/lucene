@@ -31,7 +31,7 @@ class ContainingIntervalsSource extends ConjunctionIntervalsSource {
   static IntervalsSource build(IntervalsSource big, IntervalsSource small) {
     return Intervals.or(
         Disjunctions.pullUpThrough(
-            big, Grouping.FIXED, s -> new ContainingIntervalsSource(s, small)));
+            big, Disjunctions.UNLIMITED_GAPS, s -> new ContainingIntervalsSource(s, small)));
   }
 
   private ContainingIntervalsSource(IntervalsSource big, IntervalsSource small) {
@@ -78,9 +78,9 @@ class ContainingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-    return Disjunctions.pullUpObserving(
-        big, grouping, s -> new ContainingIntervalsSource(s, small));
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    return Disjunctions.pullUpThenLimitGaps(
+        big, maxGaps, s -> new ContainingIntervalsSource(s, small));
   }
 
   @Override

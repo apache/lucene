@@ -22,43 +22,45 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import org.apache.lucene.queries.intervals.IntervalsSource.Grouping;
 import org.apache.lucene.search.IndexSearcher;
 
 final class Disjunctions {
+
+  /** The limit on gaps to pass for a parent that does not limit them */
+  static final int UNLIMITED_GAPS = Integer.MAX_VALUE;
 
   // Given a list of sources that contain disjunctions, and a combiner function,
   // pulls the disjunctions to the top of the source tree
 
   // eg FUNC(a, b, OR(c, "d e")) => [FUNC(a, b, c), FUNC(a, b, "d e")]
 
-  // Alternatives of the same fixed width are combined into one disjunction where the grouping
-  // allows it, see Grouping
+  // Alternatives of the same fixed width are combined into one disjunction where that is safe:
+  // always if groupAllSources is set, otherwise only if the combined source has a fixed width.
+  // A combined source is taken to have a fixed width only if all of its parts do.
 
   static List<IntervalsSource> pullUp(
       List<IntervalsSource> sources,
-      Grouping grouping,
-      Function<List<IntervalsSource>, IntervalsSource> function) {
-
-    boolean group = grouping instanceof Grouping.None == false;
-    List<List<Choice>> choices = new ArrayList<>();
+      boolean groupAllSources,
+      Function<List<IntervalsSource>, IntervalsSource> combiner) {
+    List<List<GroupedSources>> clauses = new ArrayList<>();
     for (IntervalsSource source : sources) {
-      choices.add(choicesOf(pullUpChild(source), group));
+      // maxGaps is applied only at the top level
+      clauses.add(groupByWidth(source.pullUpDisjunctions(UNLIMITED_GAPS)));
     }
 
-    List<List<Choice>> combinations = new ArrayList<>();
+    List<List<GroupedSources>> combinations = new ArrayList<>();
     combinations.add(new ArrayList<>());
-    for (List<Choice> options : choices) {
-      if (options.size() == 1) {
-        combinations.forEach(l -> l.add(options.get(0)));
+    for (List<GroupedSources> alternatives : clauses) {
+      if (alternatives.size() == 1) {
+        combinations.forEach(l -> l.add(alternatives.getFirst()));
       } else {
-        checkSize(combinations.size() * options.size());
-        List<List<Choice>> toAdd = new ArrayList<>();
-        for (Choice option : options) {
-          // clone the combinations so far, then append the option
-          for (List<Choice> combination : combinations) {
-            List<Choice> l = new ArrayList<>(combination);
-            l.add(option);
+        checkSize(combinations.size() * alternatives.size());
+        List<List<GroupedSources>> toAdd = new ArrayList<>();
+        for (GroupedSources alternative : alternatives) {
+          // clone the combinations so far, then append the alternative
+          for (List<GroupedSources> combination : combinations) {
+            List<GroupedSources> l = new ArrayList<>(combination);
+            l.add(alternative);
             toAdd.add(l);
           }
         }
@@ -67,40 +69,39 @@ final class Disjunctions {
     }
 
     List<IntervalsSource> rewritten = new ArrayList<>();
-    for (List<Choice> combination : combinations) {
-      IntervalsSource combined =
-          function.apply(combination.stream().map(Choice::combined).toList());
-      boolean keepGroups =
-          combination.stream().noneMatch(Choice::isGroup)
-              || grouping instanceof Grouping.MaxGaps
-              || isFixedWidth(combined);
-      if (keepGroups) {
-        rewritten.add(combined);
-      } else {
-        expand(combination, function, rewritten);
+    for (List<GroupedSources> combination : combinations) {
+      boolean grouped = combination.stream().anyMatch(GroupedSources::isGroup);
+      if (grouped == false || groupAllSources) {
+        rewritten.add(combine(combination, combiner));
+        continue;
       }
+      if (combination.stream().allMatch(GroupedSources::fixedWidth)) {
+        IntervalsSource combined = combine(combination, combiner);
+        if (isFixedWidth(combined)) {
+          rewritten.add(combined);
+          continue;
+        }
+      }
+      expand(combination, combiner, rewritten);
     }
     return rewritten;
   }
 
-  // The disjunctions of a source that is combined with others. Whether it is combined with
-  // others, or wrapped, the parent needs every interval of a variable-width source, so nothing
-  // below it may be grouped. A fixed-width source returns the same intervals however its
-  // disjunctions are grouped inside it, so it may group them
-  private static Collection<IntervalsSource> pullUpChild(IntervalsSource child) {
-    return child.pullUpDisjunctions(isFixedWidth(child) ? Grouping.FIXED : Grouping.NONE);
+  private static IntervalsSource combine(
+      List<GroupedSources> combination, Function<List<IntervalsSource>, IntervalsSource> combiner) {
+    return combiner.apply(combination.stream().map(GroupedSources::combined).toList());
   }
 
   private static void expand(
-      List<Choice> combination,
-      Function<List<IntervalsSource>, IntervalsSource> function,
+      List<GroupedSources> combination,
+      Function<List<IntervalsSource>, IntervalsSource> combiner,
       List<IntervalsSource> out) {
     List<List<IntervalsSource>> product = new ArrayList<>();
     product.add(new ArrayList<>());
-    for (Choice choice : combination) {
-      checkSize(product.size() * choice.members.size());
+    for (GroupedSources group : combination) {
+      checkSize(product.size() * group.sources().size());
       List<List<IntervalsSource>> next = new ArrayList<>();
-      for (IntervalsSource member : choice.members) {
+      for (IntervalsSource member : group.sources()) {
         for (List<IntervalsSource> prefix : product) {
           List<IntervalsSource> l = new ArrayList<>(prefix);
           l.add(member);
@@ -110,7 +111,7 @@ final class Disjunctions {
       product = next;
     }
     for (List<IntervalsSource> sources : product) {
-      out.add(function.apply(sources));
+      out.add(combiner.apply(sources));
     }
   }
 
@@ -120,90 +121,82 @@ final class Disjunctions {
     }
   }
 
-  // One alternative of a clause: either a single source, or a group of fixed-width sources of the
-  // same width that can be combined into one disjunction
-  private record Choice(IntervalsSource combined, List<IntervalsSource> members) {
+  // Sources that all have the same fixed width, so can be combined into one disjunction. A source
+  // without a fixed width, or with no others of its width, is on its own
+  private record GroupedSources(List<IntervalsSource> sources) {
 
     boolean isGroup() {
-      return members.size() > 1;
+      return sources.size() > 1;
+    }
+
+    boolean fixedWidth() {
+      return isFixedWidth(sources.getFirst());
+    }
+
+    IntervalsSource combined() {
+      return isGroup() ? Intervals.or(sources) : sources.getFirst();
     }
   }
 
   /**
-   * Pulls the disjunctions of a source that is wrapped, so that its intervals are returned as they
-   * are or filtered, up through a source made by the function
+   * Pulls up the disjunctions of a wrapped source, groups them by fixed width, and re-combines each
+   * group using the function.
+   *
+   * <p>A limit on gaps is passed on to the wrapped source, which may then group its own
+   * alternatives. Sources that need to apply the limit after all expansions should use {@link
+   * #pullUpThenLimitGaps}.
    */
   static List<IntervalsSource> pullUpThrough(
-      IntervalsSource source,
-      Grouping grouping,
-      Function<IntervalsSource, IntervalsSource> function) {
-    return pullUpThrough(pullUpDisjunctions(source, grouping), grouping, function);
+      IntervalsSource source, int maxGaps, Function<IntervalsSource, IntervalsSource> function) {
+    return pullUpThrough(source.pullUpDisjunctions(maxGaps), function);
   }
 
   private static List<IntervalsSource> pullUpThrough(
-      Collection<IntervalsSource> disjuncts,
-      Grouping grouping,
-      Function<IntervalsSource, IntervalsSource> function) {
+      Collection<IntervalsSource> disjuncts, Function<IntervalsSource, IntervalsSource> function) {
     List<IntervalsSource> pulledUp = new ArrayList<>();
-    for (Choice choice : choicesOf(disjuncts, grouping instanceof Grouping.None == false)) {
-      pulledUp.add(function.apply(choice.combined));
+    for (GroupedSources group : groupByWidth(disjuncts)) {
+      pulledUp.add(function.apply(group.combined()));
     }
     return pulledUp;
   }
 
   /**
-   * As {@link #pullUpThrough}, for a source that is sensitive to the extent of the intervals it
-   * wraps, such as one that checks whether they contain something. Intervals may be hidden by
-   * narrower ones if the source below it is grouped, so a limit on gaps is applied after the
-   * disjunctions have been expanded, rather than while they are grouped.
+   * Like {@link #pullUpThrough}, but a limit on gaps is applied after wrapped sources are expanded.
+   *
+   * <p>The wrapped source is pulled up with no limit, so it expands its disjunctions in full and
+   * nothing under it is grouped, and the limit is then applied to each of the expanded
+   * alternatives. Used by sources that look at the extent of the intervals they wrap, such as
+   * {@code containing}, {@code containedBy} or the not-sources: if the wrapped source grouped its
+   * alternatives, a narrower interval could hide a wider one that the source would have accepted.
    */
-  static List<IntervalsSource> pullUpObserving(
-      IntervalsSource source,
-      Grouping grouping,
-      Function<IntervalsSource, IntervalsSource> function) {
-    if (grouping instanceof Grouping.MaxGaps maxGaps) {
-      return pullUpThrough(
-          limitGaps(pullUpDisjunctions(source, Grouping.FIXED), maxGaps), grouping, function);
+  static List<IntervalsSource> pullUpThenLimitGaps(
+      IntervalsSource source, int maxGaps, Function<IntervalsSource, IntervalsSource> function) {
+    if (maxGaps != UNLIMITED_GAPS) {
+      return pullUpThrough(limitGaps(source.pullUpDisjunctions(UNLIMITED_GAPS), maxGaps), function);
     }
-    return pullUpThrough(source, grouping, function);
+    return pullUpThrough(source, maxGaps, function);
   }
 
   /**
    * Applies a limit on gaps to sources whose disjunctions have already been expanded. Pulling up
    * such a source cannot expand anything further, it only returns it with the limit applied
    */
-  static List<IntervalsSource> limitGaps(
-      Collection<IntervalsSource> expanded, Grouping.MaxGaps maxGaps) {
+  static List<IntervalsSource> limitGaps(Collection<IntervalsSource> expanded, int maxGaps) {
     List<IntervalsSource> limited = new ArrayList<>();
     for (IntervalsSource source : expanded) {
-      limited.addAll(pullUpDisjunctions(source, maxGaps));
+      limited.addAll(source.pullUpDisjunctions(maxGaps));
     }
     return limited;
-  }
-
-  /**
-   * Returns the disjunctions of a source, as required by the given grouping. A fixed-width source
-   * returns the same intervals however its disjunctions are grouped inside it, so it is always
-   * asked to group where it can
-   */
-  static Collection<IntervalsSource> pullUpDisjunctions(IntervalsSource source, Grouping grouping) {
-    return source.pullUpDisjunctions(isFixedWidth(source) ? Grouping.FIXED : grouping);
   }
 
   private static boolean isFixedWidth(IntervalsSource source) {
     return source.minExtent() == source.maxExtent();
   }
 
-  // Combine clauses that always match intervals of the same fixed width into a single source per
-  // width, unless grouping is turned off. Variable-width clauses are kept separate.
-  private static List<Choice> choicesOf(Collection<IntervalsSource> disjuncts, boolean group) {
-    List<Choice> choices = new ArrayList<>();
-    if (group == false) {
-      for (IntervalsSource disj : disjuncts) {
-        choices.add(new Choice(disj, List.of(disj)));
-      }
-      return choices;
-    }
+  // Group clauses that always match intervals of the same fixed width by that width.
+  // Variable-width clauses each form their own GroupedSources.
+  private static List<GroupedSources> groupByWidth(Collection<IntervalsSource> disjuncts) {
+    List<GroupedSources> grouped = new ArrayList<>();
     Map<Integer, List<IntervalsSource>> fixedByWidth = new LinkedHashMap<>();
     List<IntervalsSource> variableWidth = new ArrayList<>();
     for (IntervalsSource disj : disjuncts) {
@@ -213,13 +206,12 @@ final class Disjunctions {
         variableWidth.add(disj);
       }
     }
-    for (List<IntervalsSource> members : fixedByWidth.values()) {
-      choices.add(
-          new Choice(members.size() == 1 ? members.get(0) : Intervals.or(members), members));
+    for (List<IntervalsSource> sources : fixedByWidth.values()) {
+      grouped.add(new GroupedSources(sources));
     }
     for (IntervalsSource disj : variableWidth) {
-      choices.add(new Choice(disj, List.of(disj)));
+      grouped.add(new GroupedSources(List.of(disj)));
     }
-    return choices;
+    return grouped;
   }
 }

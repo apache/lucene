@@ -62,8 +62,8 @@ class FixedFieldIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-    Collection<IntervalsSource> inner = Disjunctions.pullUpDisjunctions(source, grouping);
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    Collection<IntervalsSource> inner = source.pullUpDisjunctions(maxGaps);
     if (inner.size() == 1 && inner.iterator().next() == source) {
       return Collections.singleton(this);
     }

@@ -29,7 +29,7 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
   static IntervalsSource build(IntervalsSource small, IntervalsSource big) {
     return Intervals.or(
         Disjunctions.pullUpThrough(
-            big, Grouping.FIXED, s -> new ContainedByIntervalsSource(small, s)));
+            big, Disjunctions.UNLIMITED_GAPS, s -> new ContainedByIntervalsSource(small, s)));
   }
 
   private final IntervalsSource small;
@@ -88,18 +88,18 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-    if (grouping instanceof Grouping.MaxGaps) {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
       List<IntervalsSource> pulledUp = new ArrayList<>();
-      for (IntervalsSource limited : Disjunctions.pullUpDisjunctions(small, grouping)) {
+      for (IntervalsSource limited : small.pullUpDisjunctions(maxGaps)) {
         pulledUp.addAll(
             Disjunctions.pullUpThrough(
-                big, Grouping.FIXED, s -> new ContainedByIntervalsSource(limited, s)));
+                big, Disjunctions.UNLIMITED_GAPS, s -> new ContainedByIntervalsSource(limited, s)));
       }
       return pulledUp;
     }
-    return Disjunctions.pullUpObserving(
-        big, grouping, s -> new ContainedByIntervalsSource(small, s));
+    return Disjunctions.pullUpThenLimitGaps(
+        big, maxGaps, s -> new ContainedByIntervalsSource(small, s));
   }
 
   @Override

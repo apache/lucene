@@ -304,7 +304,7 @@ public class TestDisjunctionRewrites extends LuceneTestCase {
     // maxgaps applies its limit while the unordered source minimizes, so it needs no expansion
     assertEquals(1, alternatives(maxgaps(2, source)));
     // anything else that looks at the intervals needs them all, so nothing is grouped
-    assertEquals(2, source.pullUpDisjunctions(IntervalsSource.Grouping.FIXED).size());
+    assertEquals(2, source.pullUpDisjunctions(Integer.MAX_VALUE).size());
     assertEquals(2, alternatives(containing(source, term("x"))));
     assertEquals(2, alternatives(maxgaps(2, containing(source, term("x")))));
   }

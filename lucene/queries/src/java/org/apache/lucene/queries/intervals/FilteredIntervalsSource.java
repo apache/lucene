@@ -31,9 +31,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     // Ordered and unordered sources apply the limit while minimizing, so they can group the
     // alternatives of a disjunction. The filter is kept for sources that cannot do that, and so
     // that the result still prints as a MaxGaps
-    return Intervals.or(
-        Disjunctions.pullUpThrough(
-            in, new Grouping.MaxGaps(maxGaps), s -> new MaxGaps(s, maxGaps)));
+    return Intervals.or(Disjunctions.pullUpThrough(in, maxGaps, s -> new MaxGaps(s, maxGaps)));
   }
 
   private static class MaxGaps extends FilteredIntervalsSource {
@@ -46,8 +44,8 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     }
 
     @Override
-    public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-      return Disjunctions.pullUpThrough(in, grouping, s -> new MaxGaps(s, maxGaps));
+    public Collection<IntervalsSource> pullUpDisjunctions(int parentMaxGaps) {
+      return Disjunctions.pullUpThrough(in, parentMaxGaps, s -> new MaxGaps(s, maxGaps));
     }
 
     @Override
@@ -80,9 +78,10 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     }
 
     @Override
-    public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
-      Grouping below = grouping instanceof Grouping.MaxGaps ? Grouping.FIXED : grouping;
-      return Disjunctions.pullUpThrough(in, below, s -> new MaxWidth(s, maxWidth));
+    public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+      // a maxwidth filter is not a gap limit, so a limit is not pushed below it
+      return Disjunctions.pullUpThrough(
+          in, Disjunctions.UNLIMITED_GAPS, s -> new MaxWidth(s, maxWidth));
     }
   }
 
@@ -147,7 +146,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions(Grouping grouping) {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     return Collections.singletonList(this);
   }
 
