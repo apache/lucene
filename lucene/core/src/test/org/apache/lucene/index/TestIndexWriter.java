@@ -284,7 +284,7 @@ public class TestIndexWriter extends LuceneTestCase {
 
     DirectoryReader reader = DirectoryReader.open(writer);
     IndexSearcher searcher = newSearcher(reader);
-    assertEquals(0, searcher.search(new MatchAllDocsQuery(), 10).totalHits.value());
+    assertEquals(0, searcher.search(MatchAllDocsQuery.INSTANCE, 10).totalHits.value());
 
     reader.close();
     writer.close();
