@@ -312,6 +312,12 @@ public class ModularPathsPlugin extends LuceneGradlePlugin {
                     .provider(() -> {
                       List<String> args = new ArrayList<>();
 
+                      // Forked JVMs load the same classes so they need preview features
+                      // enabled, if the test JVM has them.
+                      if (task.getJvmArgs().contains("--enable-preview")) {
+                        args.add("--enable-preview");
+                      }
+
                       // Start with runtime module-path args
                       modularPaths.getRuntimeArguments().asArguments().forEach(args::add);
 
