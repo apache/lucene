@@ -39,6 +39,7 @@ Groovy and gradle code is also automatically formatted (and linted) using groovy
 reformats these scripts in place. Formatting options are configured in `.groovyfmt.toml`, at the root of the repository.
 
 The build downloads a native groovyfmt binary from the project's GitHub releases on first use and caches it under
-gradle's user home (`groovyfmt/`). Lint violations are reported by the `groovyfmtLint` task and have to be corrected
+gradle's user home (`groovyfmt/`). Lint violations are reported by the `groovyfmtLint` task. The `tidy` task corrects those
+violations that can be fixed automatically (`groovyfmtLintFix`) and fails if any remain: these have to be corrected
 manually. On platforms groovyfmt has no binaries for (anything other than Linux and macOS on x86_64 or arm64 and
 Windows on x86_64), these tasks are skipped with a warning.
