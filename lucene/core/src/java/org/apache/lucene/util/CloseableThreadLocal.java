@@ -45,11 +45,25 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class CloseableThreadLocal<T> implements Closeable {
 
-  private ThreadLocal<WeakReference<T>> t = new ThreadLocal<>();
+  /**
+   * Values are wrapped in a holder because weak references can only point at objects
+   * with identity. When value classes are introduced (preview in JDK 28), certain
+   * types will become value classes automatically (Boolean, Integer). This keeps
+   * the API of CloseableThreadLocal consistent for any existing downstream consumers.
+   */
+  private static final class Holder<T> {
+    final T value;
+
+    Holder(T value) {
+      this.value = value;
+    }
+  }
+
+  private ThreadLocal<WeakReference<Holder<T>>> t = new ThreadLocal<>();
 
   // Use a WeakHashMap so that if a Thread exits and is
   // GC'able, its entry may be removed:
-  private Map<Thread, T> hardRefs = new WeakHashMap<>();
+  private Map<Thread, Holder<T>> hardRefs = new WeakHashMap<>();
 
   // Increase this to decrease frequency of purging in get:
   private static final int PURGE_MULTIPLIER = 20;
@@ -65,7 +79,7 @@ public class CloseableThreadLocal<T> implements Closeable {
   }
 
   public T get() {
-    WeakReference<T> weakRef = t.get();
+    WeakReference<Holder<T>> weakRef = t.get();
     if (weakRef == null) {
       T iv = initialValue();
       if (iv != null) {
@@ -76,16 +90,17 @@ public class CloseableThreadLocal<T> implements Closeable {
       }
     } else {
       maybePurge();
-      return weakRef.get();
+      Holder<T> holder = weakRef.get();
+      return holder == null ? null : holder.value;
     }
   }
 
   public void set(T object) {
-
-    t.set(new WeakReference<>(object));
+    Holder<T> holder = new Holder<>(object);
+    t.set(new WeakReference<>(holder));
 
     synchronized (hardRefs) {
-      hardRefs.put(Thread.currentThread(), object);
+      hardRefs.put(Thread.currentThread(), holder);
       maybePurge();
     }
   }
