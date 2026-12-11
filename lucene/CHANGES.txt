@@ -462,6 +462,9 @@ Optimizations
 
 * GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
 
+* GITHUB#16306: Reduce lock contention in UsageTrackingQueryCachingPolicy by splitting its usage
+  history into small per-lock ring buffers with lock-free reads. (prudhvigodithi)
+
 Bug Fixes
 ---------------------
 * GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
