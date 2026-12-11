@@ -41,6 +41,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * thread, whereas {@link #close} takes care of all threads. You should not call {@link #close}
  * until all threads are done using the instance.
  *
+ * <p>In contrast to {@link ThreadLocal} this class can't be used with value types (Java 28+).
+ * Please avoid usage on classes marked with {@code ValueType} annotation.
+ *
  * @lucene.internal
  */
 public class CloseableThreadLocal<T> implements Closeable {

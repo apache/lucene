@@ -658,6 +658,9 @@ Other
 
 * GITHUB#17120: Ensure QuantizedVectorWriters check for vector field existence before loading values (Simon Cooper)
 
+* GITHUB#17152: Change SerialIOCountingDirectory to not use CloseableThreadLocal with a value type (java.lang.Boolean)
+  to ensure it works with value types (Java 28+).  (Uwe Schindler)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
