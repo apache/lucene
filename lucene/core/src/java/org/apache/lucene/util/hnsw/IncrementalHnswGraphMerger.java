@@ -103,8 +103,8 @@ public class IncrementalHnswGraphMerger implements HnswGraphMerger {
   }
 
   /**
-   * Adds a reader to the graph merger if it meets the following criteria: 1. does not contain any
-   * deleted vector 2. is a HnswGraphProvider
+   * Adds a reader to the graph merger if it is a HnswGraphProvider and at most {@link
+   * #DELETE_PCT_THRESHOLD} percent of its vectors are deleted.
    */
   @Override
   public IncrementalHnswGraphMerger addReader(
@@ -130,16 +130,14 @@ public class IncrementalHnswGraphMerger implements HnswGraphMerger {
 
     GraphReader graphReader = new GraphReader(reader, docMap, graphSize, candidateVectorCount);
 
-    int deletePct = ((graphSize - candidateVectorCount) * 100) / graphSize;
+    long deleted = (long) graphSize - candidateVectorCount;
+    boolean eligible =
+        candidateVectorCount > 0 && 100L * deleted <= (long) DELETE_PCT_THRESHOLD * graphSize;
 
-    if (deletePct <= DELETE_PCT_THRESHOLD
-        && (largestGraphReader == null
-            || candidateVectorCount > largestGraphReader.liveVectorCount)) {
-      largestGraphReader = graphReader;
-    }
-
-    // if graph has no deletes
-    if (candidateVectorCount == graphSize) {
+    if (eligible) {
+      if (largestGraphReader == null || candidateVectorCount > largestGraphReader.liveVectorCount) {
+        largestGraphReader = graphReader;
+      }
       graphReaders.add(graphReader);
     }
 
@@ -164,6 +162,9 @@ public class IncrementalHnswGraphMerger implements HnswGraphMerger {
     final BitSet initializedNodes =
         graphReaders.size() == numReaders ? null : new FixedBitSet(maxOrd);
     int[][] ordMaps = getNewOrdMapping(mergedVectorValues, initializedNodes);
+    for (int i = 1; i < graphs.length; i++) {
+      graphs[i] = withoutDeletions(i, graphs[i], ordMaps[i]);
+    }
 
     return MergingHnswGraphBuilder.fromGraphs(
         scorerSupplier,
@@ -177,19 +178,16 @@ public class IncrementalHnswGraphMerger implements HnswGraphMerger {
   }
 
   /**
-   * Orders {@link #graphReaders} so that {@link #largestGraphReader} comes first, adding it if it
-   * has deletions, and returns the graphs of the readers in that order. Must be called at most
-   * once, and only when {@link #largestGraphReader} is not null.
+   * Orders {@link #graphReaders} so that {@link #largestGraphReader} comes first, followed by the
+   * other graphs by decreasing number of live vectors, and returns the graphs of the readers in
+   * that order. Must be called at most once, and only when {@link #largestGraphReader} is not null.
    *
    * @return the graphs to merge, starting with the graph to initialize the merged graph from
    * @throws IOException If an error occurs while reading a graph
    */
   protected final HnswGraph[] orderGraphReaders() throws IOException {
-    if (!graphReaders.contains(largestGraphReader)) {
-      graphReaders.addFirst(largestGraphReader);
-    } else {
-      graphReaders.sort(Comparator.comparingInt(GraphReader::graphSize).reversed());
-    }
+    graphReaders.sort(Comparator.comparingInt(GraphReader::liveVectorCount).reversed());
+    assert graphReaders.getFirst() == largestGraphReader;
     HnswGraph[] graphs = new HnswGraph[graphReaders.size()];
     for (int i = 0; i < graphReaders.size(); i++) {
       HnswGraph graph = ((HnswGraphProvider) graphReaders.get(i).reader).getGraph(fieldInfo.name);
@@ -199,6 +197,17 @@ public class IncrementalHnswGraphMerger implements HnswGraphMerger {
       graphs[i] = graph;
     }
     return graphs;
+  }
+
+  /** Returns the graph of {@code graphReaders.get(i)} without its deleted nodes. */
+  protected final HnswGraph withoutDeletions(int i, HnswGraph graph, int[] ordMap) {
+    GraphReader graphReader = graphReaders.get(i);
+    if (graphReader.liveVectorCount() < graphReader.graphSize()) {
+      return new LiveHnswGraph(graph, ordMap, graphReader.liveVectorCount());
+    }
+    assert Arrays.stream(ordMap).noneMatch(ord -> ord == -1)
+        : "a graph without deleted vectors has deleted nodes";
+    return graph;
   }
 
   protected final int[][] getNewOrdMapping(

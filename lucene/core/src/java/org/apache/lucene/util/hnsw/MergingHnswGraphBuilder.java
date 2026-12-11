@@ -36,9 +36,9 @@ import org.apache.lucene.util.IORunnable;
  * <p>The algorithm is based on the following steps:
  *
  * <ul>
- *   <li>Get all graphs that don't have deletions and sort them by size desc.
- *   <li>Copy the largest graph to the new graph (gL).
- *   <li>For each remaining small graph (gS):
+ *   <li>Get all graphs with few enough deletions, the largest one first.
+ *   <li>Copy the largest graph to the new graph (gL), repairing it if it has deletions.
+ *   <li>For each remaining small graph (gS), without its deleted nodes (see {@link LiveHnswGraph}):
  *       <ul>
  *         <li>Find the nodes that best cover gS: join set `j`. These nodes will be inserted into gL
  *             as usual: by searching gL to find the best candidates `w` to which connect the nodes.
@@ -82,7 +82,7 @@ public final class MergingHnswGraphBuilder extends HnswGraphBuilder {
    * @param scorerSupplier the scorer to use for vectors
    * @param beamWidth the number of nodes to explore in the search
    * @param seed the seed for the random number generator
-   * @param graphs the graphs to merge
+   * @param graphs the graphs to merge; the ones after the first without their deleted nodes
    * @param ordMaps the ordinal maps for the graphs
    * @param totalNumberOfVectors the total number of vectors in the new graph, this should include
    *     all vectors expected to be added to the graph in the future
@@ -191,7 +191,6 @@ public final class MergingHnswGraphBuilder extends HnswGraphBuilder {
 
   /** Merge the smaller graph into the current larger graph. */
   private void updateGraph(HnswGraph gS, int[] ordMapS) throws IOException {
-    int size = gS.size();
     IntHashSet j = UpdateGraphsUtils.computeJoinSet(gS);
 
     // add nodes in the join set directly to the graph
@@ -206,8 +205,9 @@ public final class MergingHnswGraphBuilder extends HnswGraphBuilder {
     // form the entry points set for the node
     // by joining the node's neighbours in gS with
     // the node's neighbours' neighbours in gL
-    for (int u = 0; u < size; u++) {
-      if (j.contains(u)) {
+    // in increasing order, so that the lower neighbours are already in gL
+    for (int u = 0; u < ordMapS.length; u++) {
+      if (ordMapS[u] == -1 || j.contains(u)) {
         continue;
       }
       IntHashSet eps = new IntHashSet();
