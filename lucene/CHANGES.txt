@@ -19,6 +19,9 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#16660: Skip decompression of sub-blocks containing only unrequested stored fields.
+  Applies to LZ4 and Deflate with preset dictionaries. (Zhou Hui)
+
 * GITHUB#16564: Speed up automaton intersection for PrefixQuery, TermRangeQuery and custom binary
   automata by directly enumerating terms below accepting states with full-alphabet self-loops.
   (Zhou Hui)
