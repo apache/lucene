@@ -26,11 +26,22 @@ import java.util.Objects;
 class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
 
   static IntervalsSource build(IntervalsSource minuend, IntervalsSource subtrahend) {
+    // The minuend alternatives are separate sources, but an interval of one survives only if every
+    // alternative of the subtrahend leaves it alone, so those are applied one after the other
+    List<IntervalsSource> exclusions =
+        Disjunctions.pullUpThrough(subtrahend, Disjunctions.UNLIMITED_GAPS, s -> s);
     return Intervals.or(
-        Disjunctions.pullUp(
-            List.of(minuend, subtrahend),
-            false,
-            ss -> new NotContainedByIntervalsSource(ss.get(0), ss.get(1))));
+        Disjunctions.pullUpThrough(
+            minuend, Disjunctions.UNLIMITED_GAPS, m -> excluding(m, exclusions)));
+  }
+
+  private static IntervalsSource excluding(
+      IntervalsSource minuend, List<IntervalsSource> exclusions) {
+    IntervalsSource excluded = minuend;
+    for (IntervalsSource exclusion : exclusions) {
+      excluded = new NotContainedByIntervalsSource(excluded, exclusion);
+    }
+    return excluded;
   }
 
   private NotContainedByIntervalsSource(IntervalsSource minuend, IntervalsSource subtrahend) {

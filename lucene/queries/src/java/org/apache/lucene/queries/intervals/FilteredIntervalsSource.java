@@ -79,9 +79,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
 
     @Override
     public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
-      // a maxwidth filter is not a gap limit, so a limit is not pushed below it
-      return Disjunctions.pullUpThrough(
-          in, Disjunctions.UNLIMITED_GAPS, s -> new MaxWidth(s, maxWidth));
+      return Disjunctions.pullUpThrough(in, maxGaps, s -> new MaxWidth(s, maxWidth));
     }
   }
 

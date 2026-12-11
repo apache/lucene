@@ -33,7 +33,7 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
     return Intervals.or(
         Disjunctions.pullUp(
             Arrays.asList(source, reference),
-            false,
+            true,
             ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1))));
   }
 
@@ -94,7 +94,7 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
     List<IntervalsSource> pulledUp =
         Disjunctions.pullUp(
             Arrays.asList(source, reference),
-            false,
+            true,
             ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
     if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
       // the expanded sources have nothing left to expand, so this only applies the limit

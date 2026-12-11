@@ -43,7 +43,9 @@ import org.apache.lucene.util.BytesRef;
 public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
 
   private static final String FIELD = "f";
-  private static final String[] VOCAB = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+  private static final String[] VOCAB = {
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"
+  };
   private static final int TERMS_PER_CLAUSE = 3;
 
   // Each clause draws from its own terms: if clauses can match the same term, the expanded form
@@ -56,7 +58,7 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
         int iters = atLeast(300);
         for (int i = 0; i < iters; i++) {
           boolean ordered = random().nextBoolean();
-          int clauseCount = org.apache.lucene.tests.util.TestUtil.nextInt(random(), 2, 3);
+          int clauseCount = org.apache.lucene.tests.util.TestUtil.nextInt(random(), 2, 4);
           // optionally make one clause variable width: under maxgaps, its inner gaps then count
           // as width, so the grouped alternatives next to it must be split
           int variableClause = random().nextBoolean() ? random().nextInt(clauseCount) : -1;
@@ -140,6 +142,64 @@ public class TestRandomDisjunctionEquivalence extends LuceneTestCase {
                 Intervals.unordered(
                     Intervals.ordered(Intervals.term("b"), Intervals.term("c")), ef)));
     assertSameMatches("a e f x x b c", grouped, expanded);
+  }
+
+  // Grouping the alternatives in the middle of a variable-width clause and a following clause
+  // only finds the chain through the first of them, which has too many gaps, where choosing the c
+  // and the second e..f leaves exactly three
+  public void testGroupedAlternativesBeforeVariableWidthClauseUnderMaxGaps() throws IOException {
+    IntervalsSource ef = Intervals.ordered(Intervals.term("e"), Intervals.term("f"));
+    assertSameMatchesAsExpanded(
+        "a b e f c e x x x f d",
+        true,
+        3,
+        List.of(
+            List.of(Intervals.term("a")),
+            List.of(Intervals.term("b"), Intervals.term("c")),
+            List.of(ef),
+            List.of(Intervals.term("d"))));
+  }
+
+  // The interval a..c contains x, so x must not be returned, even though b..c is not there
+  public void testNotContainedByIsExcludedByEveryAlternative() throws IOException {
+    IntervalsSource big =
+        Intervals.ordered(
+            Intervals.or(Intervals.term("a"), Intervals.term("b")), Intervals.term("c"));
+    assertTrue(matchesIn("a x c", Intervals.notContainedBy(Intervals.term("x"), big)).isEmpty());
+    // only a..c and b..c contain an x, and the b..c interval hides a..c if they are not separate
+    assertEquals(
+        Set.of("0:0-0"),
+        matchesIn("x a x b c", Intervals.notContainedBy(Intervals.term("x"), big)));
+  }
+
+  // maxwidth does not stop the gap limit from reaching the source it wraps: the interval [0,8] has
+  // 2 gaps and is 9 wide, but minimizing to [2,8] without the limit hides it
+  public void testMaxWidthPassesGapLimitThrough() throws IOException {
+    IntervalsSource q =
+        Intervals.ordered(
+            Intervals.term("a"),
+            Intervals.ordered(Intervals.term("e"), Intervals.term("f")),
+            Intervals.term("c"));
+    String text = "a e a x x f e f c";
+    assertEquals(Set.of("0:0-8"), matchesIn(text, Intervals.maxgaps(2, q)));
+    assertEquals(Set.of("0:0-8"), matchesIn(text, Intervals.maxgaps(2, Intervals.maxwidth(9, q))));
+  }
+
+  private static Set<String> matchesIn(String text, IntervalsSource source) throws IOException {
+    try (Directory dir = newDirectory()) {
+      try (RandomIndexWriter writer =
+          new RandomIndexWriter(
+              random(),
+              dir,
+              newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false)))) {
+        Document doc = new Document();
+        doc.add(new TextField(FIELD, text, Field.Store.NO));
+        writer.addDocument(doc);
+      }
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        return minimalMatches(source, reader.leaves().get(0));
+      }
+    }
   }
 
   private static void assertSameMatchesAsExpanded(

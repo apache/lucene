@@ -31,7 +31,7 @@ class BlockIntervalsSource extends ConjunctionIntervalsSource {
     if (subSources.size() == 1) {
       return subSources.get(0);
     }
-    return Intervals.or(Disjunctions.pullUp(subSources, false, BlockIntervalsSource::new));
+    return Intervals.or(Disjunctions.pullUp(subSources, true, BlockIntervalsSource::new));
   }
 
   private static List<IntervalsSource> flatten(List<IntervalsSource> sources) {

@@ -34,13 +34,18 @@ final class Disjunctions {
 
   // eg FUNC(a, b, OR(c, "d e")) => [FUNC(a, b, c), FUNC(a, b, "d e")]
 
-  // Alternatives of the same fixed width are combined into one disjunction where that is safe:
-  // always if groupAllSources is set, otherwise only if the combined source has a fixed width.
-  // A combined source is taken to have a fixed width only if all of its parts do.
+  // Alternatives of the same fixed width are combined into one disjunction, but only in a
+  // combination of sources that all have a fixed width. Otherwise the alternative that is chosen
+  // can change the widths of the other sources, and with them the gaps of the combined source, so
+  // a match that is there when each alternative is combined separately can be missed when they are
+  // combined together. A source that cannot combine alternatives even then, such as an ordered
+  // source that does not limit gaps, passes false for groupFixedWidthSources.
+  // If expanding the combinations that cannot be grouped would make too many sources, then they are
+  // grouped anyway, rather than failing, which may miss matches
 
   static List<IntervalsSource> pullUp(
       List<IntervalsSource> sources,
-      boolean groupAllSources,
+      boolean groupFixedWidthSources,
       Function<List<IntervalsSource>, IntervalsSource> combiner) {
     List<List<GroupedSources>> clauses = new ArrayList<>();
     for (IntervalsSource source : sources) {
@@ -68,23 +73,40 @@ final class Disjunctions {
       }
     }
 
+    long expandedSize = 0;
+    for (List<GroupedSources> combination : combinations) {
+      expandedSize +=
+          keepsGroups(combination, groupFixedWidthSources) ? 1 : expandedSize(combination);
+    }
+    boolean tooMany = expandedSize > IndexSearcher.getMaxClauseCount();
+
     List<IntervalsSource> rewritten = new ArrayList<>();
     for (List<GroupedSources> combination : combinations) {
-      boolean grouped = combination.stream().anyMatch(GroupedSources::isGroup);
-      if (grouped == false || groupAllSources) {
+      if (tooMany || keepsGroups(combination, groupFixedWidthSources)) {
         rewritten.add(combine(combination, combiner));
-        continue;
+      } else {
+        expand(combination, combiner, rewritten);
       }
-      if (combination.stream().allMatch(GroupedSources::fixedWidth)) {
-        IntervalsSource combined = combine(combination, combiner);
-        if (isFixedWidth(combined)) {
-          rewritten.add(combined);
-          continue;
-        }
-      }
-      expand(combination, combiner, rewritten);
     }
     return rewritten;
+  }
+
+  private static boolean keepsGroups(
+      List<GroupedSources> combination, boolean groupFixedWidthSources) {
+    return combination.stream().noneMatch(GroupedSources::isGroup)
+        || (groupFixedWidthSources && combination.stream().allMatch(GroupedSources::fixedWidth));
+  }
+
+  // The number of sources that a combination makes when its groups are expanded
+  private static long expandedSize(List<GroupedSources> combination) {
+    long size = 1;
+    for (GroupedSources group : combination) {
+      size *= group.sources().size();
+      if (size > Integer.MAX_VALUE) {
+        return Integer.MAX_VALUE;
+      }
+    }
+    return size;
   }
 
   private static IntervalsSource combine(
@@ -99,7 +121,6 @@ final class Disjunctions {
     List<List<IntervalsSource>> product = new ArrayList<>();
     product.add(new ArrayList<>());
     for (GroupedSources group : combination) {
-      checkSize(product.size() * group.sources().size());
       List<List<IntervalsSource>> next = new ArrayList<>();
       for (IntervalsSource member : group.sources()) {
         for (List<IntervalsSource> prefix : product) {
