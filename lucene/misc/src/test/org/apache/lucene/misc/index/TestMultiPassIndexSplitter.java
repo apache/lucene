@@ -41,9 +41,7 @@ public class TestMultiPassIndexSplitter extends LuceneTestCase {
     dir = newDirectory();
     IndexWriter w =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     Document doc;
     for (int i = 0; i < NUM_DOCS; i++) {
       doc = new Document();

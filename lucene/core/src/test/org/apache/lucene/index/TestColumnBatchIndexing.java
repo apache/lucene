@@ -885,7 +885,7 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
 
   public void testDenseVectorValidationFailureRecovers() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     iwc.setRAMBufferSizeMB(16);
     iwc.setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH);
     IndexWriter w = new IndexWriter(dir, iwc);

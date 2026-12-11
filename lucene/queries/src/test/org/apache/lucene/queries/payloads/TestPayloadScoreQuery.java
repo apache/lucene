@@ -318,7 +318,7 @@ public class TestPayloadScoreQuery extends LuceneTestCase {
         new RandomIndexWriter(
             random(),
             directory,
-            newIndexWriterConfig(new PayloadAnalyzer()).setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new PayloadAnalyzer(), NoMergePolicy.INSTANCE));
     // writer.infoStream = System.out;
     for (int i = 0; i < 300; i++) {
       Document doc = new Document();

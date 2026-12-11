@@ -29,7 +29,7 @@ public class TestMaxPosition extends LuceneTestCase {
 
   public void testTooBigPosition() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     // This is at position 1:
     Token t1 = new Token("foo", 0, 3);
@@ -61,7 +61,7 @@ public class TestMaxPosition extends LuceneTestCase {
 
   public void testMaxPosition() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     // This is at position 0:
     Token t1 = new Token("foo", 0, 3);

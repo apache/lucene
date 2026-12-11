@@ -2645,7 +2645,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testTwoNumbersOneMissing() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();
@@ -2671,7 +2671,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testTwoNumbersOneMissingWithMerging() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();
@@ -2698,7 +2698,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testThreeNumbersOneMissingWithMerging() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();
@@ -2730,7 +2730,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testTwoBytesOneMissing() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();
@@ -2756,7 +2756,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testTwoBytesOneMissingWithMerging() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();
@@ -2783,7 +2783,7 @@ public abstract class LegacyBaseDocValuesFormatTestCase extends BaseIndexFileFor
 
   public void testThreeBytesOneMissingWithMerging() throws IOException {
     Directory directory = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig();
     conf.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), directory, conf);
     Document doc = new Document();

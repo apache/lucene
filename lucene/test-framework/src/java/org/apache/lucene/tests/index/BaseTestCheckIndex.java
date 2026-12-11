@@ -151,7 +151,7 @@ public class BaseTestCheckIndex extends LuceneTestCase {
   }
 
   public void testObtainsLock(Directory dir) throws IOException {
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     iw.addDocument(new Document());
     iw.commit();
 

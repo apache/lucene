@@ -81,8 +81,7 @@ public class TestPhraseWildcardQuery extends LuceneTestCase {
         new RandomIndexWriter(
             random(),
             directory,
-            newIndexWriterConfig()
-                .setMergePolicy(NoMergePolicy.INSTANCE)); // do not accidentally merge
+            newIndexWriterConfig(NoMergePolicy.INSTANCE)); // do not accidentally merge
     // the two segments we create
     // here
     iw.setDoRandomForceMerge(false); // Keep the segments separated.

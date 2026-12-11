@@ -348,12 +348,11 @@ public class TestLucene104HnswScalarQuantizedVectorsFormat extends BaseKnnVector
 
         MergeScorerCounts counts = new MergeScorerCounts();
         IndexWriterConfig config =
-            newIndexWriterConfig()
+            newIndexWriterConfig(NoMergePolicy.INSTANCE) // no merges while indexing
                 .setCodec(
                     TestUtil.alwaysKnnVectorsFormat(
                         new MergeScorerCountingFormat(scalarEncoding, counts)))
-                .setMergeScheduler(new SerialMergeScheduler())
-                .setMergePolicy(NoMergePolicy.INSTANCE); // no merges while indexing
+                .setMergeScheduler(new SerialMergeScheduler());
 
         try (Directory dir = newDirectory();
             IndexWriter w = new IndexWriter(dir, config)) {

@@ -1555,7 +1555,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     try (final Directory directory = newDirectory()) {
       try (final RandomIndexWriter indexWriter =
           new RandomIndexWriter(
-              random(), directory, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE))) {
+              random(), directory, newIndexWriterConfig(NoMergePolicy.INSTANCE))) {
         Document doc = new Document();
         doc.add(new StringField("f", "bar", Store.NO));
         indexWriter.addDocument(doc);
@@ -1809,7 +1809,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
   public void testReaderNotSuitedForCaching() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.addDocument(new Document());
     DirectoryReader reader = new DummyDirectoryReader(w.getReader());
@@ -2064,7 +2064,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
   public void testQueryNotSuitedForCaching() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.addDocument(new Document());
     DirectoryReader reader = w.getReader();
@@ -2149,7 +2149,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
   public void testPropagatesScorerSupplier() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.addDocument(new Document());
     DirectoryReader reader = w.getReader();
@@ -2232,7 +2232,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
   public void testDocValuesUpdatesDontBreakCache() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     IndexWriter w = new IndexWriter(dir, iwc);
     w.addDocument(new Document());
     w.commit();
@@ -2358,8 +2358,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     Directory dir = newDirectory();
     IndexWriterConfig iwc =
-        newIndexWriterConfig()
-            .setMergePolicy(NoMergePolicy.INSTANCE)
+        newIndexWriterConfig(NoMergePolicy.INSTANCE)
             // the test framework sometimes sets crazy low values, prevent this since we are
             // indexing many docs
             .setMaxBufferedDocs(-1);
@@ -2569,8 +2568,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     Directory dir = newDirectory();
     RandomIndexWriter w =
-        new RandomIndexWriter(
-            random(), dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+        new RandomIndexWriter(random(), dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc1 = new Document();
     doc1.add(new TextField("words", "tom ran", Store.NO));
     Document doc2 = new Document();

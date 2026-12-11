@@ -67,8 +67,7 @@ public class TestTermQuery extends LuceneTestCase {
   public void testCreateWeightDoesNotSeekIfScoresAreNotNeeded() throws IOException {
     Directory dir = newDirectory();
     RandomIndexWriter w =
-        new RandomIndexWriter(
-            random(), dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+        new RandomIndexWriter(random(), dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     // segment that contains the term
     Document doc = new Document();
     doc.add(new StringField("foo", "bar", Store.NO));
@@ -145,8 +144,7 @@ public class TestTermQuery extends LuceneTestCase {
 
     Directory dir = newDirectory();
     RandomIndexWriter w =
-        new RandomIndexWriter(
-            random(), dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+        new RandomIndexWriter(random(), dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     // segment that contains the term
     Document doc = new Document();
     doc.add(new StringField("foo", "bar", Store.NO));
@@ -172,8 +170,7 @@ public class TestTermQuery extends LuceneTestCase {
   public void testWithWithDifferentScoreModes() throws Exception {
     Directory dir = newDirectory();
     RandomIndexWriter w =
-        new RandomIndexWriter(
-            random(), dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+        new RandomIndexWriter(random(), dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     // segment that contains the term
     Document doc = new Document();
     doc.add(new StringField("foo", "bar", Store.NO));

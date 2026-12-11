@@ -186,7 +186,7 @@ public class TestLuceneDictionary extends LuceneTestCase {
     SpellChecker sc = new SpellChecker(dir);
     indexReader = DirectoryReader.open(store);
     sc.indexDictionary(
-        new LuceneDictionary(indexReader, "contents"), newIndexWriterConfig(null), false);
+        new LuceneDictionary(indexReader, "contents"), newIndexWriterConfig(), false);
     String[] suggestions = sc.suggestSimilar("", 1);
     assertEquals(0, suggestions.length);
     suggestions = sc.suggestSimilar("Tam", 1);
