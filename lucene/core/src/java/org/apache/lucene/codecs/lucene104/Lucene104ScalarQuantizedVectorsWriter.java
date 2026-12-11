@@ -364,10 +364,10 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     }
     // the merge workers, resolved once for the centroid and the records
     TaskExecutor executor = mergeExecutor(mergeState);
-    int numWorkers = numMergeWorkers;
     final float[] mergedCentroid = new float[fieldInfo.getVectorDimension()];
     int vectorCount =
-        mergeAndRecalculateCentroids(mergeState, fieldInfo, mergedCentroid, executor, numWorkers);
+        mergeAndRecalculateCentroids(
+            mergeState, fieldInfo, mergedCentroid, executor, numMergeWorkers);
     if (segmentWriteState.infoStream.isEnabled(QUANTIZED_VECTOR_COMPONENT)) {
       segmentWriteState.infoStream.message(
           QUANTIZED_VECTOR_COMPONENT, "Vectors' count:" + vectorCount);
@@ -387,7 +387,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
             mergedCentroid,
             vectorCount,
             executor,
-            numWorkers,
+            numMergeWorkers,
             prepareQueryData,
             docsWithField);
     try {
@@ -571,9 +571,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     List<SourceIterator> sources = new ArrayList<>();
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
       KnnVectorsReader reader = mergeState.knnVectorsReaders[i];
-      if (reader == null
-          || MergedVectorValues.hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name)
-              == false) {
+      if (reader == null || hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name) == false) {
         continue;
       }
       FloatVectorValues values = floatingPointVectorValues(reader, fieldInfo);
