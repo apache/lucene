@@ -18,6 +18,7 @@ package org.apache.lucene.queryparser.complexPhrase;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -36,8 +37,10 @@ import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.MatchNoDocsQuery;
+import org.apache.lucene.search.MultiPhraseQuery;
 import org.apache.lucene.search.MultiTermQuery;
 import org.apache.lucene.search.MultiTermQuery.RewriteMethod;
+import org.apache.lucene.search.PhraseQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.QueryVisitor;
 import org.apache.lucene.search.SynonymQuery;
@@ -88,6 +91,19 @@ public class ComplexPhraseQueryParser extends QueryParser {
     // we
     // are through with this pass
     return cpq;
+  }
+
+  @Override
+  protected Query newFieldQuery(Analyzer analyzer, String field, String queryText, boolean quoted)
+      throws ParseException {
+    // Inside a phrase, text the analyzer splits into several positions ("wi-fi", or "new york" next
+    // to a wildcard) is a phrase too, not a group of alternatives.
+    Query q = super.newFieldQuery(analyzer, field, queryText, quoted || isPass2ResolvingPhrases);
+    if (isPass2ResolvingPhrases && q instanceof BooleanQuery) {
+      // multi-word synonyms: alternative phrases, together one clause of the outer phrase
+      q = new BooleanQuery.Builder().add(q, Occur.SHOULD).build();
+    }
+    return q;
   }
 
   @Override
@@ -256,7 +272,7 @@ public class ComplexPhraseQueryParser extends QueryParser {
 
     @Override
     public Query rewrite(IndexSearcher indexSearcher) throws IOException {
-      final Query contents = this.contents[0];
+      final Query contents = inlinePositions(this.contents[0]);
       // ArrayList spanClauses = new ArrayList();
       if (contents instanceof TermQuery
           || contents instanceof MultiTermQuery
@@ -291,6 +307,9 @@ public class ComplexPhraseQueryParser extends QueryParser {
           qc = boostQuery.getQuery();
         }
 
+        if (positions(qc) != null) { // excluded analyzed text, e.g. -wi-fi
+          qc = new BooleanQuery.Builder().add(qc, Occur.SHOULD).build();
+        }
         if (qc instanceof BooleanQuery || qc instanceof SynonymQuery) {
           ArrayList<SpanQuery> sc = new ArrayList<>();
           BooleanQuery booleanClause =
@@ -330,7 +349,9 @@ public class ComplexPhraseQueryParser extends QueryParser {
       }
       if (numNegatives == 0) {
         // The simple case - no negative elements in phrase
-        return new SpanNearQuery(allSpanClauses, slopFactor, inOrder);
+        return allSpanClauses.length == 1
+            ? allSpanClauses[0]
+            : new SpanNearQuery(allSpanClauses, slopFactor, inOrder);
       }
       // Complex case - we have mixed positives and negatives in the
       // sequence.
@@ -360,6 +381,51 @@ public class ComplexPhraseQueryParser extends QueryParser {
       return snot;
     }
 
+    /** Puts the positions of analyzed text (a phrase such as "wi-fi") into the outer phrase. */
+    private Query inlinePositions(Query contents) {
+      if (positions(contents) != null) {
+        contents = new BooleanQuery.Builder().add(contents, Occur.MUST).build();
+      }
+      if (!(contents instanceof BooleanQuery bq)) {
+        return contents;
+      }
+      BooleanQuery.Builder inlined = new BooleanQuery.Builder();
+      for (BooleanClause clause : bq) {
+        Query q = clause.query();
+        while (q instanceof BoostQuery boostQuery) {
+          q = boostQuery.getQuery();
+        }
+        List<Query> positions = clause.occur() == Occur.MUST_NOT ? null : positions(q);
+        if (positions == null) {
+          inlined.add(clause);
+        } else {
+          positions.forEach(position -> inlined.add(position, clause.occur()));
+        }
+      }
+      return inlined.build();
+    }
+
+    /**
+     * One TermQuery or SynonymQuery per position of a phrase built from analyzed text, else null.
+     */
+    private List<Query> positions(Query q) {
+      Term[][] positions;
+      if (q instanceof PhraseQuery pq) {
+        positions = Arrays.stream(pq.getTerms()).map(t -> new Term[] {t}).toArray(Term[][]::new);
+      } else if (q instanceof MultiPhraseQuery mpq) {
+        positions = mpq.getTermArrays();
+      } else {
+        return null;
+      }
+      List<Query> queries = new ArrayList<>();
+      for (Term[] terms : positions) {
+        SynonymQuery.Builder synonyms = new SynonymQuery.Builder(field);
+        Arrays.stream(terms).forEach(synonyms::addTerm);
+        queries.add(terms.length == 1 ? new TermQuery(terms[0]) : synonyms.build());
+      }
+      return queries;
+    }
+
     private BooleanQuery convert(SynonymQuery qc) {
       BooleanQuery.Builder bqb = new BooleanQuery.Builder();
       for (Term t : qc.getTerms()) {
@@ -387,7 +453,19 @@ public class ComplexPhraseQueryParser extends QueryParser {
           chosenList = nots;
         }
 
-        if (childQuery instanceof TermQuery tq) {
+        List<Query> positions = positions(childQuery);
+        if (positions != null) {
+          // analyzed text, e.g. "wi-fi" in a group or one side of a multi-word synonym
+          ArrayList<SpanQuery> spans = new ArrayList<>();
+          for (Query position : positions) {
+            if (position instanceof TermQuery tq) {
+              spans.add(new SpanTermQuery(tq.getTerm()));
+            } else {
+              addComplexPhraseClause(spans, convert((SynonymQuery) position));
+            }
+          }
+          chosenList.add(new SpanNearQuery(spans.toArray(SpanQuery[]::new), slopFactor, inOrder));
+        } else if (childQuery instanceof TermQuery tq) {
           SpanQuery stq = new SpanTermQuery(tq.getTerm());
           chosenList.add(stq);
         } else if (childQuery instanceof BooleanQuery cbq) {
