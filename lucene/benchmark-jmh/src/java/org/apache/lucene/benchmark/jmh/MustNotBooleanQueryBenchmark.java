@@ -53,10 +53,16 @@ import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 
 /**
- * Benchmarks dense and sparse MUST_NOT term disjunctions over a {@link MatchAllDocsQuery}.
+ * Benchmarks MUST_NOT term disjunctions over a {@link MatchAllDocsQuery}.
  *
  * <p>Excluded documents are assigned one prohibited term in round-robin order. The dense scenario
- * excludes most documents, while the sparse scenario excludes one document per interval.
+ * excludes most documents, while the sparse scenario excludes one document per interval. The runs
+ * scenario alternates excluded and included blocks of {@code interval} consecutive documents, like
+ * an index sorted on the excluded field.
+ *
+ * <p>Without {@code -p} options, only the dense scenario with an interval of 128 is measured. Long
+ * runs can be measured with {@code -p distribution=runs -p interval=65536}, so that each block
+ * spans many scoring windows.
  */
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.Throughput)
@@ -73,6 +79,7 @@ public class MustNotBooleanQueryBenchmark {
   private static final String EXCLUDED_TERM_PREFIX = "term";
   private static final String DENSE = "dense";
   private static final String SPARSE = "sparse";
+  private static final String RUNS = "runs";
 
   private Directory dir;
   private IndexReader reader;
@@ -101,10 +108,15 @@ public class MustNotBooleanQueryBenchmark {
     path = Files.createTempDirectory("mustNotBooleanQuery");
     dir = MMapDirectory.open(path);
 
+    int expectedHitCount = 0;
     try (IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig())) {
       for (int docID = 0; docID < params.docCount; docID++) {
-        writer.addDocument(
-            document(docID, params.mustNotTermCount, params.distribution, params.interval));
+        Document doc =
+            document(docID, params.mustNotTermCount, params.distribution, params.interval);
+        if (doc.getFields().isEmpty()) {
+          expectedHitCount++;
+        }
+        writer.addDocument(doc);
       }
       writer.forceMerge(1);
       reader = DirectoryReader.open(writer);
@@ -114,9 +126,6 @@ public class MustNotBooleanQueryBenchmark {
     searcher.setQueryCache(null);
     query = query(params.mustNotTermCount);
     collectorManager = new TotalHitCountCollectorManager(searcher.getSlices());
-    int intervalDocCount = (params.docCount - 1) / params.interval + 1;
-    int expectedHitCount =
-        DENSE.equals(params.distribution) ? intervalDocCount : params.docCount - intervalDocCount;
     int actualHitCount = searcher.search(query, collectorManager);
     if (actualHitCount != expectedHitCount) {
       throw new AssertionError("expected " + expectedHitCount + " hits but got " + actualHitCount);
@@ -137,6 +146,14 @@ public class MustNotBooleanQueryBenchmark {
           doc.add(
               new StringField(
                   EXCLUDED_FIELD, term((docID / interval) % mustNotTermCount), Field.Store.NO));
+        }
+        break;
+      case RUNS:
+        int block = docID / interval;
+        if (block % 2 == 0) {
+          doc.add(
+              new StringField(
+                  EXCLUDED_FIELD, term((block / 2) % mustNotTermCount), Field.Store.NO));
         }
         break;
       default:
