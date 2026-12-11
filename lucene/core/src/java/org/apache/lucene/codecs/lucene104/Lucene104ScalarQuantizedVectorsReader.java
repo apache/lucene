@@ -22,10 +22,16 @@ import static org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsReader.readSi
 import static org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsReader.readVectorEncoding;
 import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 
+import java.io.Closeable;
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.lucene.codecs.CodecUtil;
 import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
@@ -48,6 +54,7 @@ import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.search.AcceptDocs;
 import org.apache.lucene.search.KnnCollector;
 import org.apache.lucene.search.VectorScorer;
+import org.apache.lucene.store.AlreadyClosedException;
 import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.DataAccessHint;
 import org.apache.lucene.store.Directory;
@@ -84,6 +91,16 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
   private final IndexInput quantizedVectorData;
   private final FlatVectorsReader rawVectorsReader;
   private final Lucene104ScalarQuantizedVectorScorer vectorScorer;
+  private final IOContext dataContext;
+  private final Directory directory;
+  private final String quantizedVectorDataFN;
+  // the reader this one was created from
+  private final Lucene104ScalarQuantizedVectorsReader original;
+  // opened lazily for merges and sequential reads, closed with this reader, guarded by this
+  private IndexInput mergeQuantizedVectorData;
+  private IndexInput sequentialQuantizedVectorData;
+  // guarded by this
+  private boolean closed;
   public static final int EXHAUSTIVE_BULK_SCORE_ORDS = 64;
 
   public Lucene104ScalarQuantizedVectorsReader(
@@ -94,6 +111,13 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
     this.fields = new HashMap<>();
     this.vectorScorer = vectorsScorer;
     this.rawVectorsReader = rawVectorsReader;
+    this.directory = state.directory;
+    this.original = this;
+    // how these are read is up to whoever wraps this format
+    this.dataContext = state.context.union(FileTypeHint.DATA, FileDataHint.KNN_VECTORS);
+    this.quantizedVectorDataFN =
+        IndexFileNames.segmentFileName(
+            state.segmentInfo.name, state.segmentSuffix, VECTOR_DATA_EXTENSION);
     int versionMeta = -1;
     String metaFileName =
         IndexFileNames.segmentFileName(
@@ -122,10 +146,9 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
           openDataInput(
               state,
               versionMeta,
-              VECTOR_DATA_EXTENSION,
+              quantizedVectorDataFN,
               Lucene104ScalarQuantizedVectorsFormat.VECTOR_DATA_CODEC_NAME,
-              // how these are read is up to whoever wraps this format
-              state.context.union(FileTypeHint.DATA, FileDataHint.KNN_VECTORS));
+              dataContext);
     } catch (Throwable t) {
       IOUtils.closeWhileSuppressingExceptions(t, this);
       throw t;
@@ -140,22 +163,103 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
    */
   protected Lucene104ScalarQuantizedVectorsReader(
       Lucene104ScalarQuantizedVectorsReader reader, FlatVectorsReader rawVectorsReader) {
-    this.fields = reader.fields;
-    this.quantizedVectorData = reader.quantizedVectorData;
-    this.rawVectorsReader = rawVectorsReader;
-    this.vectorScorer = reader.vectorScorer;
+    this(reader, rawVectorsReader, reader.quantizedVectorData);
   }
 
   /**
-   * Returns a copy of this reader that reads raw vectors through the raw reader's merge instance. A
-   * subclass must override this method and build its own copy through the {@link
+   * Copy constructor for {@link #getMergeInstance()}: reads raw vectors through {@code
+   * rawVectorsReader} and quantized vectors through {@code quantizedVectorData}.
+   */
+  protected Lucene104ScalarQuantizedVectorsReader(
+      Lucene104ScalarQuantizedVectorsReader reader,
+      FlatVectorsReader rawVectorsReader,
+      IndexInput quantizedVectorData) {
+    this.fields = reader.fields;
+    this.quantizedVectorData = quantizedVectorData;
+    this.rawVectorsReader = rawVectorsReader;
+    this.vectorScorer = reader.vectorScorer;
+    this.dataContext = reader.dataContext;
+    this.directory = reader.directory;
+    this.quantizedVectorDataFN = reader.quantizedVectorDataFN;
+    this.original = reader.original;
+  }
+
+  /**
+   * Returns a copy of this reader that reads raw and quantized vectors through merge-optimized
+   * inputs. A subclass must override this method and build its own copy through the {@link
    * #Lucene104ScalarQuantizedVectorsReader(Lucene104ScalarQuantizedVectorsReader,
-   * FlatVectorsReader) copy constructor}, or its merge instance will be a plain {@code
+   * FlatVectorsReader, IndexInput) copy constructor}, or its merge instance will be a plain {@code
    * Lucene104ScalarQuantizedVectorsReader}.
    */
   @Override
   public FlatVectorsReader getMergeInstance() throws IOException {
-    return new Lucene104ScalarQuantizedVectorsReader(this, rawVectorsReader.getMergeInstance());
+    IndexInput quantizedData = original.mergeQuantizedVectorData();
+    FlatVectorsReader rawMergeInstance = rawVectorsReader.getMergeInstance();
+    if (rawMergeInstance == rawVectorsReader && quantizedData == quantizedVectorData) {
+      return this;
+    }
+    return new Lucene104ScalarQuantizedVectorsReader(
+        this,
+        rawMergeInstance,
+        quantizedData == quantizedVectorData ? quantizedData : quantizedData.clone());
+  }
+
+  /** Returns the quantized input for merges, opening the data file again if needed. */
+  private synchronized IndexInput mergeQuantizedVectorData() throws IOException {
+    assert original == this;
+    ensureOpen();
+    if (mergeQuantizedVectorData == null) {
+      mergeQuantizedVectorData =
+          quantizedVectorDataFor(
+              IOContext.merge().withHints(sequentialHints()), sequentialQuantizedVectorData);
+    }
+    return mergeQuantizedVectorData;
+  }
+
+  /**
+   * Returns the quantized input for sequential reads by searches, opening the data file again if
+   * needed.
+   */
+  private synchronized IndexInput sequentialQuantizedVectorData() throws IOException {
+    assert original == this;
+    ensureOpen();
+    if (sequentialQuantizedVectorData == null) {
+      // read by searches, even on a reader a merge opened
+      sequentialQuantizedVectorData =
+          quantizedVectorDataFor(
+              IOContext.DEFAULT.withHints(sequentialHints()), mergeQuantizedVectorData);
+    }
+    return sequentialQuantizedVectorData;
+  }
+
+  /** Returns an input efficient for {@code context}, opening the data file again if none is. */
+  private IndexInput quantizedVectorDataFor(IOContext context, IndexInput other)
+      throws IOException {
+    if (quantizedVectorData.isEfficientFor(context)) {
+      return quantizedVectorData;
+    }
+    if (other != null && other.isEfficientFor(context)) {
+      return other;
+    }
+    try {
+      return directory.openInput(quantizedVectorDataFN, context);
+    } catch (FileNotFoundException | NoSuchFileException _) {
+      // an open reader outlives its files, so read through the input it already holds
+      return quantizedVectorData;
+    }
+  }
+
+  private void ensureOpen() {
+    if (closed) {
+      throw new AlreadyClosedException("this reader is closed");
+    }
+  }
+
+  /** Returns the hints of the quantized data file with sequential access. */
+  private IOContext.FileOpenHint[] sequentialHints() {
+    return Stream.concat(
+            dataContext.removeHints(DataAccessHint.class), Stream.of(DataAccessHint.SEQUENTIAL))
+        .toArray(IOContext.FileOpenHint[]::new);
   }
 
   @Override
@@ -245,17 +349,26 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
 
   @Override
   public FloatVectorValues getFloatVectorValues(String field) throws IOException {
-    return withQuantized(field, () -> rawVectorsReader.getFloatVectorValues(field));
+    return withQuantized(
+        field, () -> rawVectorsReader.getFloatVectorValues(field), () -> quantizedVectorData);
   }
 
   @Override
   public FloatVectorValues getFloatVectorValues(String field, DataAccessHint access)
       throws IOException {
-    return withQuantized(field, () -> rawVectorsReader.getFloatVectorValues(field, access));
+    return withQuantized(
+        field,
+        () -> rawVectorsReader.getFloatVectorValues(field, access),
+        access == DataAccessHint.SEQUENTIAL
+            ? original::sequentialQuantizedVectorData
+            : () -> quantizedVectorData);
   }
 
   /** The raw vectors of {@code field} paired with its quantized vectors. */
-  private FloatVectorValues withQuantized(String field, IOSupplier<FloatVectorValues> rawValues)
+  private FloatVectorValues withQuantized(
+      String field,
+      IOSupplier<FloatVectorValues> rawValues,
+      IOSupplier<IndexInput> quantizedDataSupplier)
       throws IOException {
     FieldEntry fi = fields.get(field);
     if (fi == null) {
@@ -271,9 +384,10 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
               + VectorEncoding.FLOAT32);
     }
 
+    IndexInput quantizedData = quantizedDataSupplier.get();
     FloatVectorValues rawFloatVectorValues = rawValues.get();
 
-    OffHeapScalarQuantizedVectorValues sqvv = loadQuantizedVectorValues(fi);
+    OffHeapScalarQuantizedVectorValues sqvv = loadQuantizedVectorValues(fi, quantizedData);
 
     if (rawFloatVectorValues.size() == 0) {
       // Full-precision vectors were dropped. Wrap the dequantizing read view with sqvv so scorer()
@@ -292,7 +406,7 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
               fi.centroid,
               fi.vectorDataOffset,
               fi.vectorDataLength,
-              quantizedVectorData);
+              quantizedData);
       return new ScalarQuantizedVectorValues(dequantizedRawVectorValues, sqvv);
     }
 
@@ -409,7 +523,24 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
 
   @Override
   public void close() throws IOException {
-    IOUtils.close(quantizedVectorData, rawVectorsReader);
+    if (original != this) {
+      return;
+    }
+    // the inputs can be the same
+    Set<Closeable> toClose = new LinkedHashSet<>();
+    synchronized (this) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      toClose.add(quantizedVectorData);
+      toClose.add(mergeQuantizedVectorData);
+      toClose.add(sequentialQuantizedVectorData);
+      toClose.add(rawVectorsReader);
+      mergeQuantizedVectorData = null;
+      sequentialQuantizedVectorData = null;
+    }
+    IOUtils.close(toClose);
   }
 
   @Override
@@ -455,14 +586,8 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
   }
 
   private static IndexInput openDataInput(
-      SegmentReadState state,
-      int versionMeta,
-      String fileExtension,
-      String codecName,
-      IOContext context)
+      SegmentReadState state, int versionMeta, String fileName, String codecName, IOContext context)
       throws IOException {
-    String fileName =
-        IndexFileNames.segmentFileName(state.segmentInfo.name, state.segmentSuffix, fileExtension);
     IndexInput in = state.directory.openInput(fileName, context);
     try {
       int versionVectorData =
@@ -528,6 +653,11 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
 
   private OffHeapScalarQuantizedVectorValues loadQuantizedVectorValues(FieldEntry fi)
       throws IOException {
+    return loadQuantizedVectorValues(fi, quantizedVectorData);
+  }
+
+  private OffHeapScalarQuantizedVectorValues loadQuantizedVectorValues(
+      FieldEntry fi, IndexInput quantizedData) throws IOException {
     return OffHeapScalarQuantizedVectorValues.load(
         fi.ordToDocDISIReaderConfiguration,
         fi.dimension,
@@ -540,7 +670,7 @@ public class Lucene104ScalarQuantizedVectorsReader extends FlatVectorsReader
         fi.centroidDP,
         fi.vectorDataOffset,
         fi.vectorDataLength,
-        quantizedVectorData);
+        quantizedData);
   }
 
   @Override
