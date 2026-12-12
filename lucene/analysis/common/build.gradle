@@ -21,6 +21,7 @@ import org.apache.tools.ant.taskdefs.condition.Os
 import com.carrotsearch.gradle.buildinfra.buildoptions.BuildOption
 import java.nio.file.Files
 
+
 description = 'Analyzers for indexing content in different languages and domains'
 
 dependencies {
@@ -97,17 +98,17 @@ tasks.register("regenerateSnowball", QuietExec, {
   }
 
   inputs.files fileTree(
-    dir: "src/java/org/tartarus/snowball",
-    include: [
-      "Among.java",
-      "SnowballStemmer.java",
-      "SnowballProgram.java",
-      "ext/*Stemmer.java"
-    ])
+          dir: "src/java/org/tartarus/snowball",
+          include: [
+            "Among.java",
+            "SnowballStemmer.java",
+            "SnowballProgram.java",
+            "ext/*Stemmer.java"
+          ])
 
   inputs.files fileTree(
-    dir: "src/resources/org/apache/lucene/analysis/snowball",
-    include: "*_stop.txt")
+          dir: "src/resources/org/apache/lucene/analysis/snowball",
+          include: "*_stop.txt")
 
   // Don't bother on Windows, won't work.
   if (Os.isFamily(Os.FAMILY_WINDOWS)) {
@@ -125,6 +126,7 @@ tasks.register("regenerateSnowball", QuietExec, {
     projectDir
   ]
 })
+
 
 // Enable Hunspell tests against LibreOffice/ Woorm dictionaries. We pull
 // these dictionaries dynamically from git of each respective project. To keep
@@ -224,7 +226,7 @@ def cloningTasks = dictionaryProjects.collect { repoSpec ->
 
 // check if we should run tests with hunspell dictionaries.
 Provider<Boolean> testRegressionsOption = buildOptions.addBooleanOption("tests.hunspell.regressions",
-  "Include testing for regressions against hunspell dictionaries", false)
+    "Include testing for regressions against hunspell dictionaries", false)
 
 if (testRegressionsOption.get()) {
   tasks.withType(Test).configureEach {

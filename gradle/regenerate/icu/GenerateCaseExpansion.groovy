@@ -3,6 +3,8 @@ import com.ibm.icu.text.UnicodeSet
 import com.ibm.icu.text.UnicodeSetIterator
 import com.ibm.icu.util.VersionInfo
 import java.nio.file.Paths
+import java.util.Locale
+import java.util.ArrayList
 
 def icuVersion = VersionInfo.ICU_VERSION.toString()
 def unicodeVersion = UCharacter.getUnicodeVersion().toString()
@@ -13,7 +15,7 @@ def generateSwitch() {
   StringBuilder sb = new StringBuilder()
   sb.append("switch(c) {\n")
   for (int c = UCharacter.MIN_CODE_POINT; c <= UCharacter.MAX_CODE_POINT; c++) {
-    UnicodeSet set = new UnicodeSet(c, c).closeOver(UnicodeSet.SIMPLE_CASE_INSENSITIVE)
+    UnicodeSet set = new UnicodeSet(c, c).closeOver(UnicodeSet.SIMPLE_CASE_INSENSITIVE);
     ArrayList scf = new ArrayList()
     for (UnicodeSetIterator it = new UnicodeSetIterator(set); it.next(); ) {
       if (it.codepoint != c && it.codepoint != UCharacter.toUpperCase(c) && it.codepoint != UCharacter.toLowerCase(c)) {
@@ -29,7 +31,7 @@ def generateSwitch() {
     }
   }
   sb.append("    }")
-  return sb.toString()
+  return sb.toString();
 }
 
 def code = """

@@ -2,6 +2,7 @@ import com.ibm.icu.lang.UCharacter
 import com.ibm.icu.lang.UScript
 import com.ibm.icu.util.VersionInfo
 import java.nio.file.Paths
+import java.util.Locale
 
 def icuVersion = VersionInfo.ICU_VERSION.toString()
 def unicodeVersion = UCharacter.getUnicodeVersion().toString()

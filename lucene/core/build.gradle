@@ -39,46 +39,46 @@ project.getExtensions().getByType(MrJarsExtension).setupFor(Integer.parseInt(dep
 //
 
 static void createForUtilRegenerateTask(
-  Project project, String taskName, String javaFile, String pyScript, File genDir) {
+    Project project, String taskName, String javaFile, String pyScript, File genDir) {
   project.getTasks().register(
-    "regenerate" + taskName, QuietExec, {
-      description = "Regenerate " + javaFile + " using " + pyScript + " in " + genDir
+      "regenerate" + taskName, QuietExec, {
+        description = "Regenerate " + javaFile + " using " + pyScript + " in " + genDir
 
-      def genScript = project.file("${genDir}/${pyScript}")
-      def genOutput = project.file("${genDir}/${javaFile}")
-      inputs.file genScript
-      outputs.file genOutput
+        def genScript = project.file("${genDir}/${pyScript}")
+        def genOutput = project.file("${genDir}/${javaFile}")
+        inputs.file genScript
+        outputs.file genOutput
 
-      workingDir = genDir
-      executable = project.getExtensions().getByType(LuceneBuildGlobalsExtension).externalTool("python3")
-      args = ['-B', genScript.toString()]
-    })
+        workingDir = genDir
+        executable = project.getExtensions().getByType(LuceneBuildGlobalsExtension).externalTool("python3")
+        args = ['-B', genScript.toString()]
+      })
 }
 
 createForUtilRegenerateTask(project, "ForUtil", "ForUtil.java", "gen_ForUtil.py",
-  file("src/java/org/apache/lucene/codecs/lucene104"))
+    file("src/java/org/apache/lucene/codecs/lucene104"))
 
 configure(project(":lucene:backward-codecs")) {
   createForUtilRegenerateTask(project, "ForUtil90", "ForUtil.java", "gen_ForUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene90"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene90"))
 
   createForUtilRegenerateTask(project, "ForUtil99", "ForUtil.java", "gen_ForUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene99"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene99"))
 
   createForUtilRegenerateTask(project, "ForUtil912", "ForUtil.java", "gen_ForUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene912"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene912"))
   createForUtilRegenerateTask(project, "ForDeltaUtil912", "ForDeltaUtil.java", "gen_ForDeltaUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene912"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene912"))
 
   createForUtilRegenerateTask(project, "ForUtil101", "ForUtil.java", "gen_ForUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene101"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene101"))
   createForUtilRegenerateTask(project, "ForDeltaUtil101", "ForDeltaUtil.java", "gen_ForDeltaUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene101"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene101"))
 
   createForUtilRegenerateTask(project, "ForUtil103", "ForUtil.java", "gen_ForUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene103"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene103"))
   createForUtilRegenerateTask(project, "ForDeltaUtil103", "ForDeltaUtil.java", "gen_ForDeltaUtil.py",
-    file("src/java/org/apache/lucene/backward_codecs/lucene103"))
+      file("src/java/org/apache/lucene/backward_codecs/lucene103"))
 }
 
 //
@@ -108,11 +108,11 @@ configure(project(":lucene:core")) {
 
     doLast {
       ant.replace(
-        file: file('src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.java'),
-        encoding: "UTF-8",
-        token: "private static final int ZZ_BUFFERSIZE =",
-        value: "private int ZZ_BUFFERSIZE ="
-      )
+              file: file('src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.java'),
+              encoding: "UTF-8",
+              token: "private static final int ZZ_BUFFERSIZE =",
+              value: "private int ZZ_BUFFERSIZE ="
+          )
     }
   })
 }
@@ -217,11 +217,11 @@ configure(project(":lucene:analysis:common")) {
 
     doLast {
       ant.replace(
-        file: file('src/java/org/apache/lucene/analysis/email/UAX29URLEmailTokenizerImpl.java'),
-        encoding: "UTF-8",
-        token: "private static final int ZZ_BUFFERSIZE =",
-        value: "private int ZZ_BUFFERSIZE ="
-      )
+              file: file('src/java/org/apache/lucene/analysis/email/UAX29URLEmailTokenizerImpl.java'),
+              encoding: "UTF-8",
+              token: "private static final int ZZ_BUFFERSIZE =",
+              value: "private int ZZ_BUFFERSIZE ="
+          )
     }
   })
 
@@ -245,10 +245,10 @@ configure(project(":lucene:analysis:common")) {
 
     doLast {
       project.ant.fixcrlf(
-        file: target,
-        encoding: "UTF-8",
-        eol: "lf"
-      )
+              file: target,
+              encoding: "UTF-8",
+              eol: "lf"
+          )
     }
   })
 
@@ -300,11 +300,11 @@ tasks.register("regeneratePacked64SingleBlock", {
     }
     // Correct line endings for Windows.
     project.ant.fixcrlf(
-      srcDir: targetDir,
-      includes: 'Packed64SingleBlock.java, BulkOperation*.java',
-      encoding: 'UTF-8',
-      eol: 'lf'
-    )
+            srcDir: targetDir,
+            includes: 'Packed64SingleBlock.java, BulkOperation*.java',
+            encoding: 'UTF-8',
+            eol: 'lf'
+        )
   }
 })
 
@@ -362,10 +362,10 @@ tasks.register("regenerateParametricDescription", {
       }
     }
     project.ant.fixcrlf(
-      srcDir: targetDir,
-      includes: '*ParametricDescription.java',
-      encoding: 'UTF-8',
-      eol: 'lf'
-    )
+            srcDir: targetDir,
+            includes: '*ParametricDescription.java',
+            encoding: 'UTF-8',
+            eol: 'lf'
+        )
   }
 })

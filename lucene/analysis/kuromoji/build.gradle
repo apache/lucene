@@ -18,6 +18,8 @@ import org.apache.lucene.gradle.plugins.globals.LuceneBuildGlobalsExtension
  * limitations under the License.
  */
 
+
+
 description = 'Japanese Morphological Analyzer'
 
 dependencies {

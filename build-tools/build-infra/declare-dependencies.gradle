@@ -18,6 +18,7 @@
 // These are dependencies on gradle plugins. This file is extracted
 // from the main build.gradle because it's reused in build-infra-shadow.
 
+
 // Convert a plugin dependency to a regular dependency so that we can
 // use [plugins] section in the top-level libs.versions.toml but
 // redeclare them as regular project dependencies.
@@ -54,7 +55,7 @@ dependencies {
   implementation plugin(deps.plugins.carrotsearch.buildopts)
   implementation plugin(deps.plugins.carrotsearch.dependencychecks)
   implementation plugin(deps.plugins.forbiddenapis)
-  implementation plugin(deps.plugins.groovyfmt)
+  implementation plugin(deps.plugins.spotless)
   implementation plugin(deps.plugins.undercouch.download)
   implementation plugin(deps.plugins.errorprone)
   implementation plugin(deps.plugins.jacocolog)

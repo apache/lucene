@@ -18,24 +18,24 @@
 def isCIBuild = System.getenv().keySet().find { it ==~ /(?i)((JENKINS|HUDSON)(_\w+)?|CI)/ } != null
 
 develocity {
-  server = "https://develocity.apache.org"
-  projectId = "lucene"
+    server = "https://develocity.apache.org"
+    projectId = "lucene"
 
-  buildScan {
-    uploadInBackground = !isCIBuild
-    publishing.onlyIf { it.isAuthenticated() }
-    obfuscation {
-      ipAddresses { addresses -> addresses.collect { address -> "0.0.0.0"} }
+    buildScan {
+        uploadInBackground = !isCIBuild
+        publishing.onlyIf { it.isAuthenticated() }
+        obfuscation {
+            ipAddresses { addresses -> addresses.collect { address -> "0.0.0.0"} }
+        }
     }
-  }
 }
 
 buildCache {
-  local {
-    enabled = !isCIBuild
-  }
+    local {
+        enabled = !isCIBuild
+    }
 
-  remote(develocity.buildCache) {
-    enabled = false
-  }
+    remote(develocity.buildCache) {
+        enabled = false
+    }
 }
