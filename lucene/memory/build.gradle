@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-
-
-
 description = 'Single-document in-memory index implementation'
 
 dependencies {
