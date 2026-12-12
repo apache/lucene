@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Analyzer for indexing phonetic signatures (for sounds-alike search)'
 
 dependencies {

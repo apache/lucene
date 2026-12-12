@@ -29,13 +29,11 @@ dependencies {
   annotationProcessor deps.jmh.annprocess
 }
 
-
 // Exclude JMH-generated files and certain classes that require incubating classes
 // from forbiddenapis validation.
 tasks.named("forbiddenApisMain").configure {
   patternSet.exclude(["**/jmh_generated/**"])
 }
-
 
 // Skip certain infrastructure tasks that we can't use or don't care about.
 tasks.matching {
@@ -47,7 +45,6 @@ tasks.matching {
 }.configureEach {
   it.enabled = false
 }
-
 
 // Assemble benchmark JAR and its dependencies here.
 File dependenciesDir = project.layout.buildDirectory.dir("benchmarks").get().asFile
