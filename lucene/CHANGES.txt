@@ -459,6 +459,10 @@ Optimizations
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
+* GITHUB#17060: TermGroupSelector maps a segment's ordinals to groups when a document first hits
+  them, instead of looking up every group seen so far at each new segment. This speeds up first-pass
+  grouping over many segments with mostly distinct groups. (Asharam)
+
 * GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
