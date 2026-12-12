@@ -42,6 +42,7 @@ import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.MultiReader;
+import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.ClassicSimilarity;
@@ -58,6 +59,95 @@ import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.NamedThreadFactory;
 
 public class TestBooleanQuery extends LuceneTestCase {
+
+  private static class TrackingQuery extends Query {
+
+    private final int[] scorerSupplierCalls;
+
+    TrackingQuery(int numberOfLeaves) {
+      scorerSupplierCalls = new int[numberOfLeaves];
+    }
+
+    int getScorerSupplierCalls(int leaf) {
+      return scorerSupplierCalls[leaf];
+    }
+
+    @Override
+    public String toString(String field) {
+      return "TrackingQuery";
+    }
+
+    @Override
+    public Weight createWeight(IndexSearcher searcher, ScoreMode scoreMode, float boost) {
+      return new Weight(this) {
+        @Override
+        public Explanation explain(LeafReaderContext context, int doc) {
+          return Explanation.noMatch("not expected to be evaluated");
+        }
+
+        @Override
+        public ScorerSupplier scorerSupplier(LeafReaderContext context) {
+          scorerSupplierCalls[context.ord]++;
+          return null;
+        }
+
+        @Override
+        public boolean isCacheable(LeafReaderContext ctx) {
+          return false;
+        }
+      };
+    }
+
+    @Override
+    public void visit(QueryVisitor visitor) {
+      visitor.visitLeaf(this);
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+      return this == obj;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
+    }
+  }
+
+  public void testMissingRequiredTermSkipsOtherRequiredClauses() throws IOException {
+    Directory directory = newDirectory();
+    IndexWriterConfig config = new IndexWriterConfig(new MockAnalyzer(random()));
+    config.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriter writer = new IndexWriter(directory, config);
+    Document document = new Document();
+    document.add(new StringField("id", "id-1", Store.NO));
+    writer.addDocument(document);
+    writer.commit();
+
+    document = new Document();
+    document.add(new StringField("id", "id-2", Store.NO));
+    writer.addDocument(document);
+    IndexReader reader = DirectoryReader.open(writer);
+    writer.close();
+
+    assertEquals(2, reader.leaves().size());
+    IndexSearcher searcher = newSearcher(reader);
+    TrackingQuery trackingQuery = new TrackingQuery(reader.leaves().size());
+    Query query =
+        new BooleanQuery.Builder()
+            .add(trackingQuery, Occur.MUST)
+            .add(new TermQuery(new Term("id", "id-2")), Occur.MUST)
+            .build();
+    Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE, 1f);
+
+    for (LeafReaderContext leaf : reader.leaves()) {
+      assertNull(weight.scorerSupplier(leaf));
+    }
+    assertEquals(0, trackingQuery.getScorerSupplierCalls(0));
+    assertEquals(1, trackingQuery.getScorerSupplierCalls(1));
+
+    IOUtils.close(reader, directory);
+  }
 
   public void testEquality() throws Exception {
     BooleanQuery.Builder bq1 = new BooleanQuery.Builder();
