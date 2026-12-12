@@ -1126,7 +1126,7 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
                   int offset) {
                 // Bulk range evaluation via DocValuesRangeSupport
                 Lucene90DocValuesProducer.rangeIntoBitSet(
-                    values, fromDoc, toDoc, minValue, maxValue, bitSet, offset);
+                    values, fromDoc, Math.min(maxDoc, toDoc), minValue, maxValue, bitSet, offset);
               }
             };
           } else {

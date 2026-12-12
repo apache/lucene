@@ -362,6 +362,8 @@ Improvements
 
 * GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
 
+* GITHUB#16897: Use RangeIntoBitSet for DocValues without skip indexes. (Ke Wei)
+
 Optimizations
 ---------------------
 * GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand

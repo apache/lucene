@@ -158,7 +158,8 @@ final class SortedSetDocValuesRangeQuery extends Query {
             // scorer unwraps it and picks the right strategy from there.
             if (singleton != null) {
               return TwoPhaseIterator.asDocIdSetIterator(
-                  DocValuesRangeIterator.forOrdinalRange(singleton, skipper, minOrd, maxOrd));
+                  DocValuesRangeIterator.forOrdinalRange(
+                      singleton, skipper, minOrd, maxOrd, context.reader().maxDoc()));
             }
             return TwoPhaseIterator.asDocIdSetIterator(
                 DocValuesRangeIterator.forOrdinalRange(values, skipper, minOrd, maxOrd));
