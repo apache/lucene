@@ -289,6 +289,14 @@ final class BooleanWeight extends Weight {
   public ScorerSupplier scorerSupplier(LeafReaderContext context) throws IOException {
     int minShouldMatch = query.getMinimumNumberShouldMatch();
 
+    for (WeightedBooleanClause wc : weightedClauses) {
+      if (wc.clause.isRequired() && wc.clause.query() instanceof TermQuery) {
+        if (wc.weight.count(context) == 0) {
+          return null;
+        }
+      }
+    }
+
     final Map<Occur, Collection<ScorerSupplier>> scorers = new EnumMap<>(Occur.class);
     for (Occur occur : Occur.values()) {
       scorers.put(occur, new ArrayList<>());
