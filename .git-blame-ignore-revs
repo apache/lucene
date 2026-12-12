@@ -12,3 +12,5 @@ de3b294be44c2cea51a5e909db05043aa8d15150
 95d019bd881a7a1908a16d3da1eaeb2ab71bafba
 # Reformat sources with google-java-format 2.0.0 (#17009 and its backport).
 8114dc91c57b3aed567c78c25405a68fe1d45dfd
+# Reformat gradle/groovy scripts with groovyfmt (#17149 and its backport).
+00109634d5a893c86e7aed922397a0a2acc5c33b
