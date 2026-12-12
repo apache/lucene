@@ -183,8 +183,7 @@ public class TestTopFieldCollector extends LuceneTestCase {
     IndexWriter w =
         new IndexWriter(
             dir,
-            newIndexWriterConfig()
-                .setMergePolicy(NoMergePolicy.INSTANCE)
+            newIndexWriterConfig(NoMergePolicy.INSTANCE)
                 .setIndexSort(sort)
                 .setMaxBufferedDocs(7)
                 .setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH));
@@ -268,8 +267,7 @@ public class TestTopFieldCollector extends LuceneTestCase {
 
   public void testSetMinCompetitiveScore() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));
     w.flush();
@@ -329,8 +327,7 @@ public class TestTopFieldCollector extends LuceneTestCase {
 
   public void testTotalHitsWithScore() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc));
     w.flush();
@@ -545,8 +542,7 @@ public class TestTopFieldCollector extends LuceneTestCase {
 
   public void testConcurrentMinScore() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));
     w.flush();
@@ -706,8 +702,7 @@ public class TestTopFieldCollector extends LuceneTestCase {
   public void testRelationVsTopDocsCount() throws Exception {
     Sort sort = new Sort(SortField.FIELD_SCORE, SortField.FIELD_DOC);
     try (Directory dir = newDirectory();
-        IndexWriter w =
-            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE))) {
+        IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE))) {
       Document doc = new Document();
       doc.add(new TextField("f", "foo bar", Store.NO));
       w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));

@@ -43,7 +43,7 @@ public class TestSizeBoundedForceMerge extends LuceneTestCase {
   }
 
   private static IndexWriterConfig newWriterConfig() {
-    IndexWriterConfig conf = newIndexWriterConfig(null);
+    IndexWriterConfig conf = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     // Force using the default codec and not e.g. SimpleText which has a non-deterministic byte size
     // of its segment info due to escape characters.
     conf.setCodec(TestUtil.getDefaultCodec());
@@ -52,7 +52,6 @@ public class TestSizeBoundedForceMerge extends LuceneTestCase {
     // don't use compound files, because the overhead make size checks unreliable.
     conf.setUseCompoundFile(false);
     // prevent any merges by default.
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     return conf;
   }
 

@@ -923,8 +923,8 @@ public class TestConcurrentMergeScheduler extends LuceneTestCase {
   public void testNoStallMergeThreads() throws Exception {
     MockDirectoryWrapper dir = newMockDirectory();
 
-    IndexWriterConfig iwc = newIndexWriterConfig(new MockAnalyzer(random()));
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     iwc.setMaxBufferedDocs(2);
     iwc.setUseCompoundFile(true); // reduce open files
     IndexWriter w = new IndexWriter(dir, iwc);

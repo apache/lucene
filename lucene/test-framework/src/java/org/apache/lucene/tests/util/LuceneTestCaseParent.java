@@ -94,6 +94,7 @@ import org.apache.lucene.index.MultiBits;
 import org.apache.lucene.index.MultiDocValues;
 import org.apache.lucene.index.MultiTerms;
 import org.apache.lucene.index.NoDeletionPolicy;
+import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.ParallelCompositeReader;
 import org.apache.lucene.index.ParallelLeafReader;
@@ -1694,8 +1695,29 @@ public abstract sealed class LuceneTestCaseParent extends Assert
     return newIndexWriterConfig(random(), a);
   }
 
+  /** create a new index writer config with random defaults and the given merge policy */
+  public static IndexWriterConfig newIndexWriterConfig(MergePolicy mergePolicy) {
+    return newIndexWriterConfig(new MockAnalyzer(random()), mergePolicy);
+  }
+
+  /** create a new index writer config with random defaults and the given merge policy */
+  public static IndexWriterConfig newIndexWriterConfig(Analyzer a, MergePolicy mergePolicy) {
+    return newIndexWriterConfig(random(), a, mergePolicy);
+  }
+
   /** create a new index writer config with random defaults using the specified random */
   public static IndexWriterConfig newIndexWriterConfig(Random r, Analyzer a) {
+    return newIndexWriterConfig(r, a, null);
+  }
+
+  /**
+   * create a new index writer config with random defaults using the specified random and merge
+   * policy. A null merge policy selects a random one. With {@link NoMergePolicy} the random
+   * maxBufferedDocs is never tiny, since without merges that creates a segment every few documents
+   * and can exhaust the file handle limit.
+   */
+  public static IndexWriterConfig newIndexWriterConfig(
+      Random r, Analyzer a, MergePolicy mergePolicy) {
     IndexWriterConfig c = new IndexWriterConfig(a);
     configureRandomCompoundFormat(r, c.getCodec().compoundFormat());
     c.setSimilarity(getTestFrameworkInfra().getClassEnv().similarity);
@@ -1750,7 +1772,7 @@ public abstract sealed class LuceneTestCaseParent extends Assert
     }
 
     if (r.nextBoolean()) {
-      if (rarely(r)) {
+      if (rarely(r) && !(mergePolicy instanceof NoMergePolicy)) {
         // crazy value
         c.setMaxBufferedDocs(TestUtil.nextInt(r, 2, 15));
       } else {
@@ -1759,7 +1781,7 @@ public abstract sealed class LuceneTestCaseParent extends Assert
       }
     }
 
-    c.setMergePolicy(newMergePolicy(r));
+    c.setMergePolicy(mergePolicy != null ? mergePolicy : newMergePolicy(r));
 
     if (rarely(r)) {
       c.setMergedSegmentWarmer(new SimpleMergedSegmentWarmer(c.getInfoStream()));

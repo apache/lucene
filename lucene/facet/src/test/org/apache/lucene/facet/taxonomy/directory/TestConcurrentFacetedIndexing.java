@@ -97,7 +97,7 @@ public class TestConcurrentFacetedIndexing extends FacetTestCase {
     final Directory indexDir = newDirectory();
     final Directory taxoDir = newDirectory();
     final ConcurrentHashMap<String, String> values = new ConcurrentHashMap<>();
-    final IndexWriter iw = new IndexWriter(indexDir, newIndexWriterConfig(null));
+    final IndexWriter iw = new IndexWriter(indexDir, newIndexWriterConfig());
     final DirectoryTaxonomyWriter tw =
         new DirectoryTaxonomyWriter(taxoDir, OpenMode.CREATE, newTaxoWriterCache(numDocs.get()));
     final Thread[] indexThreads = new Thread[atLeast(2)];

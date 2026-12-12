@@ -75,7 +75,7 @@ public class TestIndexUpgradeBackwardsCompatibility extends BackwardsCompatibili
       case 1:
         return new IndexUpgrader(dir, streamType ? null : InfoStream.NO_OUTPUT, false);
       case 2:
-        return new IndexUpgrader(dir, newIndexWriterConfig(null), false);
+        return new IndexUpgrader(dir, newIndexWriterConfig(), false);
       default:
         fail("case statement didn't get updated when random bounds changed");
     }

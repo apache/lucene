@@ -328,8 +328,7 @@ public class TestTermGroupFacetCollectorManager extends AbstractGroupingTestCase
         new RandomIndexWriter(
             random(),
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     boolean useDv = true;
 
     // Cannot assert this since we use NoMergePolicy:

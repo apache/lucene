@@ -1457,8 +1457,7 @@ public class TestMultiOutputMerge extends LuceneTestCase {
    * directly. Randomized flushing would otherwise spread the documents over several segments.
    */
   private IndexWriterConfig oneSegmentConfig() {
-    IndexWriterConfig iwc = newIndexWriterConfig(analyzer);
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(analyzer, NoMergePolicy.INSTANCE);
     iwc.setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH);
     iwc.setRAMBufferSizeMB(IndexWriterConfig.DEFAULT_RAM_BUFFER_SIZE_MB);
     return iwc;

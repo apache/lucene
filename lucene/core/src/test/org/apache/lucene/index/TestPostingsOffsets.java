@@ -464,7 +464,7 @@ public class TestPostingsOffsets extends LuceneTestCase {
 
   public void testLegalbutVeryLargeOffsets() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     Token t1 = new Token("foo", 0, Integer.MAX_VALUE - 500);
     if (random().nextBoolean()) {

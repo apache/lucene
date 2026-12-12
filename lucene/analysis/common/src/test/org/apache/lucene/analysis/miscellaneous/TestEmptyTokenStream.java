@@ -48,7 +48,7 @@ public class TestEmptyTokenStream extends BaseTokenStreamTestCase {
 
   public void testIndexWriter_LUCENE4656() throws IOException {
     Directory directory = newDirectory();
-    IndexWriter writer = new IndexWriter(directory, newIndexWriterConfig(null));
+    IndexWriter writer = new IndexWriter(directory, newIndexWriterConfig());
 
     TokenStream ts = new EmptyTokenStream();
     assertFalse(ts.hasAttribute(TermToBytesRefAttribute.class));

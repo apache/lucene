@@ -508,8 +508,7 @@ public class TestTopFieldCollectorEarlyTermination extends LuceneTestCase {
   public void testEarlyTerminationInEverySegment() throws IOException {
     Sort sort = new Sort(new SortField("b", SortField.Type.LONG));
     Directory d = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setIndexSort(sort);
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE).setIndexSort(sort);
     int numSegments = 4;
     int docsPerSegment = 500;
     try (RandomIndexWriter w = new RandomIndexWriter(random(), d, iwc)) {

@@ -65,7 +65,7 @@ public class TestOrdinalMappingLeafReader extends FacetTestCase {
     Directory targetTaxoDir = newDirectory();
     buildIndexWithFacets(targetIndexDir, targetTaxoDir, false);
 
-    IndexWriter destIndexWriter = new IndexWriter(targetIndexDir, newIndexWriterConfig(null));
+    IndexWriter destIndexWriter = new IndexWriter(targetIndexDir, newIndexWriterConfig());
     DirectoryTaxonomyWriter destTaxoWriter = new DirectoryTaxonomyWriter(targetTaxoDir);
     try {
       TaxonomyMergeUtils.merge(
@@ -123,7 +123,7 @@ public class TestOrdinalMappingLeafReader extends FacetTestCase {
 
   private void buildIndexWithFacets(Directory indexDir, Directory taxoDir, boolean asc)
       throws IOException {
-    IndexWriterConfig config = newIndexWriterConfig(null);
+    IndexWriterConfig config = newIndexWriterConfig();
     RandomIndexWriter writer = new RandomIndexWriter(random(), indexDir, config);
 
     DirectoryTaxonomyWriter taxonomyWriter = new DirectoryTaxonomyWriter(taxoDir);

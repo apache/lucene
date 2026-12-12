@@ -98,8 +98,8 @@ public class TestCheckJoinIndex extends LuceneTestCase {
 
   public void testInconsistentDeletes() throws IOException {
     final Directory dir = newDirectory();
-    final IndexWriterConfig iwc = newIndexWriterConfig();
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE); // so that deletions don't trigger merges
+    final IndexWriterConfig iwc =
+        newIndexWriterConfig(NoMergePolicy.INSTANCE); // so that deletions don't trigger merges
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
 
     List<Document> block = new ArrayList<>();

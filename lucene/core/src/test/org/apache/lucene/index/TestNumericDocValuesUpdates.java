@@ -242,9 +242,10 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
 
   public void testUpdateFewSegments() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(
+            new MockAnalyzer(random()), NoMergePolicy.INSTANCE); // prevent merges for this test
     conf.setMaxBufferedDocs(2); // generate few segments
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // prevent merges for this test
     IndexWriter writer = new IndexWriter(dir, conf);
     int numDocs = 10;
     long[] expectedValues = new long[numDocs];
@@ -336,9 +337,10 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     // create an index with a segment with only deletes, a segment with both
     // deletes and updates and a segment with only updates
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(
+            new MockAnalyzer(random()), NoMergePolicy.INSTANCE); // prevent merges for this test
     conf.setMaxBufferedDocs(10); // control segment flushing
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // prevent merges for this test
     IndexWriter writer = new IndexWriter(dir, conf);
 
     for (int i = 0; i < 6; i++) {
@@ -1066,11 +1068,11 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
 
   public void testUpdateSegmentWithNoDocValues() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     // prevent merges, otherwise by the time updates are applied
     // (writer.close()), the segments might have merged and that update becomes
     // legit.
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, conf);
 
     // first segment with NDV
@@ -1117,11 +1119,11 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
 
   public void testUpdateSegmentWithNoDocValues2() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     // prevent merges, otherwise by the time updates are applied
     // (writer.close()), the segments might have merged and that update becomes
     // legit.
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, conf);
 
     // first segment with NDV
@@ -1213,11 +1215,11 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
 
   public void testUpdateSegmentWithPostingButNoDocValues() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     // prevent merges, otherwise by the time updates are applied
     // (writer.close()), the segments might have merged and that update becomes
     // legit.
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, conf);
 
     // first segment with ndv and ndv2 fields
@@ -1467,8 +1469,10 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
 
   public void testChangeCodec() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // disable merges to simplify test assertions.
+    IndexWriterConfig conf =
+        newIndexWriterConfig(
+            new MockAnalyzer(random()),
+            NoMergePolicy.INSTANCE); // disable merges to simplify test assertions.
     conf.setCodec(
         new AssertingCodec() {
           @Override
@@ -1485,8 +1489,10 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     writer.close();
 
     // change format
-    conf = newIndexWriterConfig(new MockAnalyzer(random()));
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // disable merges to simplify test assertions.
+    conf =
+        newIndexWriterConfig(
+            new MockAnalyzer(random()),
+            NoMergePolicy.INSTANCE); // disable merges to simplify test assertions.
     conf.setCodec(
         new AssertingCodec() {
           @Override
@@ -1585,7 +1591,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     RandomLongValues randomValues = RandomLongValues.random(random());
     Directory dir1 = newDirectory();
     IndexWriterConfig conf =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     final int numDocs = atLeast(50);
     try (IndexWriter writer = new IndexWriter(dir1, conf)) {
       // create first index
@@ -1599,7 +1605,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     }
 
     Directory dir2 = newDirectory();
-    conf = newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+    conf = newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     try (IndexWriter writer = new IndexWriter(dir2, conf)) {
       // create second index
       for (int i = 0; i < numDocs; i++) {
@@ -1613,7 +1619,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     }
 
     Directory mainDir = newDirectory();
-    conf = newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+    conf = newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     try (IndexWriter writer = new IndexWriter(mainDir, conf)) {
       writer.addIndexes(dir1, dir2);
 
@@ -1654,7 +1660,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     RandomLongValues randomValues = RandomLongValues.random(random());
     Directory dir1 = newDirectory();
     IndexWriterConfig conf =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     final int numDocs = atLeast(50);
     try (IndexWriter writer = new IndexWriter(dir1, conf)) {
       // create first index
@@ -1669,7 +1675,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     }
 
     Directory dir2 = newDirectory();
-    conf = newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+    conf = newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     try (IndexWriter writer = new IndexWriter(dir2, conf)) {
       // create second index
       for (int i = numDocs; i < numDocs * 2; i++) {
@@ -1684,7 +1690,7 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     }
 
     Directory mainDir = newDirectory();
-    conf = newIndexWriterConfig(new MockAnalyzer(random())).setMergePolicy(NoMergePolicy.INSTANCE);
+    conf = newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     try (IndexWriter writer = new IndexWriter(mainDir, conf)) {
       writer.addIndexes(dir1, dir2);
 
@@ -1932,9 +1938,9 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     // LUCENE-5591: make sure we pass an IOContext with an approximate
     // segmentSize in FlushInfo
     Directory dir = newDirectory();
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig conf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     // we want a single large enough segment so that a doc-values update writes a large file
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     conf.setMaxBufferedDocs(Integer.MAX_VALUE); // manually flush
     conf.setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH);
     IndexWriter writer = new IndexWriter(dir, conf);
@@ -1945,9 +1951,8 @@ public class TestNumericDocValuesUpdates extends LuceneTestCase {
     writer.close();
 
     NRTCachingDirectory cachingDir = new NRTCachingDirectory(dir, 100, 1 / (1024. * 1024.));
-    conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    conf = newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     // we want a single large enough segment so that a doc-values update writes a large file
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
     conf.setMaxBufferedDocs(Integer.MAX_VALUE); // manually flush
     conf.setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH);
     writer = new IndexWriter(cachingDir, conf);

@@ -33,9 +33,7 @@ public class TestFieldInfos extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document d1 = new Document();
     for (int i = 0; i < 15; i++) {
@@ -97,9 +95,7 @@ public class TestFieldInfos extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     FieldType type1 = new FieldType();
     type1.setStored(true);
@@ -151,9 +147,7 @@ public class TestFieldInfos extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document d1 = new Document();
     FieldType type1 = new FieldType();
