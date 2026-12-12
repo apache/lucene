@@ -26,7 +26,10 @@ class NotContainingIntervalsSource extends DifferenceIntervalsSource {
 
   static IntervalsSource build(IntervalsSource minuend, IntervalsSource subtrahend) {
     return Intervals.or(
-        Disjunctions.pullUp(minuend, s -> new NotContainingIntervalsSource(s, subtrahend)));
+        Disjunctions.pullUpThrough(
+            minuend,
+            Disjunctions.UNLIMITED_GAPS,
+            s -> new NotContainingIntervalsSource(s, subtrahend)));
   }
 
   private NotContainingIntervalsSource(IntervalsSource minuend, IntervalsSource subtrahend) {
@@ -39,7 +42,12 @@ class NotContainingIntervalsSource extends DifferenceIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
+      // the disjunctions were pulled up when this was built, so this only applies the limit
+      return Disjunctions.pullUpThenLimitGaps(
+          minuend, maxGaps, m -> new NotContainingIntervalsSource(m, subtrahend));
+    }
     return Collections.singletonList(this);
   }
 

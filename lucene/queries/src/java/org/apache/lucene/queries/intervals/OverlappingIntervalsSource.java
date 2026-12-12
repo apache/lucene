@@ -18,6 +18,7 @@
 package org.apache.lucene.queries.intervals;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -28,7 +29,15 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   private final IntervalsSource source;
   private final IntervalsSource reference;
 
-  OverlappingIntervalsSource(IntervalsSource source, IntervalsSource reference) {
+  static IntervalsSource build(IntervalsSource source, IntervalsSource reference) {
+    return Intervals.or(
+        Disjunctions.pullUp(
+            Arrays.asList(source, reference),
+            true,
+            ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1))));
+  }
+
+  private OverlappingIntervalsSource(IntervalsSource source, IntervalsSource reference) {
     super(Arrays.asList(source, reference));
     this.source = source;
     this.reference = reference;
@@ -81,10 +90,24 @@ class OverlappingIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return Disjunctions.pullUp(
-        Arrays.asList(source, reference),
-        ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    List<IntervalsSource> pulledUp =
+        Disjunctions.pullUp(
+            Arrays.asList(source, reference),
+            true,
+            ss -> new OverlappingIntervalsSource(ss.get(0), ss.get(1)));
+    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
+      // the expanded sources have nothing left to expand, so this only applies the limit
+      List<IntervalsSource> limited = new ArrayList<>();
+      for (IntervalsSource overlapping : pulledUp) {
+        OverlappingIntervalsSource o = (OverlappingIntervalsSource) overlapping;
+        for (IntervalsSource limitedSource : Disjunctions.limitGaps(List.of(o.source), maxGaps)) {
+          limited.add(new OverlappingIntervalsSource(limitedSource, o.reference));
+        }
+      }
+      return limited;
+    }
+    return pulledUp;
   }
 
   @Override

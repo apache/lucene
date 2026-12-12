@@ -476,7 +476,7 @@ public final class Intervals {
    * @param reference the source to filter by
    */
   public static IntervalsSource overlapping(IntervalsSource source, IntervalsSource reference) {
-    return new OverlappingIntervalsSource(source, reference);
+    return OverlappingIntervalsSource.build(source, reference);
   }
 
   /**
