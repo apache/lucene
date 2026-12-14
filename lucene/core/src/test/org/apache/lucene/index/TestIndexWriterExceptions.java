@@ -523,9 +523,9 @@ public class TestIndexWriterExceptions extends LuceneTestCase {
                       }
                     });
               }
-            });
+            },
+            NoMergePolicy.INSTANCE);
     conf.setMaxBufferedDocs(Math.max(3, conf.getMaxBufferedDocs()));
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
 
     IndexWriter writer = new IndexWriter(dir, conf);
 
@@ -1842,14 +1842,14 @@ public class TestIndexWriterExceptions extends LuceneTestCase {
   public void testExceptionOnCtor() throws Exception {
     UOEDirectory uoe = new UOEDirectory();
     Directory d = new MockDirectoryWrapper(random(), uoe);
-    IndexWriter iw = new IndexWriter(d, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(d, newIndexWriterConfig());
     iw.addDocument(new Document());
     iw.close();
     uoe.doFail = true;
     expectThrows(
         UnsupportedOperationException.class,
         () -> {
-          new IndexWriter(d, newIndexWriterConfig(null));
+          new IndexWriter(d, newIndexWriterConfig());
         });
 
     uoe.doFail = false;
@@ -1932,7 +1932,7 @@ public class TestIndexWriterExceptions extends LuceneTestCase {
   @Nightly
   public void testTooManyTokens() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     FieldType ft = new FieldType(TextField.TYPE_NOT_STORED);
     ft.setIndexOptions(IndexOptions.DOCS_AND_FREQS);

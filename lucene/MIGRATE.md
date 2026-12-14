@@ -26,6 +26,13 @@ The constructor `HnswGraphSearcher(NeighborQueue, BitSet)` is now
 `VisitedSet`. This interface has the `set`, `getAndSet` and `clear` methods of `BitSet`; create one
 with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
+### Merges with several merge workers read vectors through copy() (GITHUB#16871)
+
+With `numMergeWorkers > 1`, `Lucene104HnswScalarQuantizedVectorsFormat` now also computes the
+centroid and quantizes the merged vectors on its merge workers. Each worker reads the vectors of
+the merged segments through `KnnVectorValues#copy()`, so a reader that wraps vector values, such as
+a `FilterCodecReader`, must implement `copy()`. Merges with one worker, the default, do not call it.
+
 ## Migration from Lucene 10.x to Lucene 11.0
 
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
