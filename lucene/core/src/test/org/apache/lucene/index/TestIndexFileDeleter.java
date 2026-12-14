@@ -75,8 +75,7 @@ public class TestIndexFileDeleter extends LuceneTestCase {
     writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE)
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
                 .setUseCompoundFile(true));
     Term searchTerm = new Term("id", "7");
     writer.deleteDocuments(searchTerm);
