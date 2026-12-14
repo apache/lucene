@@ -236,8 +236,7 @@ public class TestJoinUtil extends LuceneTestCase {
         new RandomIndexWriter(
             random(),
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     // 0
     Document doc = new Document();
@@ -349,9 +348,7 @@ public class TestJoinUtil extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter w =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     // 0
     Document doc = new Document();
@@ -859,9 +856,7 @@ public class TestJoinUtil extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter w =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     // Parent "a" is referred to by two children, parent "b" by one. Two segments, so the join
     // goes through the ordinal map.
     addJoinDoc(w, "a", "to");
@@ -2367,9 +2362,7 @@ public class TestJoinUtil extends LuceneTestCase {
     try (Directory dir = newDirectory();
         IndexWriter w =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE))) {
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE))) {
       for (int i = 0; i < numFromDocs; i++) {
         long value = i % numValues;
         Document doc = new Document();
@@ -2421,10 +2414,7 @@ public class TestJoinUtil extends LuceneTestCase {
     try (Directory dir = newDirectory()) {
       try (IndexWriter w =
           new IndexWriter(
-              dir,
-              newIndexWriterConfig()
-                  .setMaxBufferedDocs(1000)
-                  .setMergePolicy(NoMergePolicy.INSTANCE))) {
+              dir, newIndexWriterConfig(NoMergePolicy.INSTANCE).setMaxBufferedDocs(1000))) {
         Document from = new Document();
         from.add(new SortedDocValuesField("from", new BytesRef("split")));
         w.addDocument(from);

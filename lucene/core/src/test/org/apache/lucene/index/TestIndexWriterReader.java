@@ -133,12 +133,12 @@ public class TestIndexWriterReader extends LuceneTestCase {
     boolean doFullMerge = true;
 
     Directory dir1 = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig iwc =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     if (iwc.getMaxBufferedDocs() < 20) {
       iwc.setMaxBufferedDocs(20);
     }
     // no merging
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
     if (VERBOSE) {
       System.out.println("TEST: make index");
     }
@@ -246,12 +246,11 @@ public class TestIndexWriterReader extends LuceneTestCase {
 
     Directory dir1 = getAssertNoDeletesDirectory(newDirectory());
     IndexWriterConfig iwc =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMaxFullFlushMergeWaitMillis(0);
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
+            .setMaxFullFlushMergeWaitMillis(0);
     if (iwc.getMaxBufferedDocs() < 20) {
       iwc.setMaxBufferedDocs(20);
     }
-    // no merging
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir1, iwc);
 
     // create the index
@@ -1128,8 +1127,8 @@ public class TestIndexWriterReader extends LuceneTestCase {
         });
 
     IndexWriterConfig conf =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMaxFullFlushMergeWaitMillis(0);
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // prevent merges from getting in the way
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
+            .setMaxFullFlushMergeWaitMillis(0);
     IndexWriter writer = new IndexWriter(dir, conf);
 
     // create a segment and open an NRT reader
