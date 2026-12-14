@@ -7,6 +7,9 @@ http://s.apache.org/luceneversions
 
 API Changes
 ---------------------
+* LeafCollector#collect(DocIdStream) is replaced by LeafCollector#collect(FixedBitSet, int docIdBase),
+  and DocIdStream is removed. The bit set must be consumed immediately and not modified.
+
 * GITHUB#16705: KnnVectorValues#prefetch(int ord, int count) replaces prefetch(int ord). It prefetches
   a run of consecutive vectors with a single read and returns true if a prefetch was issued, like
   IndexInput#prefetch. The int[] form now coalesces ordinals that are consecutive in the array over

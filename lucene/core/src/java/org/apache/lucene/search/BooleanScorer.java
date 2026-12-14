@@ -148,7 +148,7 @@ final class BooleanScorer extends BulkScorer {
         // In this case, live docs have not been applied yet.
         acceptDocs.applyMask(matching, base);
       }
-      collector.collect(new BitSetDocIdStream(matching, base));
+      collector.collect(matching, base);
     } else {
       FixedBitSet matching = BooleanScorer.this.matching;
       Bucket[] buckets = BooleanScorer.this.buckets;

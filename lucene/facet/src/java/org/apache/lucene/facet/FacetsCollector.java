@@ -27,6 +27,7 @@ import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.SimpleCollector;
 import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.DocIdSetBuilder;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Collects hits for subsequent faceting. Once you've run a search and collect hits into this,
@@ -90,6 +91,36 @@ public class FacetsCollector extends SimpleCollector {
       scores[doc] = scorer.score();
     }
     totalHits++;
+  }
+
+  @Override
+  public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+    if (keepScores) {
+      super.collect(bitSet, docIdBase);
+      return;
+    }
+    final int count = bitSet.cardinality();
+    if (count == 0) {
+      return;
+    }
+
+    docsBuilder.grow(count).add(bitSet, docIdBase);
+    totalHits += count;
+  }
+
+  @Override
+  public void collectRange(int min, int max) throws IOException {
+    if (keepScores) {
+      // Scores must be read for each doc while the scorer is positioned on it.
+      super.collectRange(min, max);
+      return;
+    }
+    final int count = max - min;
+    if (count <= 0) {
+      return;
+    }
+    docsBuilder.grow(count).addRange(min, max);
+    totalHits += count;
   }
 
   @Override

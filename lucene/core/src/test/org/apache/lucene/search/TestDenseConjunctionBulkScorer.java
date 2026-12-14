@@ -67,7 +67,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     assertEquals(clause1, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Arrays.asList(
@@ -119,7 +119,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     assertEquals(acceptDocs, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Arrays.asList(
@@ -168,7 +168,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     assertTrue(result.scanIsEmpty());
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Arrays.asList(
@@ -221,7 +221,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     assertArrayEquals(expected.getBits(), result.getBits());
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Arrays.asList(
@@ -285,7 +285,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Arrays.asList(
@@ -328,7 +328,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     result.flip(0, maxDoc);
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, result.nextSetBit(0));
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.singletonList(DocIdSetIterator.all(maxDoc)),
@@ -372,7 +372,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     assertEquals(acceptDocs, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.singletonList(DocIdSetIterator.all(maxDoc)),
@@ -416,7 +416,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     assertEquals(clause1, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.singletonList(
@@ -469,7 +469,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     expected.and(clause1);
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.singletonList(
@@ -573,9 +573,8 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            fail(
-                "a fully-matching run must be collected via collectRange, not as a bit-set stream");
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            fail("a fully-matching run must be collected via collectRange, not as a bit set");
           }
 
           @Override
@@ -659,8 +658,8 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
       }
 
       @Override
-      public void collect(DocIdStream stream) throws IOException {
-        stream.forEach(bitSet::set);
+      public void collect(FixedBitSet bits, int base) throws IOException {
+        bits.forEach(0, bits.length(), base, bitSet::set);
       }
     };
   }
@@ -678,8 +677,8 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      count += stream.count();
+    public void collect(FixedBitSet bits, int base) throws IOException {
+      count += bits.cardinality();
     }
   }
 
@@ -692,7 +691,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     BulkScorer scorer =
         new DenseConjunctionBulkScorer(clauses, Collections.emptyList(), maxDoc, 0f);
-    // Matches are collected as a single DocIdStream
+    // Matches are collected as a single range
     scorer.score(
         new LeafCollector() {
 
@@ -708,13 +707,11 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
+          public void collectRange(int min, int max) throws IOException {
             assertFalse(called);
             called = true;
-            stream.forEach(
-                doc -> {
-                  assertEquals(expected++, doc);
-                });
+            assertEquals(expected, min);
+            expected = max;
           }
 
           @Override
@@ -773,7 +770,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     clause1 = DocIdSetIterator.range(10_000, 60_000);
     clause2 = DocIdSetIterator.range(30_000, 80_000);
     clauses = Arrays.asList(clause1, clause2);
@@ -829,7 +826,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     clauses =
         Arrays.asList(DocIdSetIterator.range(10_000, 50_000), new BitSetIterator(clause2, 40_000));
     Collections.shuffle(clauses, random());
@@ -879,7 +876,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     clauses =
         Arrays.asList(DocIdSetIterator.range(10_000, 60_000), new BitSetIterator(clause2, 50_000));
     Collections.shuffle(clauses, random());
@@ -937,7 +934,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.emptyList(),
@@ -1001,7 +998,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.emptyList(),
@@ -1064,7 +1061,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     scorer =
         new DenseConjunctionBulkScorer(
             Collections.singletonList(
@@ -1110,8 +1107,11 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            bits.forEach(
+                0,
+                bits.length(),
+                base,
                 doc -> {
                   assertEquals(expected++, doc);
                 });
@@ -1256,8 +1256,11 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            bits.forEach(
+                0,
+                bits.length(),
+                base,
                 doc -> {
                   assertEquals(expected++, doc);
                 });
@@ -1326,7 +1329,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     clause1 = DocIdSetIterator.range(10_000, 60_000);
     scorer =
         new DenseConjunctionBulkScorer(
@@ -1379,7 +1382,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
     }
     assertEquals(expected, result);
 
-    // Now exercise DocIdStream.count()
+    // Now exercise FixedBitSet#cardinality()
     clause1 = DocIdSetIterator.range(10_000, 60_000);
     scorer =
         new DenseConjunctionBulkScorer(

@@ -236,16 +236,12 @@ public class TestBooleanScorer extends LuceneTestCase {
 
           @Override
           public void collect(int doc) {
-            fail("ConstantScoreBulkScorer should collect via DocIdStream");
+            fail("ConstantScoreBulkScorer should collect via bit sets");
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            int[] buffer = new int[docs.length];
-            for (int size = stream.intoArray(buffer); size != 0; size = stream.intoArray(buffer)) {
-              System.arraycopy(buffer, 0, collected, count[0], size);
-              count[0] += size;
-            }
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            bits.forEach(0, bits.length(), base, doc -> collected[count[0]++] = doc);
           }
         };
 
@@ -257,7 +253,7 @@ public class TestBooleanScorer extends LuceneTestCase {
     assertEquals(3, iterator.intoBitSetCalls);
   }
 
-  public void testCachedFilterOptionalConjunctionUsesConstantScoreBulkScorerDocIdStream()
+  public void testCachedFilterOptionalConjunctionUsesConstantScoreBulkScorerBitSet()
       throws IOException {
     int maxDoc = 500_000;
     int expectedHitCount = 10_000;
@@ -332,13 +328,9 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
+          public void collect(FixedBitSet bits, int base) throws IOException {
             streamCount[0]++;
-            int[] buffer = new int[32];
-            for (int size = stream.intoArray(buffer); size != 0; size = stream.intoArray(buffer)) {
-              System.arraycopy(buffer, 0, collected, count[0], size);
-              count[0] += size;
-            }
+            bits.forEach(0, bits.length(), base, doc -> collected[count[0]++] = doc);
           }
         };
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, bulkScorer.score(collector, null, 0, maxDoc));
@@ -426,12 +418,8 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            int[] buffer = new int[32];
-            for (int size = stream.intoArray(buffer); size != 0; size = stream.intoArray(buffer)) {
-              System.arraycopy(buffer, 0, collected, count[0], size);
-              count[0] += size;
-            }
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            bits.forEach(0, bits.length(), base, doc -> collected[count[0]++] = doc);
           }
         };
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, bulkScorer.score(collector, null, 0, maxDoc));
@@ -444,7 +432,7 @@ public class TestBooleanScorer extends LuceneTestCase {
     dir.close();
   }
 
-  public void testFilterLeafCollectorPreservesCollectIntForDocIdStream() throws IOException {
+  public void testFilterLeafCollectorPreservesCollectIntForBitSet() throws IOException {
     FixedBitSet docs = new FixedBitSet(8);
     docs.set(1);
     docs.set(3);
@@ -471,7 +459,7 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
         };
 
-    collector.collect(new BitSetDocIdStream(docs, 0));
+    collector.collect(docs, 0);
     assertEquals(2, count[0]);
     assertArrayEquals(new int[] {1, 3}, collected);
   }
@@ -533,7 +521,7 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) {
+          public void collect(FixedBitSet bits, int base) {
             fail("DefaultBulkScorer should not special-case no-score conjunctions");
           }
         };
@@ -572,7 +560,7 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) {
+          public void collect(FixedBitSet bits, int base) {
             fail("Sparse conjunctions should stay on the per-doc path");
           }
         };
@@ -609,7 +597,7 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) {
+          public void collect(FixedBitSet bits, int base) {
             fail("Non-bitset conjunctions should stay on the per-doc path");
           }
         };
@@ -659,8 +647,8 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(doc -> collected[count[0]++] = doc);
+          public void collect(FixedBitSet bits, int base) throws IOException {
+            bits.forEach(0, bits.length(), base, doc -> collected[count[0]++] = doc);
           }
         };
 
@@ -677,15 +665,15 @@ public class TestBooleanScorer extends LuceneTestCase {
     assertEquals(0, approximation.intoBitSetCalls);
   }
 
-  public void testDefaultBulkScorerDoesNotUseDocIdStreamForTopScores() throws IOException {
-    assertDefaultBulkScorerDoesNotUseDocIdStreamForScores(ScoreMode.TOP_SCORES);
+  public void testDefaultBulkScorerDoesNotUseBitSetForTopScores() throws IOException {
+    assertDefaultBulkScorerDoesNotUseBitSetForScores(ScoreMode.TOP_SCORES);
   }
 
-  public void testDefaultBulkScorerDoesNotUseDocIdStreamWhenScoresAreNeeded() throws IOException {
-    assertDefaultBulkScorerDoesNotUseDocIdStreamForScores(ScoreMode.COMPLETE);
+  public void testDefaultBulkScorerDoesNotUseBitSetWhenScoresAreNeeded() throws IOException {
+    assertDefaultBulkScorerDoesNotUseBitSetForScores(ScoreMode.COMPLETE);
   }
 
-  private static void assertDefaultBulkScorerDoesNotUseDocIdStreamForScores(ScoreMode scoreMode)
+  private static void assertDefaultBulkScorerDoesNotUseBitSetForScores(ScoreMode scoreMode)
       throws IOException {
     int[] docs = {1, 2, 4097};
     CountingDocIdSetIterator iterator = new CountingDocIdSetIterator(docs);
@@ -704,7 +692,7 @@ public class TestBooleanScorer extends LuceneTestCase {
           }
 
           @Override
-          public void collect(DocIdStream stream) {
+          public void collect(FixedBitSet bits, int base) {
             fail("ScoreMode " + scoreMode + " must preserve per-doc collection");
           }
         };

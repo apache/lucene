@@ -81,6 +81,7 @@ import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.Accountable;
 import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.RamUsageEstimator;
 import org.apache.lucene.util.SuppressForbidden;
@@ -2988,6 +2989,133 @@ public class TestLRUQueryCache extends LuceneTestCase {
             e.printStackTrace();
           });
       return thread;
+    }
+  }
+
+  /**
+   * Windows handed to the bit set cache may start at any doc ID, overlap words that previous calls
+   * already filled, and extend past maxDoc.
+   */
+  public void testCacheIntoBitSetWithArbitraryWindows() throws IOException {
+    for (int iter = 0; iter < 100; ++iter) {
+      final int maxDoc = TestUtil.nextInt(random(), 1, 20_000);
+      final FixedBitSet expected = new FixedBitSet(maxDoc);
+      final int numDocs = random().nextInt(maxDoc + 1);
+      for (int i = 0; i < numDocs; ++i) {
+        expected.set(random().nextInt(maxDoc));
+      }
+      final BulkScorer scorer =
+          new BulkScorer() {
+            @Override
+            public int score(LeafCollector collector, Bits acceptDocs, int min, int max)
+                throws IOException {
+              int from = 0;
+              while (from < maxDoc) {
+                // The matches in [from, to) are handed over by a single call to the collector
+                final int to = Math.min(maxDoc, from + 1 + random().nextInt(3000));
+                if (random().nextBoolean()) {
+                  for (int doc = expected.nextSetBit(from, to);
+                      doc != DocIdSetIterator.NO_MORE_DOCS;
+                      doc =
+                          doc + 1 < to
+                              ? expected.nextSetBit(doc + 1, to)
+                              : DocIdSetIterator.NO_MORE_DOCS) {
+                    collector.collect(doc);
+                  }
+                } else {
+                  // A window that starts at an arbitrary offset at or before the first match, and
+                  // that may be longer than needed, hence extend past maxDoc
+                  final int base = Math.max(0, from - random().nextInt(200));
+                  final FixedBitSet window = new FixedBitSet(to - base + random().nextInt(5000));
+                  for (int doc = expected.nextSetBit(from, to);
+                      doc != DocIdSetIterator.NO_MORE_DOCS;
+                      doc =
+                          doc + 1 < to
+                              ? expected.nextSetBit(doc + 1, to)
+                              : DocIdSetIterator.NO_MORE_DOCS) {
+                    window.set(doc - base);
+                  }
+                  collector.collect(window, base);
+                }
+                from = to;
+              }
+              return DocIdSetIterator.NO_MORE_DOCS;
+            }
+
+            @Override
+            public long cost() {
+              return maxDoc;
+            }
+          };
+      final LRUQueryCache.CacheAndCount cached = LRUQueryCache.cacheIntoBitSet(scorer, maxDoc);
+      assertEquals(expected.cardinality(), cached.count());
+      final FixedBitSet actual = new FixedBitSet(maxDoc);
+      actual.or(cached.iterator());
+      assertEquals(expected, actual);
+    }
+  }
+
+  public void testCacheIntoRoaringDocIdSetWithDenseAndSparseWindows() throws IOException {
+    for (int iter = 0; iter < 100; ++iter) {
+      final int maxDoc = TestUtil.nextInt(random(), 1, 200_000);
+      final FixedBitSet expected = new FixedBitSet(maxDoc);
+      int doc = 0;
+      while (doc < maxDoc) {
+        final int runEnd = Math.min(maxDoc, doc + random().nextInt(500));
+        final double density = random().nextBoolean() ? 1.0 : random().nextDouble() / 10;
+        for (int d = doc; d < runEnd; ++d) {
+          if (random().nextDouble() < density) {
+            expected.set(d);
+          }
+        }
+        doc = runEnd + random().nextInt(500);
+      }
+      final BulkScorer scorer =
+          new BulkScorer() {
+            @Override
+            public int score(LeafCollector collector, Bits acceptDocs, int min, int max)
+                throws IOException {
+              int from = 0;
+              while (from < maxDoc) {
+                final int to = Math.min(maxDoc, from + 1 + random().nextInt(3000));
+                if (random().nextBoolean()) {
+                  for (int doc = expected.nextSetBit(from, to);
+                      doc != DocIdSetIterator.NO_MORE_DOCS;
+                      doc =
+                          doc + 1 < to
+                              ? expected.nextSetBit(doc + 1, to)
+                              : DocIdSetIterator.NO_MORE_DOCS) {
+                    collector.collect(doc);
+                  }
+                } else {
+                  final int base = from;
+                  final FixedBitSet window = new FixedBitSet(to - base + random().nextInt(5000));
+                  for (int doc = expected.nextSetBit(from, to);
+                      doc != DocIdSetIterator.NO_MORE_DOCS;
+                      doc =
+                          doc + 1 < to
+                              ? expected.nextSetBit(doc + 1, to)
+                              : DocIdSetIterator.NO_MORE_DOCS) {
+                    window.set(doc - base);
+                  }
+                  collector.collect(window, base);
+                }
+                from = to;
+              }
+              return DocIdSetIterator.NO_MORE_DOCS;
+            }
+
+            @Override
+            public long cost() {
+              return maxDoc;
+            }
+          };
+      final LRUQueryCache.CacheAndCount cached =
+          LRUQueryCache.cacheIntoRoaringDocIdSet(scorer, maxDoc);
+      assertEquals(expected.cardinality(), cached.count());
+      final FixedBitSet actual = new FixedBitSet(maxDoc);
+      actual.or(cached.iterator());
+      assertEquals(expected, actual);
     }
   }
 }

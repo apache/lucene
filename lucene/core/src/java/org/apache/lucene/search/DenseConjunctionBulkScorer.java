@@ -214,7 +214,7 @@ final class DenseConjunctionBulkScorer extends BulkScorer {
     int bitsetWindowMax = MathUtil.unsignedMin(minDocIDRunEnd, WINDOW_SIZE + min);
 
     // The bit-set path pays a fixed per-window cost (materialize the lead, applyMask, cardinality,
-    // BitSetDocIdStream); it wins when most candidates must be tested anyway. But for a sparse
+    // collect); it wins when most candidates must be tested anyway. But for a sparse
     // window confirmed by a two-phase clause that can be skipped, plain leap-frog -- which only
     // touches surviving docs and never materializes a bit set -- is cheaper.
     //
@@ -343,7 +343,7 @@ final class DenseConjunctionBulkScorer extends BulkScorer {
         windowMatch = advance(windowMatches, windowMatch + 1);
       }
     } else {
-      collector.collect(new BitSetDocIdStream(windowMatches, windowBase));
+      collector.collect(windowMatches, windowBase);
     }
 
     windowMatches.clear();

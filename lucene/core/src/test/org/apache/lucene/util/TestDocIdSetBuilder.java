@@ -368,4 +368,93 @@ public class TestDocIdSetBuilder extends LuceneTestCase {
       return docCount;
     }
   }
+
+  public void testAddFixedBitSetWindowsAndSingleDocs() throws IOException {
+    int iters = atLeast(50);
+    for (int iter = 0; iter < iters; ++iter) {
+      int maxDoc = TestUtil.nextInt(random(), 1, 20_000);
+      double sparseDensity = 0.001;
+      double density = random().nextBoolean() ? sparseDensity : random().nextDouble();
+      DocIdSetBuilder builder = new DocIdSetBuilder(maxDoc);
+      FixedBitSet expected = new FixedBitSet(maxDoc);
+
+      int doc = 0;
+      while (doc < maxDoc) {
+        boolean addSingleDoc = random().nextInt(4) == 0;
+        if (addSingleDoc) {
+          if (random().nextDouble() < density) {
+            builder.grow(1).add(doc);
+            expected.set(doc);
+          }
+          doc++;
+        } else {
+          int windowLength = TestUtil.nextInt(random(), 1, 5000);
+          FixedBitSet window = new FixedBitSet(windowLength);
+          for (int i = 0; i < windowLength && doc + i < maxDoc; ++i) {
+            if (random().nextDouble() < density) {
+              window.set(i);
+              expected.set(doc + i);
+            }
+          }
+          builder.grow(window.cardinality()).add(window, doc);
+          doc += windowLength;
+        }
+      }
+
+      FixedBitSet actual = new FixedBitSet(maxDoc);
+      actual.or(builder.build().iterator());
+      assertEquals(expected, actual);
+    }
+  }
+
+  public void testAddEmptyFixedBitSet() throws IOException {
+    DocIdSetBuilder builder = new DocIdSetBuilder(1000);
+    builder.grow(0).add(new FixedBitSet(100), 10);
+
+    DocIdSetIterator it = builder.build().iterator();
+
+    assertEquals(DocIdSetIterator.NO_MORE_DOCS, it.nextDoc());
+  }
+
+  public void testAddRangesFixedBitSetWindowsAndSingleDocs() throws IOException {
+    int iters = atLeast(50);
+    for (int iter = 0; iter < iters; ++iter) {
+      int maxDoc = TestUtil.nextInt(random(), 1, 50_000);
+      DocIdSetBuilder builder = new DocIdSetBuilder(maxDoc);
+      FixedBitSet expected = new FixedBitSet(maxDoc);
+      int shortRangeLength = 20;
+      int maxRangeLength = random().nextBoolean() ? shortRangeLength : maxDoc;
+
+      int doc = 0;
+      while (doc < maxDoc) {
+        int length = Math.min(maxDoc - doc, TestUtil.nextInt(random(), 1, maxRangeLength));
+        switch (random().nextInt(3)) {
+          case 0 -> {
+            builder.grow(length).addRange(doc, doc + length);
+            expected.set(doc, doc + length);
+          }
+          case 1 -> {
+            FixedBitSet window = new FixedBitSet(length);
+            for (int i = 0; i < length; ++i) {
+              if (random().nextBoolean()) {
+                window.set(i);
+                expected.set(doc + i);
+              }
+            }
+            builder.grow(window.cardinality()).add(window, doc);
+          }
+          default -> {
+            builder.grow(1).add(doc);
+            expected.set(doc);
+          }
+        }
+        int gap = random().nextInt(3) == 0 ? random().nextInt(100) : 0;
+        doc += length + gap;
+      }
+
+      FixedBitSet actual = new FixedBitSet(maxDoc);
+      actual.or(builder.build().iterator());
+      assertEquals(expected, actual);
+    }
+  }
 }

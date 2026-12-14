@@ -611,13 +611,12 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return cached;
   }
 
-  private static CacheAndCount cacheIntoBitSet(BulkScorer scorer, int maxDoc) throws IOException {
+  // pkg-private for testing
+  static CacheAndCount cacheIntoBitSet(BulkScorer scorer, int maxDoc) throws IOException {
     final FixedBitSet bitSet = new FixedBitSet(maxDoc);
     int[] count = new int[1];
     scorer.score(
         new LeafCollector() {
-
-          private int[] buffer;
 
           @Override
           public void setScorer(Scorable scorer) {}
@@ -635,16 +634,15 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           @Override
-          public void collect(DocIdStream stream) {
-            if (buffer == null) {
-              buffer = new int[128];
+          public void collect(FixedBitSet bits, int docIdBase) {
+            final int cardinality = bits.cardinality();
+            if (cardinality == 0) {
+              return;
             }
-            for (int c = stream.intoArray(buffer); c != 0; c = stream.intoArray(buffer)) {
-              for (int i = 0; i < c; ++i) {
-                bitSet.set(buffer[i]);
-              }
-              count[0] += c;
-            }
+
+            final int length = Math.min(bits.length(), bitSet.length() - docIdBase);
+            FixedBitSet.orRange(bits, 0, bitSet, docIdBase, length);
+            count[0] += cardinality;
           }
         },
         null,
@@ -653,8 +651,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return new CacheAndCount(new BitDocIdSet(bitSet, count[0]), count[0]);
   }
 
-  private static CacheAndCount cacheIntoRoaringDocIdSet(BulkScorer scorer, int maxDoc)
-      throws IOException {
+  // pkg-private for testing
+  static CacheAndCount cacheIntoRoaringDocIdSet(BulkScorer scorer, int maxDoc) throws IOException {
     RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(maxDoc);
     scorer.score(
         new LeafCollector() {
@@ -673,8 +671,24 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(builder::add);
+          public void collect(FixedBitSet bitSet, int docIdBase) {
+            final long[] words = bitSet.getBits();
+            final int numWords = FixedBitSet.bits2words(bitSet.length());
+            for (int i = 0; i < numWords; ++i) {
+              long word = words[i];
+              if (word == 0L) {
+                continue;
+              }
+              final int base = docIdBase + (i << 6);
+              if (word == -1L) {
+                builder.add(base, base + Long.SIZE);
+              } else {
+                do {
+                  builder.add(base + Long.numberOfTrailingZeros(word));
+                  word &= word - 1;
+                } while (word != 0L);
+              }
+            }
           }
         },
         null,

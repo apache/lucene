@@ -28,6 +28,7 @@ import java.util.OptionalLong;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.Weight.DefaultBulkScorer;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 
 final class BooleanScorerSupplier extends ScorerSupplier {
   private final Map<BooleanClause.Occur, Collection<ScorerSupplier>> subs;
@@ -283,13 +284,18 @@ final class BooleanScorerSupplier extends ScorerSupplier {
               }
 
               @Override
+              public void collectRange(int min, int max) throws IOException {
+                collector.collectRange(min, max);
+              }
+
+              @Override
               public void collect(int doc) throws IOException {
                 collector.collect(doc);
               }
 
               @Override
-              public void collect(DocIdStream stream) throws IOException {
-                collector.collect(stream);
+              public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+                collector.collect(bitSet, docIdBase);
               }
             };
         return scorer.score(noScoreCollector, acceptDocs, min, max);

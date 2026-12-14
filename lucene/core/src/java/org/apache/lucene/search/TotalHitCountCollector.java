@@ -18,6 +18,7 @@ package org.apache.lucene.search;
 
 import java.io.IOException;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Just counts the total number of hits. This is the collector behind {@link IndexSearcher#count}.
@@ -65,8 +66,13 @@ public class TotalHitCountCollector implements Collector {
       }
 
       @Override
-      public void collect(DocIdStream stream) throws IOException {
-        totalHits += stream.count();
+      public void collect(FixedBitSet bitSet, int docIdBase) {
+        totalHits += bitSet.cardinality();
+      }
+
+      @Override
+      public void collectRange(int min, int max) throws IOException {
+        totalHits += max - min;
       }
     };
   }

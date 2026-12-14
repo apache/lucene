@@ -22,7 +22,6 @@ import org.apache.lucene.search.BulkScorer;
 import org.apache.lucene.search.ConstantScoreScorer;
 import org.apache.lucene.search.ConstantScoreScorerSupplier;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.ScoreMode;
@@ -44,7 +43,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Threads;
 import org.openjdk.jmh.annotations.Warmup;
 
-/** Compares the old per-doc constant-score loop with batched DocIdStream collection. */
+/** Compares the old per-doc constant-score loop with batched bit set collection. */
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
 @State(Scope.Benchmark)
@@ -75,7 +74,7 @@ public class DefaultBulkScorerBenchmark {
   private BulkScorer baselineScorer;
   private BulkScorer intoBitSetScorer;
   private CountingLeafCollector baselineCollector;
-  private DocIdStreamCountingLeafCollector intoBitSetCollector;
+  private BitSetCountingLeafCollector intoBitSetCollector;
 
   @Setup(Level.Trial)
   public void setupTrial() throws IOException {
@@ -113,7 +112,7 @@ public class DefaultBulkScorerBenchmark {
     baselineScorer = newBaselineBulkScorer(baselineIterator);
     intoBitSetScorer = newConstantScoreBulkScorer(intoBitSetIterator, maxDoc);
     baselineCollector = new CountingLeafCollector();
-    intoBitSetCollector = new DocIdStreamCountingLeafCollector();
+    intoBitSetCollector = new BitSetCountingLeafCollector();
   }
 
   @Setup(Level.Invocation)
@@ -203,20 +202,20 @@ public class DefaultBulkScorerBenchmark {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
       throw new AssertionError("Baseline benchmark must use per-doc collection");
     }
   }
 
-  private static final class DocIdStreamCountingLeafCollector extends CountingLeafCollector {
+  private static final class BitSetCountingLeafCollector extends CountingLeafCollector {
     @Override
     public void collect(int doc) {
-      throw new AssertionError("Constant score bulk scoring must use DocIdStream collection");
+      throw new AssertionError("Constant score bulk scoring must use bit set collection");
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      count += stream.count();
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      count += bitSet.cardinality();
     }
   }
 }

@@ -22,7 +22,7 @@ import org.apache.lucene.util.IOIntConsumer;
 /**
  * A stream of doc IDs. Doc IDs may be consumed at most once.
  *
- * @see LeafCollector#collect(DocIdStream)
+ * @see LeafCollector#collect(int)
  * @lucene.experimental
  */
 public abstract class DocIdStream {

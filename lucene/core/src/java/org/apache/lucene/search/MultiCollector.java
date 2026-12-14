@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * A {@link Collector} which allows running a search with several {@link Collector}s. It offers a
@@ -209,7 +210,6 @@ public class MultiCollector implements Collector {
       }
     }
 
-    // NOTE: not propagating collect(DocIdStream) since DocIdStreams may only be consumed once.
     @Override
     public void collect(int doc) throws IOException {
       for (int i = 0; i < collectors.length; i++) {
@@ -217,6 +217,24 @@ public class MultiCollector implements Collector {
         if (collector != null) {
           try {
             collector.collect(doc);
+          } catch (CollectionTerminatedException _) {
+            collectors[i].finish();
+            collectors[i] = null;
+            if (allCollectorsTerminated()) {
+              throw new CollectionTerminatedException();
+            }
+          }
+        }
+      }
+    }
+
+    @Override
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      for (int i = 0; i < collectors.length; ++i) {
+        final LeafCollector collector = collectors[i];
+        if (collector != null) {
+          try {
+            collector.collect(bitSet, docIdBase);
           } catch (CollectionTerminatedException _) {
             collectors[i].finish();
             collectors[i] = null;
