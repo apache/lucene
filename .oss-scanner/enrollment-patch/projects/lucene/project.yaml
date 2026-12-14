@@ -1,0 +1,38 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Candidate enrollment of Apache Lucene in Anthropic's OSS Scanner. This file is not read from
+# here: it is the content of projects/lucene/project.yaml in a pull request to
+# https://github.com/anthropics/oss-scanner, kept in this repository for review and reference.
+
+repo: https://github.com/apache/lucene
+
+primary_contact: security@lucene.apache.org
+
+homepage: https://lucene.apache.org
+
+output_format:
+  email:
+    min_severity: medium
+  github_security_advisory:
+    min_severity: none
+
+disabled: false
+
+# All scanner files live in the Lucene repository.
+dockerfile: .oss-scanner/Dockerfile
+threat_model: .oss-scanner/threat_model.md
+report_guidelines: .oss-scanner/report_guidelines.md
+patch_guidelines: .oss-scanner/patch_guidelines.md
