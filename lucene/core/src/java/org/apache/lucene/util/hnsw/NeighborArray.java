@@ -133,13 +133,29 @@ public class NeighborArray {
   public void addAndEnsureDiversity(
       int newNode, float newScore, int nodeId, UpdateableRandomVectorScorer scorer)
       throws IOException {
+    addAndEnsureDiversity(newNode, newScore, nodeId, scorer, false);
+  }
+
+  /**
+   * Like {@link #addAndEnsureDiversity(int, float, int, UpdateableRandomVectorScorer)}. If {@code
+   * rescoreBase} is true, the diversity check compares each neighbor's score against the owner
+   * computed by {@code scorer}, not the stored score, so that both sides of every comparison come
+   * from {@code scorer}.
+   */
+  public void addAndEnsureDiversity(
+      int newNode,
+      float newScore,
+      int nodeId,
+      UpdateableRandomVectorScorer scorer,
+      boolean rescoreBase)
+      throws IOException {
     addOutOfOrder(newNode, newScore);
     if (size < maxSize) {
       return;
     }
     // we're oversize, need to do diversity check and pop out the least diverse neighbour
     scorer.setScoringOrdinal(nodeId);
-    removeIndex(findWorstNonDiverse(scorer));
+    removeIndex(findWorstNonDiverse(scorer, rescoreBase ? nodeId : -1));
     assert size == maxSize - 1;
   }
 
@@ -289,7 +305,8 @@ public class NeighborArray {
    * Find first non-diverse neighbour among the list of neighbors starting from the most distant
    * neighbours
    */
-  private int findWorstNonDiverse(UpdateableRandomVectorScorer scorer) throws IOException {
+  private int findWorstNonDiverse(UpdateableRandomVectorScorer scorer, int baseNode)
+      throws IOException {
     int[] uncheckedIndexes = sort(scorer);
     assert uncheckedIndexes != null : "We will always have something unchecked";
     int uncheckedCursor = uncheckedIndexes.length - 1;
@@ -299,7 +316,8 @@ public class NeighborArray {
         break;
       }
       scorer.setScoringOrdinal(nodes[i]);
-      if (isWorstNonDiverse(i, uncheckedIndexes, uncheckedCursor, scorer)) {
+      float minAcceptedSimilarity = baseNode >= 0 ? scorer.score(baseNode) : scores[i];
+      if (isWorstNonDiverse(i, uncheckedIndexes, uncheckedCursor, scorer, minAcceptedSimilarity)) {
         return i;
       }
       if (i == uncheckedIndexes[uncheckedCursor]) {
@@ -310,9 +328,12 @@ public class NeighborArray {
   }
 
   private boolean isWorstNonDiverse(
-      int candidateIndex, int[] uncheckedIndexes, int uncheckedCursor, RandomVectorScorer scorer)
+      int candidateIndex,
+      int[] uncheckedIndexes,
+      int uncheckedCursor,
+      RandomVectorScorer scorer,
+      float minAcceptedSimilarity)
       throws IOException {
-    float minAcceptedSimilarity = scores[candidateIndex];
     if (candidateIndex == uncheckedIndexes[uncheckedCursor]) {
       // the candidate itself is unchecked
       for (int i = candidateIndex - 1; i >= 0; i--) {

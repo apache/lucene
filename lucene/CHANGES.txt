@@ -39,6 +39,11 @@ Optimizations
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
 
+* GITHUB#16903: Merges of SINGLE_BIT_QUERY_NIBBLE fields score the diversity checks of graph
+  construction code to code, so they read the query-side record only of the node being inserted.
+  This keeps the random-access working set of the merge to the 1-bit codes. The merged graph can
+  differ slightly from before. (Ankur Goel)
+
 Bug Fixes
 ---------------------
 (No changes)
