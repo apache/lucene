@@ -18,7 +18,7 @@
 # Lucene checkout as the build context, network is
 # available while the image builds and is removed for the scan.
 
-FROM eclipse-temurin:25-jdk-noble
+FROM ubuntu:latest
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -32,10 +32,15 @@ RUN apt-get update \
 COPY . /src
 WORKDIR /src
 
+# Install the JDK version that the checkout requires (minJava in the version catalog).
+RUN MIN_JAVA="$(sed -n 's/^minJava *= *"\([0-9]*\)".*/\1/p' gradle/libs.versions.toml)" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "openjdk-${MIN_JAVA:?}-jdk-headless" \
+    && rm -rf /var/lib/apt/lists/*
+
 # Basic assembly and one quick test while the network is up.
 # This should cache dependencies.
-RUN ./gradlew --no-daemon --console=plain tidy jar testClasses :lucene:core:test --tests "TestVersion" \
-      -Ptests.haltonfailure=false
+RUN ./gradlew --no-daemon --console=plain tidy jar testClasses :lucene:core:test --tests "TestVersion"
 
 # The first gradlew run generates gradle.properties sized for the build machine. The scan runs
 # on a much smaller machine (2 CPUs, 8 GB), so size workers and test JVMs for that instead.
@@ -49,6 +54,5 @@ RUN sed -i \
 RUN mkdir -p /root/.gradle/init.d \
     && echo 'gradle.startParameter.offline = true' > /root/.gradle/init.d/offline.gradle
 
-# Show that a test runs with what the image holds.
-RUN ./gradlew --no-daemon --console=plain :lucene:core:test --tests "TestVersion" \
-    || echo "WARNING: the offline test run reported failures"
+# Verify that a test runs offline with what the image holds; fail the image build if it doesn't.
+RUN ./gradlew --no-daemon --console=plain :lucene:core:test --tests "TestVersion"

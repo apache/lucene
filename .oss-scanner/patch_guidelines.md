@@ -26,7 +26,7 @@
 
 ## Code style
 
-- Java 25, formatted with `./gradlew tidy` (google-java-format).
+- Format the code with `./gradlew tidy` (google-java-format).
 - Few comments: only where the code is not obvious.
 - New files carry the ASF license header.
 

@@ -41,7 +41,8 @@ configuration and other caller-provided data are trusted.
 
 ## How to exercise it
 
-- The image has every module compiled and Gradle runs offline. Java 25 is the only JDK.
+- The image has every module compiled and Gradle runs offline. Only one JDK is installed:
+  the minimum version Lucene requires (`minJava` in `gradle/libs.versions.toml`).
 - Run one test class with `./gradlew -p lucene/core test --tests "TestVersion"`. See
   `help/tests.md` for filtering, seeds (`-Ptests.seed=...`) and other options. Avoid running
   whole modules: the machine is small and `lucene/core` alone has thousands of tests.
