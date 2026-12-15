@@ -18,19 +18,23 @@
 # How we would like patches made
 
 ## Size and scope of a fix
+
 - As narrow as possible: fix the reported problem, no refactoring and no unrelated cleanups.
 - Do not slow down hot paths (index reading, scoring, postings and doc values decoding). A check
   on a hot path needs a reason why it is free or unavoidable.
 - Keep the public API backward compatible: add or deprecate, do not change signatures.
 
 ## Code style
+
 - Java 25, formatted with `./gradlew tidy` (google-java-format).
 - Few comments: only where the code is not obvious.
 - New files carry the ASF license header.
 
 ## Tests
+
 - Add a regression test extending `LuceneTestCase` to the nearest existing test class in the
   affected module's `src/test`.
 
 ## Branch and commit message
+
 - Against `main`. Do not add a `CHANGES.txt` entry; the committer who applies the fix will.

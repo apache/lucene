@@ -34,7 +34,7 @@ WORKDIR /src
 
 # Basic assembly and one quick test while the network is up.
 # This should cache dependencies.
-RUN ./gradlew --no-daemon --console=plain jar testClasses :lucene:core:test --tests "TestVersion" \
+RUN ./gradlew --no-daemon --console=plain tidy jar testClasses :lucene:core:test --tests "TestVersion" \
       -Ptests.haltonfailure=false
 
 # The first gradlew run generates gradle.properties sized for the build machine. The scan runs

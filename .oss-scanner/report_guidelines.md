@@ -18,10 +18,12 @@
 # How we would like reports written
 
 ## Layout and length
+
 - Under one page, plain text, in this order: Summary, Why this is in scope, Affected modules and
   versions, Reproduction, Suggested fix.
 
 ## What every report should state
+
 - The public Lucene API that reaches the faulty code, and the documented guarantee it breaks, with
   a pointer to the javadoc or documentation that makes that guarantee.
 - Which limits recommended by the documentation were in place when it was reproduced.
@@ -30,5 +32,6 @@
 - The reproducer as a self-contained test, with the Gradle command line and the seed used.
 
 ## Style
+
 - One root cause per report. Start the title with the module name, for example "core: ...".
 - No severity inflation: say plainly when the impact is an exception or a denial of service.
