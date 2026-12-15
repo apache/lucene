@@ -19,6 +19,7 @@ package org.apache.lucene.util.quantization;
 import static org.apache.lucene.util.quantization.ScalarQuantizer.SCRATCH_SIZE;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import org.apache.lucene.index.FloatVectorValues;
@@ -165,6 +166,36 @@ public class TestScalarQuantizer extends LuceneTestCase {
         ScalarQuantizer.getUpperAndLowerQuantile(new float[] {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}, 0.9f);
     assertEquals(1f, upperAndLower[0], 1e-7f);
     assertEquals(1f, upperAndLower[1], 1e-7f);
+  }
+
+  /**
+   * A segment whose vectors all have the same component value, such as a segment with a single
+   * vector of equal components, stores equal lower and upper quantiles. Lucene 9.x and 10.x
+   * quantized such a vector with {@code alpha = 0}: every byte is 0 and the corrective offset is
+   * {@code sum(v * v / 2)}. Readers of those segments build the quantizer from the stored
+   * quantiles, so it must still score that data correctly.
+   */
+  public void testScoreSingleDegenerateVector() {
+    int dims = random().nextInt(64) + 1;
+    float component = (float) (1 / Math.sqrt(dims));
+    float[] vector = new float[dims];
+    Arrays.fill(vector, component);
+    byte[] storedBytes = new byte[dims]; // all zeros
+    float storedCorrection = component * component / 2 * dims;
+
+    ScalarQuantizer quantizer = new ScalarQuantizer(component, component, (byte) 7);
+
+    float[] query = randomFloatArray(dims);
+    VectorUtil.l2normalize(query);
+    byte[] quantizedQuery = new byte[dims];
+    float queryCorrection =
+        quantizer.quantize(query, quantizedQuery, VectorSimilarityFunction.DOT_PRODUCT);
+    float score =
+        VectorUtil.dotProduct(quantizedQuery, storedBytes) * quantizer.getConstantMultiplier()
+            + queryCorrection
+            + storedCorrection;
+
+    assertEquals(VectorUtil.dotProduct(query, vector), score, 1e-3f);
   }
 
   public void testScalarWithSampling() throws IOException {
