@@ -28,15 +28,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
+# Install the JDK version that the checkout requires (minJava in the version catalog). Only the
+# catalog is copied at this point so that other source changes don't invalidate this layer.
+COPY gradle/libs.versions.toml /tmp/libs.versions.toml
+RUN MIN_JAVA="$(sed -n 's/^minJava *= *"\([0-9]*\)".*/\1/p' /tmp/libs.versions.toml)" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "openjdk-${MIN_JAVA:?}-jdk-headless" \
+    && rm -rf /var/lib/apt/lists/* /tmp/libs.versions.toml
+
 # scanner contract: the checkout lives inside the image, at /src
 COPY . /src
 WORKDIR /src
-
-# Install the JDK version that the checkout requires (minJava in the version catalog).
-RUN MIN_JAVA="$(sed -n 's/^minJava *= *"\([0-9]*\)".*/\1/p' gradle/libs.versions.toml)" \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends "openjdk-${MIN_JAVA:?}-jdk-headless" \
-    && rm -rf /var/lib/apt/lists/*
 
 # Basic assembly and one quick test while the network is up.
 # This should cache dependencies.
