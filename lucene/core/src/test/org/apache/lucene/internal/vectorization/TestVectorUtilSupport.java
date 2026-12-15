@@ -33,7 +33,7 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     4098
   };
 
-  private final int size;
+  protected final int size;
   private final double delta;
 
   public TestVectorUtilSupport(int size) {
@@ -167,6 +167,14 @@ public class TestVectorUtilSupport extends BaseVectorizationTestCase {
     byte[] actual = new byte[expected.length];
     LUCENE_PROVIDER.getVectorUtilSupport().int4Unpack(packed, expected);
     vectorUtilSupport().int4Unpack(packed, actual);
+    assertArrayEquals(expected, actual);
+  }
+
+  public void testExpand8() {
+    int[] actual = random().ints(256).toArray();
+    int[] expected = actual.clone();
+    LUCENE_PROVIDER.getVectorUtilSupport().expand8(expected);
+    vectorUtilSupport().expand8(actual);
     assertArrayEquals(expected, actual);
   }
 

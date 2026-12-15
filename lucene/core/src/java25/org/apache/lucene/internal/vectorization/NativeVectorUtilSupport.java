@@ -63,7 +63,7 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   private final VectorUtilSupport delegateVectorUtilSupport;
   // Null selects the static final production handles, which the JIT can inline. Tests supply
   // instance handles while exercising the same argument conversion, invocation and fallback code.
-  private final NativeFunctions nativeFunctions;
+  private final NativeFunctions testNativeFunctions;
 
   public static final AddressLayout POINTER = ValueLayout.ADDRESS;
 
@@ -78,9 +78,10 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   }
 
   // Visible for tests so Java-backed method handles can exercise dispatch without a native library.
-  NativeVectorUtilSupport(VectorUtilSupport vectorUtilSupport, NativeFunctions nativeFunctions) {
+  NativeVectorUtilSupport(
+      VectorUtilSupport vectorUtilSupport, NativeFunctions testNativeFunctions) {
     this.delegateVectorUtilSupport = vectorUtilSupport;
-    this.nativeFunctions = nativeFunctions;
+    this.testNativeFunctions = testNativeFunctions;
   }
 
   public static boolean isLibraryLoaded() {
@@ -418,7 +419,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public float dotProduct(float[] a, float[] b) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.dotProductFloat : nativeFunctions.dotProductFloat;
+        testNativeFunctions == null
+            ? NativeLibrary.dotProductFloat
+            : testNativeFunctions.dotProductFloat;
     return (mh != null)
         ? invokeFloatMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b), a.length)
         : delegateVectorUtilSupport.dotProduct(a, b);
@@ -427,7 +430,7 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public float cosine(float[] v1, float[] v2) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.cosineFloat : nativeFunctions.cosineFloat;
+        testNativeFunctions == null ? NativeLibrary.cosineFloat : testNativeFunctions.cosineFloat;
     return (mh != null)
         ? invokeFloatMethodHandle(
             mh, MemorySegment.ofArray(v1), MemorySegment.ofArray(v2), v1.length)
@@ -437,9 +440,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public float squareDistance(float[] a, float[] b) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.squareDistanceFloat
-            : nativeFunctions.squareDistanceFloat;
+            : testNativeFunctions.squareDistanceFloat;
     return (mh != null)
         ? invokeFloatMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b), a.length)
         : delegateVectorUtilSupport.squareDistance(a, b);
@@ -448,7 +451,7 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int dotProduct(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.dotProduct : nativeFunctions.dotProduct;
+        testNativeFunctions == null ? NativeLibrary.dotProduct : testNativeFunctions.dotProduct;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.dotProduct(a, b);
@@ -457,7 +460,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4DotProduct(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.int4DotProduct : nativeFunctions.int4DotProduct;
+        testNativeFunctions == null
+            ? NativeLibrary.int4DotProduct
+            : testNativeFunctions.int4DotProduct;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.int4DotProduct(a, b);
@@ -466,9 +471,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4DotProductSinglePacked(byte[] unpacked, byte[] packed) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4DotProductSinglePacked
-            : nativeFunctions.int4DotProductSinglePacked;
+            : testNativeFunctions.int4DotProductSinglePacked;
     return mh != null
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(unpacked), MemorySegment.ofArray(packed))
         : delegateVectorUtilSupport.int4DotProductSinglePacked(unpacked, packed);
@@ -477,9 +482,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4DotProductBothPacked(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4DotProductBothPacked
-            : nativeFunctions.int4DotProductBothPacked;
+            : testNativeFunctions.int4DotProductBothPacked;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.int4DotProductBothPacked(a, b);
@@ -493,7 +498,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int uint8DotProduct(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.uint8DotProduct : nativeFunctions.uint8DotProduct;
+        testNativeFunctions == null
+            ? NativeLibrary.uint8DotProduct
+            : testNativeFunctions.uint8DotProduct;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.uint8DotProduct(a, b);
@@ -501,7 +508,8 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
 
   @Override
   public float cosine(byte[] a, byte[] b) {
-    MethodHandle mh = nativeFunctions == null ? NativeLibrary.cosine : nativeFunctions.cosine;
+    MethodHandle mh =
+        testNativeFunctions == null ? NativeLibrary.cosine : testNativeFunctions.cosine;
     return (mh != null)
         ? invokeFloatMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b), a.length)
         : delegateVectorUtilSupport.cosine(a, b);
@@ -510,7 +518,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int squareDistance(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.squareDistance : nativeFunctions.squareDistance;
+        testNativeFunctions == null
+            ? NativeLibrary.squareDistance
+            : testNativeFunctions.squareDistance;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.squareDistance(a, b);
@@ -519,9 +529,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4SquareDistance(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4SquareDistance
-            : nativeFunctions.int4SquareDistance;
+            : testNativeFunctions.int4SquareDistance;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.int4SquareDistance(a, b);
@@ -530,9 +540,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4SquareDistanceSinglePacked(byte[] unpacked, byte[] packed) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4SquareDistanceSinglePacked
-            : nativeFunctions.int4SquareDistanceSinglePacked;
+            : testNativeFunctions.int4SquareDistanceSinglePacked;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(unpacked), MemorySegment.ofArray(packed))
         : delegateVectorUtilSupport.int4SquareDistanceSinglePacked(unpacked, packed);
@@ -541,9 +551,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int int4SquareDistanceBothPacked(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4SquareDistanceBothPacked
-            : nativeFunctions.int4SquareDistanceBothPacked;
+            : testNativeFunctions.int4SquareDistanceBothPacked;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.int4SquareDistanceBothPacked(a, b);
@@ -552,9 +562,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int uint8SquareDistance(byte[] a, byte[] b) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.uint8SquareDistance
-            : nativeFunctions.uint8SquareDistance;
+            : testNativeFunctions.uint8SquareDistance;
     return (mh != null)
         ? invokeIntMethodHandle(mh, MemorySegment.ofArray(a), MemorySegment.ofArray(b))
         : delegateVectorUtilSupport.uint8SquareDistance(a, b);
@@ -563,9 +573,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public long int4BitDotProduct(byte[] int4Quantized, byte[] binaryQuantized) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4BitDotProduct
-            : nativeFunctions.int4BitDotProduct;
+            : testNativeFunctions.int4BitDotProduct;
     if (mh != null) {
       return invokeLongMethodHandle(
           mh, MemorySegment.ofArray(int4Quantized), MemorySegment.ofArray(binaryQuantized));
@@ -576,9 +586,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public long int4DibitDotProduct(byte[] int4Quantized, byte[] dibitQuantized) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.int4DibitDotProduct
-            : nativeFunctions.int4DibitDotProduct;
+            : testNativeFunctions.int4DibitDotProduct;
     if (mh != null) {
       return invokeLongMethodHandle(
           mh, MemorySegment.ofArray(int4Quantized), MemorySegment.ofArray(dibitQuantized));
@@ -589,7 +599,7 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public int findNextGEQ(int[] buffer, int target, int from, int to) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.findNextGEQ : nativeFunctions.findNextGEQ;
+        testNativeFunctions == null ? NativeLibrary.findNextGEQ : testNativeFunctions.findNextGEQ;
     return invokeOrDelegate(
         mh,
         () -> delegateVectorUtilSupport.findNextGEQ(buffer, target, from, to),
@@ -603,9 +613,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   public float minMaxScalarQuantize(
       float[] vector, byte[] dest, float scale, float alpha, float minQuantile, float maxQuantile) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.minMaxScalarQuantize
-            : nativeFunctions.minMaxScalarQuantize;
+            : testNativeFunctions.minMaxScalarQuantize;
     return invokeOrDelegate(
         mh,
         () ->
@@ -630,9 +640,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
       float minQuantile,
       float maxQuantile) {
     MethodHandle mh =
-        nativeFunctions == null
+        testNativeFunctions == null
             ? NativeLibrary.recalculateScalarQuantizationOffset
-            : nativeFunctions.recalculateScalarQuantizationOffset;
+            : testNativeFunctions.recalculateScalarQuantizationOffset;
     return invokeOrDelegate(
         mh,
         () ->
@@ -652,7 +662,9 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   public int filterByScore(
       int[] docBuffer, double[] scoreBuffer, double minScoreInclusive, int upTo) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.filterByScore : nativeFunctions.filterByScore;
+        testNativeFunctions == null
+            ? NativeLibrary.filterByScore
+            : testNativeFunctions.filterByScore;
     return invokeOrDelegate(
         mh,
         () ->
@@ -667,7 +679,7 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
   @Override
   public float[] l2normalize(float[] v, boolean throwOnZero) {
     MethodHandle mh =
-        nativeFunctions == null ? NativeLibrary.l2normalize : nativeFunctions.l2normalize;
+        testNativeFunctions == null ? NativeLibrary.l2normalize : testNativeFunctions.l2normalize;
     if (mh == null) {
       return delegateVectorUtilSupport.l2normalize(v, throwOnZero);
     }
@@ -703,7 +715,8 @@ final class NativeVectorUtilSupport implements VectorUtilSupport {
 
   @Override
   public void expand8(int[] arr) {
-    MethodHandle mh = nativeFunctions == null ? NativeLibrary.expand8 : nativeFunctions.expand8;
+    MethodHandle mh =
+        testNativeFunctions == null ? NativeLibrary.expand8 : testNativeFunctions.expand8;
     invokeOrDelegate(
         mh,
         () -> {
