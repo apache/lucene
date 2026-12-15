@@ -121,7 +121,9 @@ public interface LeafCollector {
    * arithmetic on it using {@code long}s.
    *
    * <p>Note: The provided {@link FixedBitSet} typically only holds a small subset of query matches.
-   * This method may be called multiple times per segment.
+   * This method may be called multiple times per segment. It is guaranteed that a bit at index i is
+   * only set if {@code i + docIdBase < maxDoc}, but trailing unset bits may correspond to illegal
+   * docIDs.
    *
    * <p>Like {@link #collect(int)}, it is guaranteed that doc IDs get collected in order, ie. doc
    * IDs are collected in order within a bit set, and if called twice, all doc IDs from the second

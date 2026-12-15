@@ -71,8 +71,8 @@ public class TotalHitCountCollector implements Collector {
       }
 
       @Override
-      public void collectRange(int min, int max) throws IOException {
-        totalHits += max - min;
+      public void collectRange(int min, int max) {
+        totalHits += Math.max(0, max - min);
       }
     };
   }
