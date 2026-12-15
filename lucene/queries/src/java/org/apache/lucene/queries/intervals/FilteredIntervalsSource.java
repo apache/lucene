@@ -28,7 +28,10 @@ import org.apache.lucene.search.QueryVisitor;
 public abstract class FilteredIntervalsSource extends IntervalsSource {
 
   public static IntervalsSource maxGaps(IntervalsSource in, int maxGaps) {
-    return Intervals.or(Disjunctions.pullUp(in, s -> new MaxGaps(s, maxGaps)));
+    // Ordered and unordered sources apply the limit while minimizing, so they can group the
+    // alternatives of a disjunction. The filter is kept for sources that cannot do that, and so
+    // that the result still prints as a MaxGaps
+    return Intervals.or(Disjunctions.pullUpThrough(in, maxGaps, s -> new MaxGaps(s, maxGaps)));
   }
 
   private static class MaxGaps extends FilteredIntervalsSource {
@@ -38,6 +41,11 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     MaxGaps(IntervalsSource in, int maxGaps) {
       super("MAXGAPS/" + maxGaps, in);
       this.maxGaps = maxGaps;
+    }
+
+    @Override
+    public Collection<IntervalsSource> pullUpDisjunctions(int parentMaxGaps) {
+      return Disjunctions.pullUpThrough(in, parentMaxGaps, s -> new MaxGaps(s, maxGaps));
     }
 
     @Override
@@ -70,8 +78,8 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
     }
 
     @Override
-    public Collection<IntervalsSource> pullUpDisjunctions() {
-      return Disjunctions.pullUp(in, s -> new MaxWidth(s, maxWidth));
+    public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+      return Disjunctions.pullUpThrough(in, maxGaps, s -> new MaxWidth(s, maxWidth));
     }
   }
 
@@ -136,7 +144,7 @@ public abstract class FilteredIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     return Collections.singletonList(this);
   }
 

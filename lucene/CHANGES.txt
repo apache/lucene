@@ -471,6 +471,11 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
+  alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
+  interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
+  clauses are still grouped. Follow-up to GITHUB#17084. (Mayya Sharipova, Alan Woodward)
+
 * GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
   splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
   two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
