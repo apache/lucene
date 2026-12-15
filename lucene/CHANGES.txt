@@ -473,6 +473,10 @@ Optimizations
 
 * GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
 
+* GITHUB#17087: Store the per-term state of the in-memory postings (last doc ID, freq, position
+  and start offset) in a single array instead of a separate array for each during indexing, so
+  updating a term on every token touches fewer cache lines. (neoremind)
+
 Bug Fixes
 ---------------------
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
