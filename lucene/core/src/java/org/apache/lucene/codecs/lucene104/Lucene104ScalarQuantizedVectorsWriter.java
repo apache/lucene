@@ -40,6 +40,7 @@ import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatFieldVectorsWriter;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorsWriter;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.ByteVectorQuantization;
 import org.apache.lucene.codecs.lucene95.OrdToDocDISIReaderConfiguration;
 import org.apache.lucene.document.column.VectorValuesCursor;
 import org.apache.lucene.index.ByteVectorValues;
@@ -91,7 +92,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   private final Lucene104ScalarQuantizedVectorScorer vectorScorer;
   private final int numMergeWorkers;
   private final TaskExecutor mergeExec;
-  private final boolean quantizeByteVectors;
+  private final ByteVectorQuantization byteVectorQuantization;
   private boolean finished;
 
   /** Creates a writer that quantizes merged vectors on the merging thread. */
@@ -101,7 +102,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       FlatVectorsWriter rawVectorDelegate,
       Lucene104ScalarQuantizedVectorScorer vectorsScorer)
       throws IOException {
-    this(state, encoding, rawVectorDelegate, vectorsScorer, 1, null, false);
+    this(state, encoding, rawVectorDelegate, vectorsScorer, 1, null, ByteVectorQuantization.RAW);
   }
 
   /**
@@ -112,7 +113,8 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
    *     the merging thread
    * @param mergeExec the executor for those tasks, or null to use the merge's {@link
    *     MergeState#intraMergeTaskExecutor}
-   * @param quantizeByteVectors whether byte fields get quantized vectors too
+   * @param byteVectorQuantization whether byte fields get quantized vectors too, and whether merges
+   *     build their graphs from them
    */
   Lucene104ScalarQuantizedVectorsWriter(
       SegmentWriteState state,
@@ -121,10 +123,10 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       Lucene104ScalarQuantizedVectorScorer vectorsScorer,
       int numMergeWorkers,
       TaskExecutor mergeExec,
-      boolean quantizeByteVectors)
+      ByteVectorQuantization byteVectorQuantization)
       throws IOException {
     super(vectorsScorer);
-    this.quantizeByteVectors = quantizeByteVectors;
+    this.byteVectorQuantization = byteVectorQuantization;
     this.numMergeWorkers = numMergeWorkers;
     this.mergeExec = mergeExec;
     this.vectorScorer = vectorsScorer;
@@ -378,14 +380,12 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       segmentWriteState.infoStream.message(
           QUANTIZED_VECTOR_COMPONENT, "Vectors' count:" + vectorCount);
     }
-    // Only asymmetric encodings have query-side records, and both FLOAT16 and FLOAT32 fields
-    // score graphs with them.
-    // Byte fields build the merged graph from their raw bytes, as the flush does: an int8 dot
-    // product is exact and cheap enough, and linking nodes by 1-bit distances weakens the graph.
-    // So only floating-point fields prepare the quantized merge scorer.
+    // Only asymmetric encodings have query-side records. Floating-point fields always build the
+    // merged graph from the quantized vectors; byte fields only with QUANTIZED_MERGE_GRAPH, and
+    // otherwise from their raw bytes, as the flush does.
     boolean prepareQueryData =
         encoding.isAsymmetric()
-            && fieldInfo.getVectorEncoding().isFloatingPoint()
+            && buildsMergeGraphFromQuantized(fieldInfo.getVectorEncoding())
             && needsMergeScorer.test(vectorCount);
     long vectorDataOffset = vectorData.alignFilePointer(Float.BYTES);
     DocsWithFieldSet docsWithField = new DocsWithFieldSet();
@@ -1384,7 +1384,16 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
    * quantized vectors; byte fields only if the format opted in.
    */
   private boolean quantizes(VectorEncoding encoding) {
-    return encoding.isFloatingPoint() || (quantizeByteVectors && encoding == VectorEncoding.BYTE);
+    return encoding.isFloatingPoint()
+        || (byteVectorQuantization != ByteVectorQuantization.RAW
+            && encoding == VectorEncoding.BYTE);
+  }
+
+  /** Whether merges of fields of this encoding build the graph from the quantized vectors. */
+  private boolean buildsMergeGraphFromQuantized(VectorEncoding encoding) {
+    return encoding.isFloatingPoint()
+        || (byteVectorQuantization == ByteVectorQuantization.QUANTIZED_MERGE_GRAPH
+            && encoding == VectorEncoding.BYTE);
   }
 
   /**

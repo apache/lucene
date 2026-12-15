@@ -20,8 +20,10 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.lucene.codecs.Codec;
 import org.apache.lucene.codecs.KnnVectorsReader;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.ByteVectorQuantization;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.KnnByteVectorField;
@@ -41,6 +43,9 @@ import org.apache.lucene.search.RescoreTopNQuery;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
+import org.apache.lucene.store.IOContext;
+import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.VectorUtil;
@@ -55,7 +60,7 @@ public class TestLucene104ByteVectorQuantization extends LuceneTestCase {
 
   private static final String FIELD = "v";
 
-  private static Codec codec(boolean quantizeByteVectors) {
+  private static Codec codec(ByteVectorQuantization byteVectorQuantization) {
     return TestUtil.alwaysKnnVectorsFormat(
         new Lucene104HnswScalarQuantizedVectorsFormat(
             ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE,
@@ -64,7 +69,7 @@ public class TestLucene104ByteVectorQuantization extends LuceneTestCase {
             1,
             null,
             Lucene99HnswVectorsFormat.HNSW_GRAPH_THRESHOLD,
-            quantizeByteVectors));
+            byteVectorQuantization));
   }
 
   private static byte[] randomByteVector(int dim) {
@@ -76,11 +81,48 @@ public class TestLucene104ByteVectorQuantization extends LuceneTestCase {
   }
 
   public void testByteFieldIsQuantizedAndRescoresFromRawBytes() throws IOException {
+    // merges build the graph from the raw bytes, so they write no query-side records
+    assertEquals(0, indexMergeAndSearch(ByteVectorQuantization.QUANTIZED));
+  }
+
+  public void testMergeBuildsGraphFromQuantizedVectorsWhenOptedIn() throws IOException {
+    // the quantized merge scorer needs query-side records, which merges write to a temp file
+    assertTrue(indexMergeAndSearch(ByteVectorQuantization.QUANTIZED_MERGE_GRAPH) > 0);
+  }
+
+  public void testMergeGraphFromQuantizedVectorsNeedsAsymmetricEncoding() {
+    expectThrows(
+        IllegalArgumentException.class,
+        () ->
+            new Lucene104ScalarQuantizedVectorsFormat(
+                ScalarEncoding.UNSIGNED_BYTE, ByteVectorQuantization.QUANTIZED_MERGE_GRAPH));
+  }
+
+  /**
+   * Indexes byte vectors in several segments, merges them into one, checks the codes, the raw bytes
+   * and the recall of graph search plus rescoring, and returns how many temp files of query-side
+   * records the merges created.
+   */
+  private int indexMergeAndSearch(ByteVectorQuantization byteVectorQuantization)
+      throws IOException {
     final int dim = 64;
     final int numDocs = 1000 + random().nextInt(500);
     final byte[][] docs = new byte[numDocs][];
-    try (Directory dir = newDirectory()) {
-      IndexWriterConfig iwc = new IndexWriterConfig().setCodec(codec(true));
+    final AtomicInteger queryRecordFiles = new AtomicInteger();
+    try (Directory dir =
+        new FilterDirectory(newDirectory()) {
+          @Override
+          public IndexOutput createTempOutput(String prefix, String suffix, IOContext context)
+              throws IOException {
+            if (suffix.equals("queries")) {
+              queryRecordFiles.incrementAndGet();
+            }
+            return super.createTempOutput(prefix, suffix, context);
+          }
+        }) {
+      // flush every 200 docs, so that forceMerge merges several segments
+      IndexWriterConfig iwc =
+          new IndexWriterConfig().setCodec(codec(byteVectorQuantization)).setMaxBufferedDocs(200);
       try (IndexWriter w = new IndexWriter(dir, iwc)) {
         for (int i = 0; i < numDocs; i++) {
           docs[i] = randomByteVector(dim);
@@ -90,9 +132,6 @@ public class TestLucene104ByteVectorQuantization extends LuceneTestCase {
                   FIELD, docs[i], VectorSimilarityFunction.MAXIMUM_INNER_PRODUCT));
           doc.add(new StoredField("id", i));
           w.addDocument(doc);
-          if (random().nextInt(300) == 0) {
-            w.commit();
-          }
         }
         w.forceMerge(1);
       }
@@ -139,13 +178,14 @@ public class TestLucene104ByteVectorQuantization extends LuceneTestCase {
         assertTrue("recall@10 was " + recall, recall > 0.8);
       }
     }
+    return queryRecordFiles.get();
   }
 
   /** Without the opt-in, byte fields stay raw only, as before. */
   public void testByteFieldIsNotQuantizedByDefault() throws IOException {
     final int dim = 16;
     try (Directory dir = newDirectory()) {
-      IndexWriterConfig iwc = new IndexWriterConfig().setCodec(codec(false));
+      IndexWriterConfig iwc = new IndexWriterConfig().setCodec(codec(ByteVectorQuantization.RAW));
       try (IndexWriter w = new IndexWriter(dir, iwc)) {
         for (int i = 0; i < 10; i++) {
           Document doc = new Document();

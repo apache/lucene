@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import org.apache.lucene.codecs.KnnVectorsFormat;
 import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.KnnVectorsWriter;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.ByteVectorQuantization;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsReader;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsWriter;
@@ -167,16 +168,23 @@ public class Lucene104HnswScalarQuantizedVectorsFormat extends KnnVectorsFormat 
       int numMergeWorkers,
       ExecutorService mergeExec,
       int tinySegmentsThreshold) {
-    this(encoding, maxConn, beamWidth, numMergeWorkers, mergeExec, tinySegmentsThreshold, false);
+    this(
+        encoding,
+        maxConn,
+        beamWidth,
+        numMergeWorkers,
+        mergeExec,
+        tinySegmentsThreshold,
+        ByteVectorQuantization.RAW);
   }
 
   /**
    * Constructs a format using the given graph construction parameters and scalar quantization.
    *
-   * @param quantizeByteVectors if true, byte fields get quantized vectors too, computed from their
-   *     bytes widened to float as is. Graph searches then score the quantized vectors, and the raw
-   *     bytes stay on disk for rescoring. Graphs are still built from the raw bytes. If false, byte
-   *     fields are stored raw only, as before.
+   * @param byteVectorQuantization whether byte fields get quantized vectors too, and whether merges
+   *     build their graphs from them, see {@link ByteVectorQuantization}
+   * @throws IllegalArgumentException if {@code byteVectorQuantization} is {@link
+   *     ByteVectorQuantization#QUANTIZED_MERGE_GRAPH} and {@code encoding} is not asymmetric
    * @see #Lucene104HnswScalarQuantizedVectorsFormat(ScalarEncoding, int, int, int, ExecutorService,
    *     int)
    */
@@ -187,7 +195,7 @@ public class Lucene104HnswScalarQuantizedVectorsFormat extends KnnVectorsFormat 
       int numMergeWorkers,
       ExecutorService mergeExec,
       int tinySegmentsThreshold,
-      boolean quantizeByteVectors) {
+      ByteVectorQuantization byteVectorQuantization) {
     super(NAME);
     if (maxConn < 2 || maxConn > MAXIMUM_MAX_CONN) {
       throw new IllegalArgumentException(
@@ -219,7 +227,7 @@ public class Lucene104HnswScalarQuantizedVectorsFormat extends KnnVectorsFormat 
     // the merge workers quantize the merged vectors as well as building the graph
     flatVectorsFormat =
         new Lucene104ScalarQuantizedVectorsFormat(
-            encoding, numMergeWorkers, this.mergeExec, quantizeByteVectors);
+            encoding, numMergeWorkers, this.mergeExec, byteVectorQuantization);
   }
 
   @Override

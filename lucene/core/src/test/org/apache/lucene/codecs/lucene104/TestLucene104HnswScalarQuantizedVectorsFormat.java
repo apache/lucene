@@ -22,6 +22,7 @@ import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.oneOf;
 
+import com.carrotsearch.randomizedtesting.generators.RandomPicks;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Locale;
@@ -41,6 +42,7 @@ import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.hnsw.FlatVectorsWriter;
 import org.apache.lucene.codecs.hnsw.FlatVectorsWriter.MergeScorerData;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.ByteVectorQuantization;
 import org.apache.lucene.codecs.lucene99.Lucene99FlatVectorsFormat;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat;
 import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsReader;
@@ -105,8 +107,16 @@ public class TestLucene104HnswScalarQuantizedVectorsFormat extends BaseKnnVector
       mergeExec =
           Executors.newFixedThreadPool(numMergeWorkers, new NamedThreadFactory("merge-workers"));
     }
-    // byte fields get quantized vectors only if the format opts in
-    boolean quantizeByteVectors = random().nextBoolean();
+    // byte fields get quantized vectors only if the format opts in, and merges build their graphs
+    // from them only with an asymmetric encoding
+    ByteVectorQuantization byteVectorQuantization =
+        RandomPicks.randomFrom(
+            random(),
+            encoding.isAsymmetric()
+                ? ByteVectorQuantization.values()
+                : new ByteVectorQuantization[] {
+                  ByteVectorQuantization.RAW, ByteVectorQuantization.QUANTIZED
+                });
     format =
         new Lucene104HnswScalarQuantizedVectorsFormat(
             encoding,
@@ -115,7 +125,7 @@ public class TestLucene104HnswScalarQuantizedVectorsFormat extends BaseKnnVector
             numMergeWorkers,
             mergeExec,
             Lucene99HnswVectorsFormat.HNSW_GRAPH_THRESHOLD,
-            quantizeByteVectors);
+            byteVectorQuantization);
     super.setUp();
   }
 
