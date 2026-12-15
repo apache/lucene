@@ -41,7 +41,8 @@ Optimizations
 
 Bug Fixes
 ---------------------
-(No changes)
+* GITHUB#17167: OffHeapScalarQuantizedVectorValues#getCorrectiveTerms no longer leaves the terms of
+  another ordinal in the cache of the last vector read. (Ankur Goel)
 
 Other
 ---------------------
