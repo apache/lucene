@@ -303,9 +303,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     // delete some docs without merging
     writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     writer.deleteDocuments(new Term("content", "aaa"));
     writer.close();
 
@@ -377,9 +375,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -424,9 +420,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -805,9 +799,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -1112,8 +1104,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter firstWriter =
         new IndexWriter(
             mockDirectory,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -1203,8 +1194,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter firstWriter =
         new IndexWriter(
             mockDirectory,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));

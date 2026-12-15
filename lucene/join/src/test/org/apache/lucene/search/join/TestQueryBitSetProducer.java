@@ -36,7 +36,7 @@ public class TestQueryBitSetProducer extends LuceneTestCase {
 
   public void testSimple() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.addDocument(new Document());
     DirectoryReader reader = w.getReader();
@@ -56,7 +56,7 @@ public class TestQueryBitSetProducer extends LuceneTestCase {
 
   public void testReaderNotSuitedForCaching() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.addDocument(new Document());
     DirectoryReader reader = new DummyDirectoryReader(w.getReader());

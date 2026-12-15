@@ -360,8 +360,7 @@ public class TestDrillSideways extends FacetTestCase {
 
   public void testSidewaysLeafCollectorsAreFinishedOncePerPartition() throws Exception {
     try (Directory dir = newDirectory();
-        IndexWriter w =
-            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE))) {
+        IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE))) {
       // segments with hits and near-misses, without any match of the dims, and without any match
       // of the base query: there is nothing to score in the latter two
       for (int segment = 0; segment < 3; segment++) {

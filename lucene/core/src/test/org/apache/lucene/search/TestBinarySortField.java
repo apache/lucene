@@ -418,10 +418,10 @@ public class TestBinarySortField extends LuceneTestCase {
   /** Two binary doc-values fields in the same segment, used together as a two-level index sort. */
   public void testMultipleBinaryFields() throws Exception {
     try (Directory dir = newDirectory()) {
-      IndexWriterConfig iwc = newIndexWriterConfig();
+      IndexWriterConfig iwc =
+          newIndexWriterConfig(NoMergePolicy.INSTANCE); // keep the flush-sorted segments separate
       iwc.setIndexSort(new Sort(new BinarySortField("a", false), new BinarySortField("b", false)));
       iwc.setMaxBufferedDocs(25);
-      iwc.setMergePolicy(NoMergePolicy.INSTANCE); // keep the flush-sorted segments separate
       int numDocs = 300;
       try (IndexWriter w = new IndexWriter(dir, iwc)) {
         for (int i = 0; i < numDocs; i++) {
@@ -792,8 +792,7 @@ public class TestBinarySortField extends LuceneTestCase {
     try (Directory dir = newDirectory()) {
       int numDocs = atLeast(100);
       // keep segments separate so the merge-path check below sees more than one leaf
-      try (IndexWriter w =
-          new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE))) {
+      try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE))) {
         for (int i = 0; i < numDocs; i++) {
           Document doc = new Document();
           byte[] b = new byte[TestUtil.nextInt(random(), 1, 8)];

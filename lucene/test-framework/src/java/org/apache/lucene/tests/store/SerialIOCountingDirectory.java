@@ -35,15 +35,19 @@ import org.apache.lucene.util.CloseableThreadLocal;
  */
 public class SerialIOCountingDirectory extends FilterDirectory {
 
+  private static final class PerThreadData {
+    boolean pendingFetch = false;
+  }
+
   private static final long PAGE_SHIFT = 12; // 4096 bytes per page
   // Assumed number of pages that are read ahead
   private static final int PAGE_READAHEAD = 4;
   private final LongAdder counter = new LongAdder();
-  private final CloseableThreadLocal<Boolean> pendingFetch =
+  private final CloseableThreadLocal<PerThreadData> perThreadData =
       new CloseableThreadLocal<>() {
         @Override
-        protected Boolean initialValue() {
-          return Boolean.FALSE;
+        protected PerThreadData initialValue() {
+          return new PerThreadData();
         }
       };
 
@@ -54,7 +58,7 @@ public class SerialIOCountingDirectory extends FilterDirectory {
 
   @Override
   public void close() throws IOException {
-    pendingFetch.close();
+    perThreadData.close();
     super.close();
   }
 
@@ -122,7 +126,8 @@ public class SerialIOCountingDirectory extends FilterDirectory {
         }
         currentPage = page;
       }
-      pendingFetch.set(false);
+      final var data = perThreadData.get();
+      data.pendingFetch = false;
     }
 
     @Override
@@ -138,15 +143,16 @@ public class SerialIOCountingDirectory extends FilterDirectory {
         readAheadUpto = currentPage + PAGE_READAHEAD;
       }
 
+      final var data = perThreadData.get();
       if (firstPage >= currentPage && lastPage <= readAheadUpto) {
         // seeking within the current (or next page if ReadAdvice.NORMAL) doesn't increment the
         // counter
-      } else if (pendingFetch.get() == false) {
+      } else if (data.pendingFetch == false) {
         // If multiple prefetch calls are performed without a readXXX() call in-between, count a
         // single increment as these I/O requests can be performed in parallel.
         counter.increment();
         pendingPages.clear();
-        pendingFetch.set(true);
+        data.pendingFetch = true;
       }
 
       for (long page = firstPage; page <= lastPage; ++page) {

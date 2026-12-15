@@ -69,7 +69,6 @@ tasks.register("assembleSourceTgz", QuietExec, {
   ]
 })
 
-
 //
 // Prepare the "binary" distribution artifact.
 //
@@ -113,9 +112,9 @@ dependencies {
   // all Lucene modules. We only include the demos and Luke. Everything else has to be downloaded
   // manually or via maven POMs.
   for (def module : [
-        project(":lucene:luke"),
-        project(":lucene:demo")
-      ]) {
+    project(":lucene:luke"),
+    project(":lucene:demo")
+  ]) {
     jarsThirdParty(module, {
       transitive = true
     })
@@ -203,7 +202,6 @@ assembleBinaryTgz.configure(distributionBinaryContent)
 assembleBinaryTgz.configure(distributionOtherContent)
 assembleBinaryDirForTests.configure(distributionBinaryContent)
 
-
 // Configure release artifact signing.
 tasks.register("signReleaseArchives", Sign, {
   dependsOn tasks.assembleBinaryTgz
@@ -270,7 +268,7 @@ tasks.register("assembleRelease", Sync, {
 
   // Conditionally, attach signatures of all the release archives.
   Provider<Boolean> signOption = rootProject.buildOptions.getOption(ConfigureMavenPublishingPlugin.OPT_SIGN)
-      .asBooleanProvider()
+    .asBooleanProvider()
   if (signOption.get()) {
     from tasks.signReleaseArchives
   }

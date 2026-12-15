@@ -93,10 +93,9 @@ public class TestSoftDeletesDirectoryReaderWrapper extends LuceneTestCase {
 
   public void testReuseUnchangedLeafReader() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig indexWriterConfig = newIndexWriterConfig();
+    IndexWriterConfig indexWriterConfig = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     String softDeletesField = "soft_delete";
     indexWriterConfig.setSoftDeletesField(softDeletesField);
-    indexWriterConfig.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, indexWriterConfig);
 
     Document doc = new Document();
@@ -206,10 +205,9 @@ public class TestSoftDeletesDirectoryReaderWrapper extends LuceneTestCase {
 
   public void testReaderCacheKey() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig indexWriterConfig = newIndexWriterConfig();
+    IndexWriterConfig indexWriterConfig = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     String softDeletesField = "soft_delete";
     indexWriterConfig.setSoftDeletesField(softDeletesField);
-    indexWriterConfig.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, indexWriterConfig);
 
     Document doc = new Document();

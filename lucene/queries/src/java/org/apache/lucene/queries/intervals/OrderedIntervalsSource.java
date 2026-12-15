@@ -57,7 +57,11 @@ class OrderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
   }
 
   private OrderedIntervalsSource(List<IntervalsSource> sources) {
-    super(sources);
+    this(sources, Integer.MAX_VALUE);
+  }
+
+  private OrderedIntervalsSource(List<IntervalsSource> sources, int maxGaps) {
+    super(sources, maxGaps);
   }
 
   @Override
@@ -80,19 +84,23 @@ class OrderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return Disjunctions.pullUp(subSources, OrderedIntervalsSource::new);
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    int limit = Math.min(maxGaps, this.maxGaps);
+    return Disjunctions.pullUp(
+        subSources,
+        maxGaps != Disjunctions.UNLIMITED_GAPS,
+        s -> new OrderedIntervalsSource(s, limit));
   }
 
   @Override
   public int hashCode() {
-    return Objects.hashCode(subSources);
+    return Objects.hash(subSources, maxGaps);
   }
 
   @Override
   public boolean equals(Object other) {
     if (other instanceof OrderedIntervalsSource s) {
-      return Objects.equals(subSources, s.subSources);
+      return maxGaps == s.maxGaps && Objects.equals(subSources, s.subSources);
     }
     return false;
   }
@@ -125,65 +133,85 @@ class OrderedIntervalsSource extends MinimizingConjunctionIntervalsSource {
       return end;
     }
 
+    // Each pass through the outer loop is a 'round': the candidates that share the same last
+    // sub-interval, from widest to narrowest. The narrowest candidate that onMatch accepts is
+    // returned, so a candidate that is rejected cannot hide a wider one that is not.
     @Override
     public int nextInterval() throws IOException {
       start = end = slop = IntervalIterator.NO_MORE_INTERVALS;
       int lastStart = Integer.MAX_VALUE;
-      boolean minimizing = false;
       final var subIterators = this.subIterators;
       int currentIndex = i;
+      rounds:
       while (true) {
         int prevEnd = subIterators.get(currentIndex - 1).end();
         while (true) {
           if (prevEnd >= lastStart) {
-            i = currentIndex;
-            return start;
+            if (finished(lastStart)) {
+              i = currentIndex;
+              return start;
+            }
+            lastStart = Integer.MAX_VALUE;
+            continue rounds;
           }
           if (currentIndex == subIterators.size()) {
             break;
           }
           final IntervalIterator current = subIterators.get(currentIndex);
-          if (minimizing && (current.start() > prevEnd)) {
+          // once a candidate has been looked at, lastStart is the start of its last sub-interval,
+          // and a sub-interval that is already past the previous one is kept rather than advanced
+          if (lastStart != Integer.MAX_VALUE && current.start() > prevEnd) {
             break;
           }
           int currentStart;
           do {
             if (current.end() >= lastStart
                 || (currentStart = current.nextInterval()) == IntervalIterator.NO_MORE_INTERVALS) {
-              i = currentIndex;
-              return start;
+              if (finished(lastStart)) {
+                i = currentIndex;
+                return start;
+              }
+              lastStart = Integer.MAX_VALUE;
+              continue rounds;
             }
           } while (currentStart <= prevEnd);
           currentIndex++;
           prevEnd = current.end();
         }
         var first = subIterators.get(0);
-        final int start = first.start();
-        this.start = start;
-        if (start == NO_MORE_INTERVALS) {
+        final int candidateStart = first.start();
+        if (candidateStart == NO_MORE_INTERVALS) {
+          start = candidateStart;
           i = currentIndex;
           return end = NO_MORE_INTERVALS;
         }
         var last = subIterators.getLast();
 
-        final int end = last.end();
-        this.end = end;
-        int slop = end - start + 1;
+        final int candidateEnd = last.end();
+        int candidateSlop = candidateEnd - candidateStart + 1;
         // use indexed loop since this is always a random access capable list to avoid allocations
         // in a hot nested loop
         for (int j = 0, n = subIterators.size(); j < n; j++) {
-          slop -= subIterators.get(j).width();
+          candidateSlop -= subIterators.get(j).width();
         }
-        this.slop = slop;
-        onMatch.onMatch();
+        if (onMatch.onMatch(candidateSlop)) {
+          start = candidateStart;
+          end = candidateEnd;
+          slop = candidateSlop;
+        }
         currentIndex = 1;
         if (first.nextInterval() == IntervalIterator.NO_MORE_INTERVALS) {
           i = currentIndex;
           return start;
         }
         lastStart = last.start();
-        minimizing = true;
       }
+    }
+
+    // A round that has accepted a candidate is over, as is one that has found nothing and cannot
+    // find anything more. Otherwise every candidate was rejected, so carry on to the next round
+    private boolean finished(int lastStart) {
+      return start != NO_MORE_INTERVALS || lastStart == Integer.MAX_VALUE;
     }
 
     @Override

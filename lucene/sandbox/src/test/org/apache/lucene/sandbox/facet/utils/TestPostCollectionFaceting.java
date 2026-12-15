@@ -447,8 +447,7 @@ public class TestPostCollectionFaceting extends LuceneTestCase {
 
   private List<LeafReaderContext> createLeafContexts(int count) throws IOException {
     Directory dir = newDirectory();
-    IndexWriter writer =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
 
     for (int i = 0; i < count; i++) {
       writer.addDocument(new Document());
