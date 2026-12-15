@@ -60,7 +60,7 @@ public class TestSegmentCacheables extends LuceneTestCase {
     SegmentCacheable dv12_dv1_dv3 = ctx -> isCacheable(ctx, dv12, dv1_dv3);
 
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     IndexWriter w = new IndexWriter(dir, iwc);
     Document doc = new Document();
     doc.add(new NumericDocValuesField("field3", 1));

@@ -17,21 +17,41 @@
 package org.apache.lucene.codecs.lucene90;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.LongFunction;
 import org.apache.lucene.codecs.Codec;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field;
 import org.apache.lucene.document.NumericDocValuesField;
+import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.document.SortedNumericDocValuesField;
+import org.apache.lucene.document.SortedSetDocValuesField;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.DocValues;
 import org.apache.lucene.index.DocValuesSkipper;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.NumericDocValues;
+import org.apache.lucene.index.SortedDocValues;
+import org.apache.lucene.index.SortedNumericDocValues;
+import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.SortedNumericSortField;
+import org.apache.lucene.search.SortedSetSortField;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.BaseDocValuesFormatTestCase;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.FixedBitSet;
 
 /** Tests Lucene90DocValuesFormat with custom skipper interval size */
 public class TestLucene90DocValuesFormatVariableSkipInterval extends BaseDocValuesFormatTestCase {
@@ -115,6 +135,198 @@ public class TestLucene90DocValuesFormatVariableSkipInterval extends BaseDocValu
           }
         }
         assertEquals(DocIdSetIterator.NO_MORE_DOCS, skipper.minDocID(0));
+      }
+    }
+  }
+
+  public void testNumericValuesFromSkipper() throws IOException {
+    doTestValuesFromSkipper(
+        new SortField("dv", SortField.Type.LONG),
+        v -> NumericDocValuesField.indexedField("dv", v),
+        leaf -> {
+          NumericDocValues values = leaf.getNumericDocValues("dv");
+          assertEquals("SkipperNumericDocValues", values.getClass().getSimpleName());
+          return DocValues.singleton(values);
+        });
+  }
+
+  public void testSortedNumericValuesFromSkipper() throws IOException {
+    doTestValuesFromSkipper(
+        new SortedNumericSortField("dv", SortField.Type.LONG),
+        v -> SortedNumericDocValuesField.indexedField("dv", v),
+        leaf -> leaf.getSortedNumericDocValues("dv"));
+  }
+
+  public void testSortedValuesFromSkipper() throws IOException {
+    doTestValuesFromSkipper(
+        new SortField("dv", SortField.Type.STRING),
+        v -> SortedDocValuesField.indexedField("dv", toBytes(v)),
+        leaf -> ordsAsValues(DocValues.singleton(leaf.getSortedDocValues("dv"))));
+  }
+
+  public void testSortedSetValuesFromSkipper() throws IOException {
+    doTestValuesFromSkipper(
+        new SortedSetSortField("dv", false),
+        v -> SortedSetDocValuesField.indexedField("dv", toBytes(v)),
+        leaf -> ordsAsValues(leaf.getSortedSetDocValues("dv")));
+  }
+
+  private static BytesRef toBytes(long v) {
+    return new BytesRef(String.format(Locale.ROOT, "%05d", v));
+  }
+
+  /** Exposes ordinals as values, which match the indexed values since they are dense from 0. */
+  private static SortedNumericDocValues ordsAsValues(SortedSetDocValues sortedSet)
+      throws IOException {
+    SortedDocValues sorted = DocValues.unwrapSingleton(sortedSet);
+    assertNotNull(sorted);
+    return DocValues.singleton(
+        new NumericDocValues() {
+          @Override
+          public long longValue() throws IOException {
+            return sorted.ordValue();
+          }
+
+          @Override
+          public boolean advanceExact(int target) throws IOException {
+            return sorted.advanceExact(target);
+          }
+
+          @Override
+          public int docID() {
+            return sorted.docID();
+          }
+
+          @Override
+          public int nextDoc() throws IOException {
+            return sorted.nextDoc();
+          }
+
+          @Override
+          public int advance(int target) throws IOException {
+            return sorted.advance(target);
+          }
+
+          @Override
+          public long cost() {
+            return sorted.cost();
+          }
+
+          @Override
+          public void rangeIntoBitSet(
+              int fromDoc, int toDoc, long minValue, long maxValue, FixedBitSet bitSet, int offset)
+              throws IOException {
+            sorted.ordinalRangeIntoBitSet(fromDoc, toDoc, minValue, maxValue, bitSet, offset);
+          }
+        });
+  }
+
+  private interface ValuesSupplier {
+    SortedNumericDocValues get(LeafReader leaf) throws IOException;
+  }
+
+  /**
+   * Indexes runs of equal values that are longer than the skip index interval, in index sort order
+   * so that every skip index interval holds a single value.
+   */
+  private void doTestValuesFromSkipper(
+      SortField sortField, LongFunction<Field> fieldFactory, ValuesSupplier valuesSupplier)
+      throws IOException {
+    final IndexWriterConfig config = new IndexWriterConfig().setCodec(getCodec());
+    config.setIndexSort(new Sort(sortField));
+    try (Directory directory = newDirectory();
+        IndexWriter writer = new IndexWriter(directory, config)) {
+      final int numValues = random().nextInt(2, 20);
+      final List<Long> docValues = new ArrayList<>();
+      for (int i = 0; i < numValues; i++) {
+        final int runLength = random().nextInt(16, 200);
+        for (int j = 0; j < runLength; j++) {
+          docValues.add((long) i);
+        }
+      }
+      Collections.shuffle(docValues, random());
+      for (long v : docValues) {
+        final Document doc = new Document();
+        doc.add(fieldFactory.apply(v));
+        writer.addDocument(doc);
+        if (random().nextInt(100) == 0) {
+          writer.commit();
+        }
+      }
+      writer.forceMerge(1);
+      Collections.sort(docValues);
+      final int maxDoc = docValues.size();
+      try (IndexReader reader = DirectoryReader.open(writer)) {
+        final LeafReader leaf = getOnlyLeafReader(reader);
+
+        // sequential iteration
+        SortedNumericDocValues values = valuesSupplier.get(leaf);
+        for (int doc = 0; doc < maxDoc; doc++) {
+          assertEquals(doc, values.nextDoc());
+          assertEquals(1, values.docValueCount());
+          assertEquals(docValues.get(doc).longValue(), values.nextValue());
+        }
+        assertEquals(DocIdSetIterator.NO_MORE_DOCS, values.nextDoc());
+
+        // random forward jumps
+        values = valuesSupplier.get(leaf);
+        for (int doc = random().nextInt(50); doc < maxDoc; doc += 1 + random().nextInt(100)) {
+          assertTrue(values.advanceExact(doc));
+          assertEquals(docValues.get(doc).longValue(), values.nextValue());
+        }
+
+        // bulk retrieval
+        NumericDocValues singleton = DocValues.unwrapSingleton(valuesSupplier.get(leaf));
+        assertNotNull(singleton);
+        final int[] docs = new int[maxDoc];
+        final boolean contiguous = random().nextBoolean();
+        int size = 0;
+        for (int doc = 0; doc < maxDoc; doc++) {
+          if (contiguous || random().nextBoolean()) {
+            docs[size++] = doc;
+          }
+        }
+        final long[] bulk = new long[size];
+        singleton.longValues(size, docs, bulk, -1);
+        for (int i = 0; i < size; i++) {
+          assertEquals(docValues.get(docs[i]).longValue(), bulk[i]);
+        }
+
+        // range evaluation
+        singleton = DocValues.unwrapSingleton(valuesSupplier.get(leaf));
+        final long min = random().nextInt(numValues);
+        final long max = min + random().nextInt(numValues);
+        final int from = random().nextInt(maxDoc);
+        final int to = from + random().nextInt(maxDoc - from + 1);
+        final FixedBitSet bitSet = new FixedBitSet(maxDoc);
+        singleton.rangeIntoBitSet(from, to, min, max, bitSet, 0);
+        for (int doc = 0; doc < maxDoc; doc++) {
+          final long v = docValues.get(doc);
+          assertEquals(
+              "doc=" + doc, doc >= from && doc < to && v >= min && v <= max, bitSet.get(doc));
+        }
+      }
+    }
+  }
+
+  public void testValuesNotFromSkipperWhenIntervalHoldsMultipleValues() throws IOException {
+    final IndexWriterConfig config = new IndexWriterConfig().setCodec(getCodec());
+    try (Directory directory = newDirectory();
+        IndexWriter writer = new IndexWriter(directory, config)) {
+      final int numDocs = atLeast(100);
+      for (int i = 0; i < numDocs; i++) {
+        final Document doc = new Document();
+        doc.add(NumericDocValuesField.indexedField("dv", i));
+        writer.addDocument(doc);
+      }
+      writer.forceMerge(1);
+      try (IndexReader reader = DirectoryReader.open(writer)) {
+        final NumericDocValues values = getOnlyLeafReader(reader).getNumericDocValues("dv");
+        assertNotEquals("SkipperNumericDocValues", values.getClass().getSimpleName());
+        for (int i = 0; i < numDocs; i++) {
+          assertEquals(i, values.nextDoc());
+          assertEquals(i, values.longValue());
+        }
       }
     }
   }

@@ -19,12 +19,22 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#16660: Skip decompression of sub-blocks containing only unrequested stored fields.
+  Applies to LZ4 and Deflate with preset dictionaries. (Zhou Hui)
+
 * GITHUB#16564: Speed up automaton intersection for PrefixQuery, TermRangeQuery and custom binary
   automata by directly enumerating terms below accepting states with full-alphabet self-loops.
   (Zhou Hui)
 
 * GITHUB#16806: HNSW searches track the visited nodes of a large graph in a hash set instead of a
   bit set sized to the graph, which makes merges into large segments faster. (Ankur Goel)
+
+* GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
+  and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
+  merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
+  it is the same for any number of workers. With more than one merge worker, merges read the vectors
+  of the merged segments through KnnVectorValues#copy(), so readers that wrap vector values must
+  support it. (Ankur Goel)
 
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
@@ -41,8 +51,14 @@ Other
 
 API Changes
 ---------------------
+* GITHUB#17056: Throw exception on LRUQueryCache maxSize <= 0, use IndexSearcher#setQueryCache(null) to
+  disable caching. (Sagar Upadhyaya)
+
 * GITHUB#17111: Remove the deprecated IndexSearcher#search(Query, Collector) overload in favor of
   IndexSearcher#search(Query, CollectorManager). (Michael Sokolov)
+
+* GITHUB#17054: HNSW vector formats now reject maxConn=1, since merging an HNSW graph with
+  maxConn=1 after deletions never terminates. (Jianliang Qi)
 
 * GITHUB#16997: Monitor's QueryTree subclasses now implement collectTerms(TermCollector), and
   collectTerms(BiConsumer) is final. (Luke Kot-Zaniewski)
@@ -247,6 +263,10 @@ API Changes
 * GITHUB#16968: Remove deprecated RegExp.ASCII_CASE_INSENSITIVE flag, use
   RegExp.CASE_INSENSITIVE instead. (Christoph Büscher)
 
+* GITHUB#17075: Add DocIdStream#fork to get an independent stream over the same remaining doc IDs.
+  MultiCollector now uses it to pass DocIdStreams to all its collectors instead of collecting doc
+  IDs one by one. (Ankit Jain)
+
 New Features
 ---------------------
 * GITHUB#16957: Add Albanian analyzer (org.apache.lucene.analysis.sq): a normalizer that folds ë/ç and
@@ -348,6 +368,9 @@ Optimizations
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)
 
+* GITHUB#17083: Restore Lucene 10.5's performance for expensive MUST_NOT clauses while preserving
+  10.6's speedups for numeric exclusions. (Evan Darke)
+
 * GITHUB#16145: Bound the prefetch backoff in MemorySegmentIndexInput. The gap between page-cache probes used to
   grow without limit, so under memory pressure prefetch effectively stopped working. A file now probes on every
   prefetch call until 1024 consecutive hits, then every 256th call; a miss goes back to probing on every call.
@@ -436,16 +459,22 @@ Optimizations
   fewer radix passes. This speeds up DocIdSetBuilder, e.g. for range queries on fields whose values
   follow doc ID order such as timestamps or index sort fields. (Asharam)
 
-* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
-  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
-  Character calls. (Ilia Permiashkin)
-
 * GITHUB#17047: Merges of flat vectors copy the stored vector bytes of segments without deletions
   instead of decoding and re-encoding every vector, 1.07x to 1.22x faster in one benchmark.
   (Mayya Sharipova)
 
+* GITHUB#17121: Lucene90DocValuesFormat no longer writes values for dense single-valued fields
+  whose skip index intervals each hold a single value; values are read from the skip index
+  instead. (Ignacio Vera)
+
+* GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
+
 Bug Fixes
 ---------------------
+* GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
+  splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
+  two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
+
 * GITHUB#17123: Multi-term intervals sources now apply maxExpansions to all expanded terms when
   computing matches (used in highlighting), not just to terms present in the document.
   (Andrea Cosentino)
@@ -459,8 +488,14 @@ Bug Fixes
 * GITHUB#17020: Reduce CachingTokenFilter memory use by not copying stale term bytes in
   CharTermAttributeImpl#clone. (Eugene Rizhkov)
 
+* GITHUB#17028: Fix lost matches and scores in JoinUtil global ordinal joins over a single segment
+  when concurrent search splits the segment into several slices. (Asharam)
+
 * GITHUB#16983: UnifiedHighlighter.Builder#withFlags is no longer ignored when building the
   highlighter. (Christoph Büscher)
+
+* GITHUB#16986: SortingCodecReader's vector values now support copy(), so code that reads them on
+  several threads works with sorted readers. (Ankur Goel)
 
 * GITHUB#17000: Fix ramBytesUsed of the hppc *ObjectHashMap classes to measure values rather than
   cursors. (Chris Parrinello)
@@ -535,6 +570,8 @@ Bug Fixes
 
 * GITHUB#16972: Fix Brazilian "logias" stem replacement. (Simranjeet Singh)
 
+* GITHUB#16993: Preserve distinct suggestions when a duplicate arrives. (Simranjeet Singh)
+
 * GITHUB#16947: Disable index-sort early termination for indexes with parent-child docs.  Index sorts
   only apply to parent documents so naive early termination checks can read the sort value from a child
   document as meaning no later documents would be competitive, and incorrectly miss parent documents.
@@ -553,12 +590,24 @@ Bug Fixes
 
 * GITHUB#17030: Fix precision loss when reducing join scores. (Ke Wei)
 
+* GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
+  when the length does not fit in an int (2GB or more). (Frank Triolo)
+
+* GITHUB#17072: Fix tessellator failure when a hole's leftmost vertex rounds onto an edge of the
+  outer ring. (Ignacio Vera)
+
+* GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
+  updates. (Alan Woodward)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
 
 Build
 ---------------------
+* GITHUB#17147: Add javac.args build option to pass additional arguments to javac.
+  (Dawid Weiss)
+
 * GITHUB#15327: New low-level build options to detect abuse of LuceneTestCase.random():
   tests.random.maxacquires and tests.random.maxcalls (Robert Muir, Dawid Weiss)
 
@@ -656,6 +705,13 @@ Other
 
 * GITHUB#17099: Wrap and forward merge methods in Asserting*Format classes (Simon Cooper)
 
+* GITHUB#16534: Correct termBytePool reference in FreqProxTermsEnum and clarify pool sharing. (neoremind)
+
+* GITHUB#17120: Ensure QuantizedVectorWriters check for vector field existence before loading values (Simon Cooper)
+
+* GITHUB#17152: Change SerialIOCountingDirectory to not use CloseableThreadLocal with a value type (java.lang.Boolean)
+  to ensure it works with value types (Java 28+).  (Uwe Schindler)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
@@ -675,6 +731,12 @@ Bug Fixes
   filter no longer count as children with a missing value, STRING sorts no longer fail when a
   missing child value is selected, and a null STRING child missing value now skips children without
   a value, as documented. (Houston Putman, Nick Shanin)
+
+Optimizations
+---------------------
+* GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
+  has fewer false positives, unescaping an entry allocates less, and WordCase#caseOf does fewer
+  Character calls. (Ilia Permiashkin)
 
 ======================= Lucene 10.6.0 =======================
 

@@ -100,7 +100,7 @@ public class TestTokenSources extends BaseTokenStreamTestCase {
   public void testOverlapWithOffset() throws IOException, InvalidTokenOffsetsException {
     final String TEXT = "the fox did not jump";
     final Directory directory = newDirectory();
-    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig(null));
+    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig());
     try {
       final Document document = new Document();
       FieldType customType = new FieldType(TextField.TYPE_NOT_STORED);
@@ -143,7 +143,7 @@ public class TestTokenSources extends BaseTokenStreamTestCase {
   public void testOverlapWithPositionsAndOffset() throws IOException, InvalidTokenOffsetsException {
     final String TEXT = "the fox did not jump";
     final Directory directory = newDirectory();
-    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig(null));
+    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig());
     try {
       final Document document = new Document();
       FieldType customType = new FieldType(TextField.TYPE_NOT_STORED);
@@ -186,7 +186,7 @@ public class TestTokenSources extends BaseTokenStreamTestCase {
   public void testOverlapWithOffsetExactPhrase() throws IOException, InvalidTokenOffsetsException {
     final String TEXT = "the fox did not jump";
     final Directory directory = newDirectory();
-    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig(null));
+    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig());
     try {
       final Document document = new Document();
       FieldType customType = new FieldType(TextField.TYPE_NOT_STORED);
@@ -231,7 +231,7 @@ public class TestTokenSources extends BaseTokenStreamTestCase {
       throws IOException, InvalidTokenOffsetsException {
     final String TEXT = "the fox did not jump";
     final Directory directory = newDirectory();
-    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig(null));
+    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig());
     try {
       final Document document = new Document();
       FieldType customType = new FieldType(TextField.TYPE_NOT_STORED);
@@ -275,7 +275,7 @@ public class TestTokenSources extends BaseTokenStreamTestCase {
   public void testTermVectorWithoutOffsetsDoesntWork()
       throws IOException, InvalidTokenOffsetsException {
     final Directory directory = newDirectory();
-    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig(null));
+    final IndexWriter indexWriter = new IndexWriter(directory, newIndexWriterConfig());
     try {
       final Document document = new Document();
       FieldType customType = new FieldType(TextField.TYPE_NOT_STORED);

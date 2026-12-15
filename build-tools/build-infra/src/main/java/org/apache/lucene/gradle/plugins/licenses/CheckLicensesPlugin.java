@@ -92,6 +92,7 @@ public class CheckLicensesPlugin extends LuceneGradlePlugin {
                 ".gitattributes",
                 ".github/**",
                 ".gitignore",
+                ".groovyfmt.toml",
                 ".lift.toml",
                 ".pre-commit-config.yml",
                 ".ruff.toml",
