@@ -55,8 +55,6 @@ procfork = "1.0.6"
 randomizedtesting = "2.9.2"
 randomizedtesting-jupiter = "0.4.0"
 # spatial-extras/ support
-s2-geometry = "1.0.0"
-# spatial-extras/ support
 spatial4j = "0.8"
 # benchmark/ XML parsing
 xerces = "2.12.2"
@@ -100,7 +98,6 @@ opennlp-tools = { module = "org.apache.opennlp:opennlp-tools", version.ref = "op
 procfork = { module = "com.carrotsearch:procfork", version.ref = "procfork" }
 randomizedtesting-jupiter = { module = "com.carrotsearch.randomizedtesting:randomizedtesting-jupiter", version.ref = "randomizedtesting-jupiter" }
 randomizedtesting-runner = { module = "com.carrotsearch.randomizedtesting:randomizedtesting-runner", version.ref = "randomizedtesting" }
-s2-geometry = { module = "io.sgr:s2-geometry-library-java", version.ref = "s2-geometry" }
 spatial4j = { module = "org.locationtech.spatial4j:spatial4j", version.ref = "spatial4j" }
 xerces = { module = "xerces:xercesImpl", version.ref = "xerces" }
 zstd = { module = "com.github.luben:zstd-jni", version.ref = "zstd" }
