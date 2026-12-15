@@ -55,8 +55,6 @@ public class HighFreqTerms {
       System.exit(1);
     }
 
-    Directory dir = FSDirectory.open(Paths.get(args[0]));
-
     Comparator<TermStats> comparator = new DocFreqComparator();
 
     for (int i = 1; i < args.length; i++) {
@@ -71,19 +69,20 @@ public class HighFreqTerms {
       }
     }
 
-    IndexReader reader = DirectoryReader.open(dir);
-    TermStats[] terms = getHighFreqTerms(reader, numTerms, field, comparator);
+    try (Directory dir = FSDirectory.open(Paths.get(args[0]));
+        IndexReader reader = DirectoryReader.open(dir)) {
+      TermStats[] terms = getHighFreqTerms(reader, numTerms, field, comparator);
 
-    for (int i = 0; i < terms.length; i++) {
-      System.out.printf(
-          Locale.ROOT,
-          "%s:%s \t totalTF = %,d \t docFreq = %,d \n",
-          terms[i].field,
-          terms[i].termtext.utf8ToString(),
-          terms[i].totalTermFreq,
-          terms[i].docFreq);
+      for (int i = 0; i < terms.length; i++) {
+        System.out.printf(
+            Locale.ROOT,
+            "%s:%s \t totalTF = %,d \t docFreq = %,d \n",
+            terms[i].field,
+            terms[i].termtext.utf8ToString(),
+            terms[i].totalTermFreq,
+            terms[i].docFreq);
+      }
     }
-    reader.close();
   }
 
   @SuppressForbidden(reason = "System.out required: command line tool")

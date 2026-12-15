@@ -101,9 +101,8 @@ public final class AnalysisImpl implements Analysis {
       throw new LukeException("Analyzer is not set.");
     }
 
-    try {
+    try (TokenStream stream = analyzer.tokenStream("", text)) {
       List<Token> result = new ArrayList<>();
-      TokenStream stream = analyzer.tokenStream("", text);
       stream.reset();
 
       CharTermAttribute charAtt = stream.getAttribute(CharTermAttribute.class);
@@ -113,7 +112,6 @@ public final class AnalysisImpl implements Analysis {
         List<TokenAttribute> attributes = copyAttributes(stream, charAtt);
         result.add(new Token(charAtt.toString(), attributes));
       }
-      stream.close();
 
       return result;
     } catch (IOException e) {

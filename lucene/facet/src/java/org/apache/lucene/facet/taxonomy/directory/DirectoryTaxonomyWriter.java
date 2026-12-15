@@ -287,9 +287,15 @@ public class DirectoryTaxonomyWriter implements TaxonomyWriter {
   @Override
   public synchronized void close() throws IOException {
     if (!isClosed) {
-      commit();
-      indexWriter.close();
-      doClose();
+      try {
+        commit();
+      } finally {
+        try {
+          indexWriter.close();
+        } finally {
+          doClose();
+        }
+      }
     }
   }
 
