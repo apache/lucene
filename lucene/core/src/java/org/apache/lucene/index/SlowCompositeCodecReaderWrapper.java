@@ -651,6 +651,11 @@ final class SlowCompositeCodecReaderWrapper extends CodecReader {
                 public Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
                   return visitor.compare(minPackedValue, maxPackedValue);
                 }
+
+                @Override
+                public void grow(int count) {
+                  visitor.grow(count);
+                }
               };
             }
 

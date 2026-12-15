@@ -24,6 +24,7 @@ import org.apache.lucene.codecs.StoredFieldsWriter;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.SegmentInfo;
 import org.apache.lucene.index.StoredFieldDataInput;
 import org.apache.lucene.index.StoredFieldVisitor;
@@ -35,19 +36,32 @@ import org.apache.lucene.util.BytesRef;
 
 /** Just like the default stored fields format but with additional asserts. */
 public class AssertingStoredFieldsFormat extends StoredFieldsFormat {
-  private final StoredFieldsFormat in = TestUtil.getDefaultCodec().storedFieldsFormat();
+  private final StoredFieldsFormat delegate;
+
+  public AssertingStoredFieldsFormat() {
+    this(TestUtil.getDefaultCodec().storedFieldsFormat());
+  }
+
+  public AssertingStoredFieldsFormat(StoredFieldsFormat delegate) {
+    this.delegate = delegate;
+  }
 
   @Override
   public StoredFieldsReader fieldsReader(
       Directory directory, SegmentInfo si, FieldInfos fn, IOContext context) throws IOException {
     return new AssertingStoredFieldsReader(
-        in.fieldsReader(directory, si, fn, context), si.maxDoc(), false);
+        delegate.fieldsReader(directory, si, fn, context), si.maxDoc(), false);
   }
 
   @Override
   public StoredFieldsWriter fieldsWriter(Directory directory, SegmentInfo si, IOContext context)
       throws IOException {
-    return new AssertingStoredFieldsWriter(in.fieldsWriter(directory, si, context));
+    return new AssertingStoredFieldsWriter(delegate.fieldsWriter(directory, si, context));
+  }
+
+  @Override
+  public String toString() {
+    return "AssertingStoredFieldsFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingStoredFieldsReader extends StoredFieldsReader {
@@ -76,6 +90,13 @@ public class AssertingStoredFieldsFormat extends StoredFieldsFormat {
       AssertingCodec.assertThread("StoredFieldsReader", creationThread);
       assert n >= 0 && n < maxDoc;
       in.document(n, visitor);
+    }
+
+    @Override
+    public void prefetch(int docID) throws IOException {
+      AssertingCodec.assertThread("StoredFieldsReader", creationThread);
+      assert docID >= 0 && docID < maxDoc;
+      in.prefetch(docID);
     }
 
     @Override
@@ -183,6 +204,20 @@ public class AssertingStoredFieldsFormat extends StoredFieldsFormat {
       assert docStatus == (numDocs > 0 ? Status.FINISHED : Status.UNDEFINED);
       in.finish(numDocs);
       assert numDocs == numWritten;
+    }
+
+    @Override
+    public int merge(MergeState mergeState) throws IOException {
+      // note that there's a direct concrete type check in Lucene90CompressingStoredFieldsWriter
+      // that this will skip
+      assert docStatus == Status.UNDEFINED;
+      StoredFieldsReader[] readers = mergeState.storedFieldsReaders;
+      for (int i = 0; i < readers.length; i++) {
+        if (readers[i] != null && readers[i] instanceof AssertingStoredFieldsReader == false) {
+          readers[i] = new AssertingStoredFieldsReader(readers[i], mergeState.maxDocs[i], true);
+        }
+      }
+      return in.merge(mergeState);
     }
 
     @Override

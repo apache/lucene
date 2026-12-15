@@ -163,20 +163,18 @@ public class TestNativeVectorUtilSupport extends TestVectorUtilSupport {
   public void testInvocationFailures() {
     RuntimeException failure = new IllegalStateException("test native invocation failure");
     var functions =
-        new NativeVectorUtilSupport.NativeFunctions(
-            (_, descriptor) -> {
-              MethodType type = descriptor.toMethodType();
-              return MethodHandles.dropArguments(
-                  MethodHandles.throwException(type.returnType(), RuntimeException.class)
-                      .bindTo(failure),
-                  0,
-                  type.parameterList());
-            });
+        new NativeVectorUtilSupport.NativeFunctions((_, descriptor) -> {
+          MethodType type = descriptor.toMethodType();
+          return MethodHandles.dropArguments(
+              MethodHandles.throwException(type.returnType(), RuntimeException.class)
+                  .bindTo(failure),
+              0,
+              type.parameterList());
+        });
     VectorUtilSupport delegate =
-        proxy(
-            (_, method, _) -> {
-              throw new AssertionError("Unexpected fallback to " + method);
-            });
+        proxy((_, method, _) -> {
+          throw new AssertionError("Unexpected fallback to " + method);
+        });
     VectorUtilSupport failingSupport = new NativeVectorUtilSupport(delegate, functions);
     byte[] bytes = new byte[size];
     byte[] int4 = new byte[4 * size];
@@ -215,29 +213,26 @@ public class TestNativeVectorUtilSupport extends TestVectorUtilSupport {
   private static VectorUtilSupport createSupport(Predicate<String> available) {
     JavaNativeFunctions javaFunctions = new JavaNativeFunctions();
     var functions =
-        new NativeVectorUtilSupport.NativeFunctions(
-            (name, descriptor) ->
-                available.test(name) ? javaFunctions.lookup(name, descriptor) : null);
+        new NativeVectorUtilSupport.NativeFunctions((name, descriptor) ->
+            available.test(name) ? javaFunctions.lookup(name, descriptor) : null);
     VectorUtilSupport delegate =
-        proxy(
-            (_, method, args) -> {
-              javaFunctions.calls.add(new Call(method, args));
-              if (hasNativeSymbol(method) && available.test(symbol(method))) {
-                throw new AssertionError("Unexpected fallback to " + method);
-              }
-              return invoke(method, REFERENCE, args);
-            });
+        proxy((_, method, args) -> {
+          javaFunctions.calls.add(new Call(method, args));
+          if (hasNativeSymbol(method) && available.test(symbol(method))) {
+            throw new AssertionError("Unexpected fallback to " + method);
+          }
+          return invoke(method, REFERENCE, args);
+        });
     var nativeSupport = new NativeVectorUtilSupport(delegate, functions);
     // Catch wrong symbols and calls that bypass the injected handles, even on exceptions.
-    return proxy(
-        (_, method, args) -> {
-          javaFunctions.calls.clear();
-          try {
-            return invoke(method, nativeSupport, args);
-          } finally {
-            assertEquals(List.of(new Call(method, args)), javaFunctions.calls);
-          }
-        });
+    return proxy((_, method, args) -> {
+      javaFunctions.calls.clear();
+      try {
+        return invoke(method, nativeSupport, args);
+      } finally {
+        assertEquals(List.of(new Call(method, args)), javaFunctions.calls);
+      }
+    });
   }
 
   private static Object invoke(Method method, VectorUtilSupport target, Object[] args)

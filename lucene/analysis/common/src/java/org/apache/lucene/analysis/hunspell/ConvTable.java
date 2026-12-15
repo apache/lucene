@@ -32,11 +32,13 @@ import org.apache.lucene.util.fst.Util;
 class ConvTable {
   private final FST<CharsRef> fst;
   private final FixedBitSet firstCharHashes;
+  private final FixedBitSet lastCharHashes;
   private final int mod;
 
   ConvTable(TreeMap<String, String> mappings) {
-    mod = Math.max(256, Integer.highestOneBit(mappings.size()) << 1);
+    mod = Math.max(4096, Integer.highestOneBit(mappings.size()) << 1);
     firstCharHashes = new FixedBitSet(mod);
+    lastCharHashes = new FixedBitSet(mod);
 
     try {
       Outputs<CharsRef> outputs = CharSequenceOutputs.getSingleton();
@@ -47,6 +49,7 @@ class ConvTable {
         String key = entry.getKey();
         assert key.length() > 0;
         firstCharHashes.set(key.charAt(0) % mod);
+        lastCharHashes.set(key.charAt(key.length() - 1) % mod);
         Util.toUTF16(key, scratchInts);
         fstCompiler.add(scratchInts.get(), new CharsRef(entry.getValue()));
       }
@@ -107,5 +110,14 @@ class ConvTable {
 
   boolean mightReplaceChar(char c) {
     return firstCharHashes.get(c % mod);
+  }
+
+  /**
+   * Text changed by {@link #applyMappings} contains a whole key, so it contains a char for which
+   * this returns true. Keys often start with a common letter (e.g. a letter followed by a combining
+   * accent), so their last char is a much more selective filter than {@link #mightReplaceChar}.
+   */
+  boolean mightEndKey(char c) {
+    return lastCharHashes.get(c % mod);
   }
 }

@@ -173,8 +173,8 @@ public class TestPerFieldKnnVectorsFormat extends BaseKnnVectorsFormatTestCase {
 
   public void testMergeUsesNewFormat() throws IOException {
     try (Directory directory = newDirectory()) {
-      IndexWriterConfig initialConfig = newIndexWriterConfig(new MockAnalyzer(random()));
-      initialConfig.setMergePolicy(NoMergePolicy.INSTANCE);
+      IndexWriterConfig initialConfig =
+          newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
 
       try (IndexWriter iw = new IndexWriter(directory, initialConfig)) {
         for (int i = 0; i < 3; i++) {

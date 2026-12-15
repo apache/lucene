@@ -303,9 +303,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     // delete some docs without merging
     writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     writer.deleteDocuments(new Term("content", "aaa"));
     writer.close();
 
@@ -377,9 +375,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -424,9 +420,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -505,23 +499,22 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
           writer.addDocument(d3);
         }
         Thread t =
-            new Thread(
-                () -> {
-                  try {
-                    waitForMerge.await();
-                    if (useSoftDeletes) {
-                      writer.softUpdateDocument(
-                          new Term("id", "2"), d2, new NumericDocValuesField("soft_delete", 1));
-                    } else {
-                      writer.updateDocument(new Term("id", "2"), d2);
-                    }
-                    writer.flush();
-                  } catch (Exception e) {
-                    throw new AssertionError(e);
-                  } finally {
-                    waitForUpdate.countDown();
-                  }
-                });
+            new Thread(() -> {
+              try {
+                waitForMerge.await();
+                if (useSoftDeletes) {
+                  writer.softUpdateDocument(
+                      new Term("id", "2"), d2, new NumericDocValuesField("soft_delete", 1));
+                } else {
+                  writer.updateDocument(new Term("id", "2"), d2);
+                }
+                writer.flush();
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              } finally {
+                waitForUpdate.countDown();
+              }
+            });
         t.start();
         writer.commit();
         t.join();
@@ -589,24 +582,21 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
         writer.flush();
         writer.addDocument(d2);
         Thread t =
-            new Thread(
-                () -> {
-                  boolean success = false;
-                  try {
-                    if (useGetReader) {
-                      DirectoryReader.open(writer).close();
-                    } else {
-                      writer.commit();
-                    }
-                    success = true;
-                  } catch (IOException e) {
-                    throw new AssertionError(e);
-                  } finally {
-                    if (success == false) {
-                      waitForMerge.countDown();
-                    }
-                  }
-                });
+            new Thread(() -> {
+              try {
+                if (useGetReader) {
+                  DirectoryReader.open(writer).close();
+                } else {
+                  writer.commit();
+                }
+              } catch (IOException e) {
+                waitForMerge.countDown();
+                throw new AssertionError(e);
+              } catch (Throwable te) {
+                waitForMerge.countDown();
+                throw te;
+              }
+            });
         t.start();
         waitForMerge.await();
         writer.deleteAll();
@@ -649,14 +639,13 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
         d2.add(new StringField("id", "2", Field.Store.NO));
         writer.addDocument(d2);
         Thread t =
-            new Thread(
-                () -> {
-                  try (DirectoryReader reader = DirectoryReader.open(writer)) {
-                    assertEquals(2, reader.maxDoc());
-                  } catch (IOException e) {
-                    throw new AssertionError(e);
-                  }
-                });
+            new Thread(() -> {
+              try (DirectoryReader reader = DirectoryReader.open(writer)) {
+                assertEquals(2, reader.maxDoc());
+              } catch (IOException e) {
+                throw new AssertionError(e);
+              }
+            });
         t.start();
         waitForMerge.await();
         Document d3 = new Document();
@@ -749,21 +738,20 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
         Thread[] threads = new Thread[1 + random().nextInt(4)];
         for (int i = 0; i < threads.length; i++) {
           Thread t =
-              new Thread(
-                  () -> {
-                    try {
-                      while (iters.decrementAndGet() > 0 || numFullFlushes.get() > 0) {
-                        writer.updateDocument(new Term("id", "1"), d1);
-                        if (random().nextBoolean()) {
-                          writer.addDocument(new Document());
-                        }
-                      }
-                    } catch (Exception e) {
-                      throw new AssertionError(e);
-                    } finally {
-                      done.set(true);
+              new Thread(() -> {
+                try {
+                  while (iters.decrementAndGet() > 0 || numFullFlushes.get() > 0) {
+                    writer.updateDocument(new Term("id", "1"), d1);
+                    if (random().nextBoolean()) {
+                      writer.addDocument(new Document());
                     }
-                  });
+                  }
+                } catch (Exception e) {
+                  throw new AssertionError(e);
+                } finally {
+                  done.set(true);
+                }
+              });
           t.start();
           threads[i] = t;
         }
@@ -811,9 +799,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
 
     IndexWriter firstWriter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 5; i++) {
       TestIndexWriter.addDoc(firstWriter);
       firstWriter.flush();
@@ -1018,7 +1004,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
         new OneMergeWrappingMergePolicy(
             new SoftDeletesRetentionMergePolicy(
                 "soft_delete",
-                MatchAllDocsQuery::new,
+                () -> MatchAllDocsQuery.INSTANCE,
                 new LogDocMergePolicy() {
                   @Override
                   public MergeSpecification findMerges(
@@ -1075,16 +1061,15 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     writer.flush();
 
     Thread t =
-        new Thread(
-            () -> {
-              try {
-                writer.forceMerge(1);
-              } catch (Throwable e) {
-                throw new AssertionError(e);
-              } finally {
-                waitForMergeFinished.countDown();
-              }
-            });
+        new Thread(() -> {
+          try {
+            writer.forceMerge(1);
+          } catch (Throwable e) {
+            throw new AssertionError(e);
+          } finally {
+            waitForMergeFinished.countDown();
+          }
+        });
     t.start();
     waitForInitMergeReader.await();
 
@@ -1119,8 +1104,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter firstWriter =
         new IndexWriter(
             mockDirectory,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -1165,25 +1149,24 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter writerWithMergePolicy = new IndexWriter(mockDirectory, iwc);
 
     Thread t =
-        new Thread(
-            () -> {
-              try {
-                waitForInitMergeReader.await();
+        new Thread(() -> {
+          try {
+            waitForInitMergeReader.await();
 
-                Document updateDoc = new Document();
-                updateDoc.add(new StringField("id", "2", Field.Store.YES));
-                updateDoc.add(new StringField("version", "3", Field.Store.YES));
-                Field softDeleteField = new NumericDocValuesField("soft_delete", 1);
-                writerWithMergePolicy.softUpdateDocument(
-                    new Term("id", "2"), updateDoc, softDeleteField);
-                DirectoryReader reader = DirectoryReader.open(writerWithMergePolicy, true, false);
-                reader.close();
+            Document updateDoc = new Document();
+            updateDoc.add(new StringField("id", "2", Field.Store.YES));
+            updateDoc.add(new StringField("version", "3", Field.Store.YES));
+            Field softDeleteField = new NumericDocValuesField("soft_delete", 1);
+            writerWithMergePolicy.softUpdateDocument(
+                new Term("id", "2"), updateDoc, softDeleteField);
+            DirectoryReader reader = DirectoryReader.open(writerWithMergePolicy, true, false);
+            reader.close();
 
-                waitForDVUpdate.countDown();
-              } catch (Exception e) {
-                throw new AssertionError(e);
-              }
-            });
+            waitForDVUpdate.countDown();
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
     t.start();
 
     try (DirectoryReader mergedReader = DirectoryReader.open(writerWithMergePolicy)) {
@@ -1211,8 +1194,7 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter firstWriter =
         new IndexWriter(
             mockDirectory,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -1257,25 +1239,24 @@ public class TestIndexWriterMergePolicy extends LuceneTestCase {
     IndexWriter writerWithMergePolicy = new IndexWriter(mockDirectory, iwc);
 
     Thread t =
-        new Thread(
-            () -> {
-              try {
-                waitForInitMergeReader.await();
+        new Thread(() -> {
+          try {
+            waitForInitMergeReader.await();
 
-                Document updateDoc = new Document();
-                updateDoc.add(new StringField("id", "2", Field.Store.YES));
-                updateDoc.add(new StringField("version", "3", Field.Store.YES));
-                Field softDeleteField = new NumericDocValuesField("soft_delete", 1);
-                writerWithMergePolicy.softUpdateDocument(
-                    new Term("id", "2"), updateDoc, softDeleteField);
-                DirectoryReader reader = DirectoryReader.open(writerWithMergePolicy, true, false);
-                reader.close();
+            Document updateDoc = new Document();
+            updateDoc.add(new StringField("id", "2", Field.Store.YES));
+            updateDoc.add(new StringField("version", "3", Field.Store.YES));
+            Field softDeleteField = new NumericDocValuesField("soft_delete", 1);
+            writerWithMergePolicy.softUpdateDocument(
+                new Term("id", "2"), updateDoc, softDeleteField);
+            DirectoryReader reader = DirectoryReader.open(writerWithMergePolicy, true, false);
+            reader.close();
 
-                waitForDVUpdate.countDown();
-              } catch (Exception e) {
-                throw new AssertionError(e);
-              }
-            });
+            waitForDVUpdate.countDown();
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
     t.start();
 
     writerWithMergePolicy.commit();
