@@ -599,7 +599,7 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
-* GITHUB#XXXXX: Fix ByteSliceReader int overflow when a stream's last slice ends at 2^31. (neoremind)
+* GITHUB#17162: Fix ByteSliceReader int overflow when a stream's last slice ends at 2^31. (neoremind)
 
 Changes in Runtime Behavior
 ---------------------
