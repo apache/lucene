@@ -19,7 +19,7 @@
 
 ## Migration from Lucene 11.x to Lucene 12.0
 
-### The spatial-extras module no longer depends on the s2-geometry library (GITHUB#14599)
+### The spatial-extras module no longer depends on the s2-geometry library (GITHUB#17159)
 
 `S2ShapeFactory#getS2CellShape` now takes `org.apache.lucene.spatial.prefix.tree.S2CellId` instead
 of `com.google.common.geometry.S2CellId`. Implementations of `S2ShapeFactory` get the vertices of
