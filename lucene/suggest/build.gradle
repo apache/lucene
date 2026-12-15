@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Auto-suggest and Spellchecking support'
 
 dependencies {

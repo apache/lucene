@@ -1674,7 +1674,7 @@ public class TestIndexWriter extends LuceneTestCase {
     w1.deleteAll();
     expectThrows(
         LockObtainFailedException.class,
-        () -> new RandomIndexWriter(random(), d, newIndexWriterConfig(null)));
+        () -> new RandomIndexWriter(random(), d, newIndexWriterConfig()));
 
     w1.close();
     d.close();
@@ -1962,7 +1962,7 @@ public class TestIndexWriter extends LuceneTestCase {
   // LUCENE-4575
   public void testCommitWithUserDataOnly() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig());
     writer.commit(); // first commit to complete IW create transaction.
 
     // this should store the commit data, even though no other changes were made
@@ -2025,7 +2025,7 @@ public class TestIndexWriter extends LuceneTestCase {
 
   public void testGetCommitData() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig());
     writer.setLiveCommitData(
         new HashMap<String, String>() {
           {
@@ -2036,7 +2036,7 @@ public class TestIndexWriter extends LuceneTestCase {
     writer.close();
 
     // validate that it's also visible when opening a new IndexWriter
-    writer = new IndexWriter(dir, newIndexWriterConfig(null).setOpenMode(OpenMode.APPEND));
+    writer = new IndexWriter(dir, newIndexWriterConfig().setOpenMode(OpenMode.APPEND));
     assertEquals("value", getLiveCommitData(writer).get("key"));
     writer.close();
 
@@ -2086,7 +2086,7 @@ public class TestIndexWriter extends LuceneTestCase {
 
   public void testNullAnalyzer() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwConf = newIndexWriterConfig(null);
+    IndexWriterConfig iwConf = newIndexWriterConfig(random(), null);
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir, iwConf);
 
     // add 3 good docs
@@ -2387,10 +2387,9 @@ public class TestIndexWriter extends LuceneTestCase {
     IndexWriter writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                // Disable merging to simplify this test, otherwise a commit might trigger
-                // uncommitted merges.
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            // Disable merging to simplify this test, otherwise a commit might trigger uncommitted
+            // merges.
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     assertTrue(
         writer.hasUncommittedChanges()); // this will be true because a commit will create an empty
     // index
@@ -3421,10 +3420,7 @@ public class TestIndexWriter extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig()
-                .setMergePolicy(NoMergePolicy.INSTANCE)
-                .setSoftDeletesField("soft_delete"));
+            dir, newIndexWriterConfig(NoMergePolicy.INSTANCE).setSoftDeletesField("soft_delete"));
     expectThrows(
         IllegalArgumentException.class,
         () ->
