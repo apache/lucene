@@ -55,6 +55,8 @@ public class HighFreqTerms {
       System.exit(1);
     }
 
+    Directory dir = FSDirectory.open(Paths.get(args[0]));
+
     Comparator<TermStats> comparator = new DocFreqComparator();
 
     for (int i = 1; i < args.length; i++) {
@@ -69,8 +71,7 @@ public class HighFreqTerms {
       }
     }
 
-    try (Directory dir = FSDirectory.open(Paths.get(args[0]));
-        IndexReader reader = DirectoryReader.open(dir)) {
+    try (IndexReader reader = DirectoryReader.open(dir)) {
       TermStats[] terms = getHighFreqTerms(reader, numTerms, field, comparator);
 
       for (int i = 0; i < terms.length; i++) {

@@ -212,6 +212,7 @@ public abstract class CheckGoogleJavaFormatTask extends ParentGoogleJavaFormatTa
       var formatter = getFormatter();
       var outputFile = getParameters().getOutputFile().get().getAsFile().toPath();
       Writer diffOutput = null;
+      Throwable primary = null;
       try {
         for (File inputFile : getParameters().getTargetFiles().getFiles()) {
           var inputPath = inputFile.toPath();
@@ -231,12 +232,19 @@ public abstract class CheckGoogleJavaFormatTask extends ParentGoogleJavaFormatTa
             throw new RuntimeException("Could not format file: " + inputPath, e);
           }
         }
+      } catch (RuntimeException | Error e) {
+        primary = e;
+        throw e;
       } finally {
         if (diffOutput != null) {
           try {
             diffOutput.close();
           } catch (IOException e) {
-            throw new UncheckedIOException(e);
+            if (primary != null) {
+              primary.addSuppressed(e);
+            } else {
+              throw new UncheckedIOException(e);
+            }
           }
         }
       }

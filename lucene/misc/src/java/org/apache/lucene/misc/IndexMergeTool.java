@@ -24,7 +24,6 @@ import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.misc.store.HardlinkCopyDirectoryWrapper;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
-import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.SuppressForbidden;
 
 /**
@@ -105,25 +104,21 @@ public class IndexMergeTool {
     }
 
     // Try to use hardlinks to source segments, if possible.
+    Directory mergedIndex =
+        new HardlinkCopyDirectoryWrapper(FSDirectory.open(Paths.get(options.mergedIndexPath)));
+
     Directory[] indexes = new Directory[options.indexPaths.length];
-    try (Directory mergedIndex =
-        new HardlinkCopyDirectoryWrapper(FSDirectory.open(Paths.get(options.mergedIndexPath)))) {
-      try {
-        for (int i = 0; i < indexes.length; i++) {
-          indexes[i] = FSDirectory.open(Paths.get(options.indexPaths[i]));
-        }
+    for (int i = 0; i < indexes.length; i++) {
+      indexes[i] = FSDirectory.open(Paths.get(options.indexPaths[i]));
+    }
 
-        try (IndexWriter writer = new IndexWriter(mergedIndex, options.config)) {
-          System.out.println("Merging...");
-          writer.addIndexes(indexes);
+    try (IndexWriter writer = new IndexWriter(mergedIndex, options.config)) {
+      System.out.println("Merging...");
+      writer.addIndexes(indexes);
 
-          if (options.maxSegments > 0) {
-            System.out.println("Force-merging to " + options.maxSegments + "...");
-            writer.forceMerge(options.maxSegments);
-          }
-        }
-      } finally {
-        IOUtils.close(indexes);
+      if (options.maxSegments > 0) {
+        System.out.println("Force-merging to " + options.maxSegments + "...");
+        writer.forceMerge(options.maxSegments);
       }
     }
     System.out.println("Done.");
