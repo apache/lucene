@@ -15,22 +15,58 @@
  * limitations under the License.
  */
 
-/// This package is about SpatialPrefixTree and any supporting classes. A SpatialPrefixTree supports
-/// spatial indexing by index-time tokens where adding characters to a string gives greater
-/// resolution.
+/// This package is about SpatialPrefixTree and any supporting classes. A SpatialPrefixTree divides
+/// the world into a hierarchy of cells and names each cell with a string, so that the name of a
+/// cell is a prefix of the names of the cells inside it. Shapes are indexed as the names of the
+/// cells they cover; longer names mean smaller cells and finer resolution.
 ///
-/// Potential Implementations include:
+/// ## Background
 ///
-/// - <http://en.wikipedia.org/wiki/Quadtree>
-/// - <http://en.wikipedia.org/wiki/Geohash>
-/// - <http://healpix.jpl.nasa.gov/>
+/// The cells of a prefix tree can be defined in many ways. These are the schemes the trees of this
+/// package are based on:
+///
+/// - <a href="https://en.wikipedia.org/wiki/Quadtree">Quadtree</a>: a rectangle is recursively
+///   divided into four smaller rectangles.
+/// - <a href="https://en.wikipedia.org/wiki/Geohash">Geohash</a>: the latitude and longitude ranges
+///   are halved in turns and every five such divisions add one character to the name of a cell, so
+///   each cell has 32 children.
+/// - <a href="https://s2geometry.io/">S2 Geometry</a>: the sphere is projected onto the faces of a
+///   cube and each face is divided like a quadtree, with the cells numbered along a <a
+///   href="https://en.wikipedia.org/wiki/Hilbert_curve">Hilbert curve</a>. The cells have a similar
+///   size everywhere on the sphere, including the poles.
+///
+/// ## Implementations
+///
+/// [SpatialPrefixTree][org.apache.lucene.spatial.prefix.tree.SpatialPrefixTree] is the base class
+/// of all trees. It creates the [Cell][org.apache.lucene.spatial.prefix.tree.Cell]s that cover a
+/// shape at a given level of detail and converts cells to the indexed terms and back. The
+/// implementations are:
+///
+/// - [GeohashPrefixTree][org.apache.lucene.spatial.prefix.tree.GeohashPrefixTree]: geohash cells,
+///   named with the characters of the geohash.
+/// - [QuadPrefixTree][org.apache.lucene.spatial.prefix.tree.QuadPrefixTree]: a quadtree over the
+///   bounds of the spatial context; the name of a cell has one character (A, B, C or D) for each
+///   level.
+/// - [PackedQuadPrefixTree][org.apache.lucene.spatial.prefix.tree.PackedQuadPrefixTree]: the same
+///   quadtree with cells encoded in 8 bytes, which limits it to 29 levels.
+/// - [S2PrefixTree][org.apache.lucene.spatial.prefix.tree.S2PrefixTree]: S2 cells, described in
+///   detail below. It requires a spatial context whose shape factory implements
+///   [S2ShapeFactory][org.apache.lucene.spatial.prefix.tree.S2ShapeFactory].
+/// - [NumberRangePrefixTree][org.apache.lucene.spatial.prefix.tree.NumberRangePrefixTree] and its
+///   subclass [DateRangePrefixTree][org.apache.lucene.spatial.prefix.tree.DateRangePrefixTree]:
+///   trees over one-dimensional numbers and ranges of numbers, such as dates, rather than over
+///   geographic shapes.
+///
+/// [SpatialPrefixTreeFactory][org.apache.lucene.spatial.prefix.tree.SpatialPrefixTreeFactory]
+/// creates a tree from a map of arguments, by the names `geohash`, `quad`, `packedQuad` and `s2` or
+/// by the name of a factory class.
 ///
 /// ## S2 cells
 ///
-/// [S2PrefixTree][org.apache.lucene.spatial.prefix.tree.S2PrefixTree] is based on the cells of [S2
-/// Geometry](https://s2geometry.io/): the sphere is projected onto the six faces of a cube, each
-/// face is recursively divided into four cells, 30 times, and the cells of a face are numbered
-/// along a Hilbert curve. The two sections below explain these steps.
+/// [S2PrefixTree][org.apache.lucene.spatial.prefix.tree.S2PrefixTree] is based on the cells of <a
+/// href="https://s2geometry.io/">S2 Geometry</a>: the sphere is projected onto the six faces of a
+/// cube, each face is recursively divided into four cells, 30 times, and the cells of a face are
+/// numbered along a Hilbert curve. The two sections below explain these steps.
 ///
 /// ### From a point on the sphere to a cell of a cube face
 ///
