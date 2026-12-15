@@ -15,11 +15,9 @@
 
 # Build environment for Anthropic's OSS Scanner (https://github.com/anthropics/oss-scanner).
 #
-# The scanner builds this file with the Lucene checkout as the build context. The network is
-# available while the image builds and is removed for the scan, so everything a later offline
-# build or test run needs has to be fetched here.
+# Lucene checkout as the build context, network is
+# available while the image builds and is removed for the scan.
 
-# Lucene's build requires exactly the Java version in gradle/libs.versions.toml (minJava).
 FROM eclipse-temurin:25-jdk-noble
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -34,15 +32,10 @@ RUN apt-get update \
 COPY . /src
 WORKDIR /src
 
-# Compile every module's main and test source sets and build the JARs. This downloads the Gradle
-# distribution and all external dependencies. 'assemble' is avoided on purpose: it renders the
-# entire site javadoc, which the scan does not need.
-RUN ./gradlew --no-daemon --console=plain jar testClasses
-
-# Run one quick test while the network is up, so that anything only the test tasks resolve is
-# cached in the image. A failing test does not abort the build.
-RUN ./gradlew --no-daemon --console=plain :lucene:core:test --tests "TestVersion" \
-    || echo "WARNING: the warm-up test reported failures"
+# Basic assembly and one quick test while the network is up.
+# This should cache dependencies.
+RUN ./gradlew --no-daemon --console=plain jar testClasses :lucene:core:test --tests "TestVersion" \
+      -Ptests.haltonfailure=false
 
 # The first gradlew run generates gradle.properties sized for the build machine. The scan runs
 # on a much smaller machine (2 CPUs, 8 GB), so size workers and test JVMs for that instead.
