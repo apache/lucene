@@ -386,6 +386,10 @@ Optimizations
 * GITHUB#16881: UnifiedHighlighter converts each term to UTF-16 once instead of once per automaton,
   which speeds up highlighting of queries with many multi-term clauses. (Eugene Rizhkov)
 
+* GITHUB#17029: Queries that don't need scores collect sparse iterators, whose cost is below
+  maxDoc / 128, one doc at a time instead of through 4096-doc bit set windows, improving
+  the performance of more selective filters. (Asharam)
+
 * GITHUB#16794: Concurrent HNSW merges now join the other deletion-free graphs into the base graph
   through their join sets, as serial merges have done since GITHUB#14331, instead of inserting all
   their vectors with a full search. Graphs now match the serial merge: slightly lower recall at the
@@ -471,6 +475,11 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
+  alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
+  interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
+  clauses are still grouped. Follow-up to GITHUB#17084. (Mayya Sharipova, Alan Woodward)
+
 * GITHUB#13753, GITHUB#12032: DrillSideways no longer fails when the searcher has a timeout or
   splits segments for intra-segment concurrency. Fix the drill-down-advance strategy skipping the
   two-phase check on the second dimension in segments without deletions. (Eugene Rizhkov)
