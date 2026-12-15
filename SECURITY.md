@@ -23,8 +23,6 @@ Apache Lucene is a project of the Apache Software Foundation (ASF) and follows t
 
 Please do not send automated scanner reports or reports about publicly known CVEs in third-party dependencies. Dependency upgrades can be requested through a regular GitHub issue.
 
-The one exception is [Anthropic's OSS Scanner](https://red.anthropic.com/oss-scanner/), in which the Lucene PMC has enrolled the project. Its reports go to the project's private security list and are bound by the scope below; its configuration lives in the `.oss-scanner` directory of this repository.
-
 ## Scope and Threat Model
 
 Apache Lucene is a low-level search library, not a standalone server or end-user application. It is embedded into other software ("downstream applications") such as Apache Solr, Elasticsearch, OpenSearch, and many custom products. Lucene's threat model assumes that the downstream application is responsible for authentication, authorization, network transport, and sanitization of all untrusted input. Reports that assume an attacker can directly feed arbitrary data into low-level Lucene APIs are therefore generally not treated as vulnerabilities in Lucene itself.

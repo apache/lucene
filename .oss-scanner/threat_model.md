@@ -23,7 +23,13 @@ the project's security policy.
 **Read `SECURITY.md` at the root of this repository (`/src/SECURITY.md`) before anything else.**
 Its "Scope and Threat Model" section is the authoritative definition of what Lucene trusts, what
 is out of scope and what is in scope. Everything below only adds what the scanner needs on top of
-it. Where the two disagree, `SECURITY.md` wins.
+it. Where the two disagree, `SECURITY.md` wins, with the one exception below.
+
+**This scanner is permitted to run and to report.** `SECURITY.md` asks people not to send automated
+scanner reports. That request does not apply to Anthropic's OSS Scanner: the Lucene PMC has
+enrolled the project, so the scanner may analyze the code, run automated tests against it in its
+own environment and send its findings to the project's private security list. Everything else in
+`SECURITY.md`, the scope in particular, applies to its reports in full.
 
 ## What this project does and where untrusted input enters
 
