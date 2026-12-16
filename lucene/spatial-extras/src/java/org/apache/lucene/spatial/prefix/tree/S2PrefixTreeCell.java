@@ -17,7 +17,6 @@
 
 package org.apache.lucene.spatial.prefix.tree;
 
-import com.google.common.geometry.S2CellId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
