@@ -22,6 +22,7 @@ import java.util.List;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.search.Collector;
 import org.apache.lucene.search.DocIdSet;
+import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.SimpleCollector;
@@ -90,6 +91,42 @@ public class FacetsCollector extends SimpleCollector {
       scores[doc] = scorer.score();
     }
     totalHits++;
+  }
+
+  @Override
+  public void collect(DocIdStream stream) throws IOException {
+    if (keepScores) {
+      // Scores must be read for each doc while the scorer is positioned on it.
+      super.collect(stream);
+      return;
+    }
+    // The stream may only be consumed once: count on a fork, then add the original
+    final DocIdStream counting = stream.fork();
+    if (counting == null) {
+      super.collect(stream);
+      return;
+    }
+    final int count = counting.count();
+    if (count == 0) {
+      return;
+    }
+    docsBuilder.grow(count).add(stream);
+    totalHits += count;
+  }
+
+  @Override
+  public void collectRange(int min, int max) throws IOException {
+    if (keepScores) {
+      // Scores must be read for each doc while the scorer is positioned on it.
+      super.collectRange(min, max);
+      return;
+    }
+    final int count = max - min;
+    if (count <= 0) {
+      return;
+    }
+    docsBuilder.grow(count).addRange(min, max);
+    totalHits += count;
   }
 
   @Override

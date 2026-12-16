@@ -91,8 +91,7 @@ public interface LeafCollector {
    * <p>Extending this method is typically useful to take advantage of pre-aggregated data exposed
    * in a {@link DocValuesSkipper}.
    *
-   * <p>The default implementation calls {@link #collect(DocIdStream)} on a {@link DocIdStream} that
-   * matches the given range.
+   * <p>The default implementation calls {@link #collect(int)} on every doc ID of the given range.
    *
    * <p>The position of the {@link Scorable} set via {@link #setScorer} is undefined within this
    * method. Overrides must not call {@link Scorable#score()}, and if the {@link Scorable} is a
@@ -102,7 +101,9 @@ public interface LeafCollector {
    * @see #collect(int)
    */
   default void collectRange(int min, int max) throws IOException {
-    collect(new RangeDocIdStream(min, max));
+    for (int doc = min; doc < max; ++doc) {
+      collect(doc);
+    }
   }
 
   /**
