@@ -424,6 +424,9 @@ Optimizations
   whose skip index intervals each hold a single value; values are read from the skip index
   instead. (Ignacio Vera)
 
+* GITHUB#16306: Reduce lock contention in UsageTrackingQueryCachingPolicy by splitting its usage
+  history into small per-lock ring buffers with lock-free reads. (prudhvigodithi)
+
 Bug Fixes
 ---------------------
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
