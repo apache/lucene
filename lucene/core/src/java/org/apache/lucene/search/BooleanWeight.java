@@ -47,23 +47,11 @@ final class BooleanWeight extends Weight {
   final ScoreMode scoreMode;
 
   /**
-   * Whether each clause is a {@link TermQuery}, of any occur. These clauses are cheap to create, so
-   * {@link #scorerSupplier} does not check other clauses before it creates them.
+   * Whether this query has a required {@link TermQuery} clause and a clause that is not a {@link
+   * TermQuery}. If so, {@link #scorerSupplier} creates the required {@link TermQuery} clauses
+   * first, and checks them before it creates the other clauses.
    */
-  private final boolean[] termClauses;
-
-  /**
-   * Whether each clause is a required {@link TermQuery} or a required disjunction of {@link
-   * TermQuery}. {@link #scorerSupplier} checks these clauses for an empty match before it creates
-   * the next clause that is not a {@link TermQuery}.
-   */
-  private final boolean[] requiredTermOrTermDisjunctionClauses;
-
-  /**
-   * Whether a clause that is not a {@link TermQuery} comes after one of {@link
-   * #requiredTermOrTermDisjunctionClauses}. If not, {@link #scorerSupplier} has nothing to check.
-   */
-  private final boolean checkRequiredTermClauses;
+  private final boolean checkRequiredTermClausesFirst;
 
   BooleanWeight(BooleanQuery query, IndexSearcher searcher, ScoreMode scoreMode, float boost)
       throws IOException {
@@ -72,38 +60,20 @@ final class BooleanWeight extends Weight {
     this.scoreMode = scoreMode;
     this.similarity = searcher.getSimilarity();
     weightedClauses = new ArrayList<>();
+    boolean hasRequiredTermClause = false;
+    boolean hasOtherClause = false;
     for (BooleanClause c : query) {
       Weight w =
           searcher.createWeight(
               c.query(), c.isScoring() ? scoreMode : ScoreMode.COMPLETE_NO_SCORES, boost);
       weightedClauses.add(new WeightedBooleanClause(c, w));
-    }
-    termClauses = new boolean[weightedClauses.size()];
-    requiredTermOrTermDisjunctionClauses = new boolean[weightedClauses.size()];
-    boolean seenRequiredTermClause = false;
-    boolean check = false;
-    for (int i = 0; i < weightedClauses.size(); ++i) {
-      BooleanClause c = weightedClauses.get(i).clause;
-      termClauses[i] = c.query() instanceof TermQuery;
-      check |= seenRequiredTermClause && termClauses[i] == false;
-      if (c.isRequired()) {
-        requiredTermOrTermDisjunctionClauses[i] = termClauses[i] || isTermDisjunction(c.query());
-        seenRequiredTermClause |= requiredTermOrTermDisjunctionClauses[i];
+      if (c.query() instanceof TermQuery) {
+        hasRequiredTermClause |= c.isRequired();
+      } else {
+        hasOtherClause = true;
       }
     }
-    checkRequiredTermClauses = check;
-  }
-
-  private static boolean isTermDisjunction(Query query) {
-    if (query instanceof BooleanQuery bq && bq.clauses().isEmpty() == false) {
-      for (BooleanClause c : bq) {
-        if (c.occur() != Occur.SHOULD || c.query() instanceof TermQuery == false) {
-          return false;
-        }
-      }
-      return true;
-    }
-    return false;
+    checkRequiredTermClausesFirst = hasRequiredTermClause && hasOtherClause;
   }
 
   @Override
@@ -341,41 +311,46 @@ final class BooleanWeight extends Weight {
 
     // A TermQuery may defer its terms dictionary lookup to ScorerSupplier#cost or #get, see
     // TermStates#get. Then a required term that does not exist in this segment still gives a
-    // non-null ScorerSupplier, and the next clauses get created although the segment cannot match.
-    // This can be costly, for example for a large disjunction or a multi-term query. So before we
-    // create a clause that is not a TermQuery, we check the required term clauses that we created
-    // since the last check. TermQuery clauses are cheap to create and do not trigger a check, so
-    // the lookups of consecutive TermQuery clauses can still run in parallel.
-    final ScorerSupplier[] subScorers =
-        checkRequiredTermClauses ? new ScorerSupplier[weightedClauses.size()] : null;
-    int firstUnchecked = 0;
-    for (int i = 0; i < weightedClauses.size(); ++i) {
-      if (subScorers != null && termClauses[i] == false) {
-        for (int j = firstUnchecked; j < i; ++j) {
-          // The cost of a TermQuery is its doc freq. The cost of a disjunction of TermQuery is 0
-          // only if fewer than minShouldMatch of its terms exist (see
-          // ScorerUtil#costWithMinShouldMatch). The query cache reports the cost of the wrapped
-          // supplier. So a cost of 0 means that the clause cannot match.
-          if (requiredTermOrTermDisjunctionClauses[j] && subScorers[j].cost() == 0) {
+    // non-null ScorerSupplier, and the other clauses get created although the segment cannot
+    // match. This can be costly, for example for a large disjunction or a multi-term query. So we
+    // create the required TermQuery clauses first, which is cheap, and we return early if one of
+    // them matches no document. We create all of them before we check the first one, so that
+    // their lookups can still run in parallel.
+    final ScorerSupplier[] requiredTermScorers =
+        checkRequiredTermClausesFirst ? new ScorerSupplier[weightedClauses.size()] : null;
+    if (requiredTermScorers != null) {
+      for (int i = 0; i < requiredTermScorers.length; ++i) {
+        WeightedBooleanClause wc = weightedClauses.get(i);
+        if (wc.clause.isRequired() && wc.clause.query() instanceof TermQuery) {
+          requiredTermScorers[i] = wc.weight.scorerSupplier(context);
+          if (requiredTermScorers[i] == null) {
             return null;
           }
         }
-        firstUnchecked = i;
       }
+      for (ScorerSupplier requiredTermScorer : requiredTermScorers) {
+        // The cost of a TermQuery is its doc freq, and the query cache reports the cost of the
+        // supplier that it wraps. So a cost of 0 means that the term does not exist.
+        if (requiredTermScorer != null && requiredTermScorer.cost() == 0) {
+          return null;
+        }
+      }
+    }
 
+    for (int i = 0; i < weightedClauses.size(); ++i) {
       WeightedBooleanClause wc = weightedClauses.get(i);
       Weight w = wc.weight;
       BooleanClause c = wc.clause;
-      ScorerSupplier subScorer = w.scorerSupplier(context);
+      ScorerSupplier subScorer =
+          requiredTermScorers != null && requiredTermScorers[i] != null
+              ? requiredTermScorers[i]
+              : w.scorerSupplier(context);
       if (subScorer == null) {
         if (c.isRequired()) {
           return null;
         }
       } else {
         scorers.get(c.occur()).add(subScorer);
-        if (subScorers != null) {
-          subScorers[i] = subScorer;
-        }
       }
     }
 

@@ -303,7 +303,6 @@ public class TestBooleanQuery extends LuceneTestCase {
         for (String id : ids) {
           Document doc = new Document();
           doc.add(new StringField("id", id, Store.NO));
-          doc.add(new StringField("other_id", id, Store.NO));
           doc.add(new StringField("all", "x", Store.NO));
           w.addDocument(doc);
         }
@@ -320,43 +319,25 @@ public class TestBooleanQuery extends LuceneTestCase {
       searcher.setQueryCache(null);
 
       Query term = new TermQuery(new Term("id", "b"));
-      Query termDisjunction =
-          new BooleanQuery.Builder()
-              .add(new TermQuery(new Term("id", "b")), Occur.SHOULD)
-              .add(new TermQuery(new Term("other_id", "b")), Occur.SHOULD)
-              .build();
-      // Only "all:x" exists in the segments without "b", which is fewer than minShouldMatch.
-      Query termDisjunctionWithMinShouldMatch =
-          new BooleanQuery.Builder()
-              .add(new TermQuery(new Term("id", "b")), Occur.SHOULD)
-              .add(new TermQuery(new Term("other_id", "b")), Occur.SHOULD)
-              .add(new TermQuery(new Term("all", "x")), Occur.SHOULD)
-              .setMinimumNumberShouldMatch(2)
-              .build();
       Query presentTerm = new TermQuery(new Term("all", "x"));
-      Query[][] termClauseLists = {
-        {term},
-        {termDisjunction},
-        {termDisjunctionWithMinShouldMatch},
-        {presentTerm, term},
-        {term, presentTerm}
-      };
+      Query[][] termClauseLists = {{term}, {presentTerm, term}, {term, presentTerm}};
       for (Query[] termClauses : termClauseLists) {
         for (Occur occur : new Occur[] {Occur.FILTER, Occur.MUST}) {
           for (ScoreMode scoreMode :
               new ScoreMode[] {ScoreMode.COMPLETE_NO_SCORES, ScoreMode.COMPLETE}) {
-            for (boolean prohibitedTerm : new boolean[] {false, true}) {
+            for (boolean otherClauseFirst : new boolean[] {false, true}) {
               for (boolean queryCache : new boolean[] {false, true}) {
                 ScorerSupplierCountingQuery other = new ScorerSupplierCountingQuery();
                 BooleanQuery.Builder builder = new BooleanQuery.Builder();
+                if (otherClauseFirst) {
+                  builder.add(other, occur);
+                }
                 for (Query termClause : termClauses) {
                   builder.add(termClause, occur);
                 }
-                if (prohibitedTerm) {
-                  // A prohibited TermQuery is cheap to create and does not trigger the check.
-                  builder.add(new TermQuery(new Term("other_id", "z")), Occur.MUST_NOT);
+                if (otherClauseFirst == false) {
+                  builder.add(other, occur);
                 }
-                builder.add(other, occur);
                 if (queryCache) {
                   searcher.setQueryCache(
                       new LRUQueryCache(10, 100_000, _ -> true, Float.POSITIVE_INFINITY));
