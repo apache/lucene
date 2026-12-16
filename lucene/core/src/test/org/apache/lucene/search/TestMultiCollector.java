@@ -26,15 +26,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field;
+import org.apache.lucene.document.StringField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.Term;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.DummyTotalHitCountCollector;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.FixedBitSet;
 
 public class TestMultiCollector extends LuceneTestCase {
 
@@ -593,6 +597,252 @@ public class TestMultiCollector extends LuceneTestCase {
           assertEquals(ScoreMode.COMPLETE_NO_SCORES, c.scoreMode());
         }
       }
+    }
+  }
+
+  public void testCollectBitSet() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
+    iw.addDocument(new Document());
+    DirectoryReader reader = iw.getReader();
+    iw.close();
+    final LeafReaderContext ctx = reader.leaves().get(0);
+
+    List<BitSetRecordingCollector> collectors = new ArrayList<>();
+    for (int i = TestUtil.nextInt(random(), 2, 5); i > 0; --i) {
+      collectors.add(new BitSetRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
+    }
+    LeafCollector lc = MultiCollector.wrap(collectors).getLeafCollector(ctx);
+
+    FixedBitSet window1 = randomWindow();
+    FixedBitSet window2 = randomWindow();
+    int base2 = window1.length();
+    lc.collect(window1, 0);
+    lc.collect(window2, base2);
+    lc.finish();
+
+    List<Integer> expected = new ArrayList<>();
+    expected.addAll(docs(window1, 0));
+    expected.addAll(docs(window2, base2));
+    for (BitSetRecordingCollector collector : collectors) {
+      // Every collector got the bit sets, rather than doc IDs one by one
+      assertEquals(2, collector.bitSetCalls);
+      assertEquals(0, collector.docCalls);
+      assertEquals(expected, collector.docs);
+    }
+
+    reader.close();
+    dir.close();
+  }
+
+  public void testCollectBitSetCollectionTermination() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
+    iw.addDocument(new Document());
+    DirectoryReader reader = iw.getReader();
+    iw.close();
+    final LeafReaderContext ctx = reader.leaves().get(0);
+
+    FixedBitSet window1 = randomWindow();
+    FixedBitSet window2 = randomWindow();
+    int base2 = window1.length();
+    List<Integer> docs1 = docs(window1, 0);
+    List<Integer> docs2 = docs(window2, base2);
+
+    // c1 terminates on the first window, c2 on the second one
+    int terminateAfter1 = random().nextInt(docs1.size());
+    int terminateAfter2 = docs1.size() + random().nextInt(docs2.size());
+    BitSetRecordingCollector c1 =
+        new BitSetRecordingCollector(random().nextBoolean(), terminateAfter1);
+    BitSetRecordingCollector c2 =
+        new BitSetRecordingCollector(random().nextBoolean(), terminateAfter2);
+    LeafCollector lc = MultiCollector.wrap(c1, c2).getLeafCollector(ctx);
+
+    lc.collect(window1, 0);
+    assertTrue(c1.finishCalled);
+    assertFalse(c2.finishCalled);
+    assertEquals(docs1.subList(0, terminateAfter1), c1.docs);
+    assertEquals(docs1, c2.docs);
+
+    expectThrows(CollectionTerminatedException.class, () -> lc.collect(window2, base2));
+    assertEquals(1, c1.bitSetCalls);
+    assertTrue(c2.finishCalled);
+    List<Integer> expected2 = new ArrayList<>(docs1);
+    expected2.addAll(docs2);
+    assertEquals(expected2.subList(0, terminateAfter2), c2.docs);
+
+    reader.close();
+    dir.close();
+  }
+
+  public void testCollectBitSetRandomQueries() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    final int numDocs = atLeast(5000);
+    for (int i = 0; i < numDocs; ++i) {
+      Document doc = new Document();
+      if (random().nextBoolean()) {
+        doc.add(new StringField("f", "a", Field.Store.NO));
+      }
+      if (random().nextInt(3) == 0) {
+        doc.add(new StringField("g", "b", Field.Store.NO));
+      }
+      w.addDocument(doc);
+    }
+    final IndexReader reader = w.getReader();
+    w.close();
+    final IndexSearcher searcher = newSearcher(reader);
+
+    Query a = new TermQuery(new Term("f", "a"));
+    Query b = new TermQuery(new Term("g", "b"));
+    Query[] queries =
+        new Query[] {
+          a,
+          new ConstantScoreQuery(b),
+          new BooleanQuery.Builder()
+              .add(a, BooleanClause.Occur.SHOULD)
+              .add(b, BooleanClause.Occur.SHOULD)
+              .build(),
+          new BooleanQuery.Builder()
+              .add(a, BooleanClause.Occur.FILTER)
+              .add(b, BooleanClause.Occur.FILTER)
+              .build(),
+          MatchAllDocsQuery.INSTANCE
+        };
+    for (Query query : queries) {
+      List<Integer> expected = collectDocs(searcher, query, 1).get(0);
+      for (List<Integer> actual : collectDocs(searcher, query, TestUtil.nextInt(random(), 2, 4))) {
+        assertEquals(query.toString(), expected, actual);
+      }
+    }
+
+    reader.close();
+    dir.close();
+  }
+
+  /** Collect matches of {@code query} into {@code numCollectors} collectors. */
+  private static List<List<Integer>> collectDocs(
+      IndexSearcher searcher, Query query, int numCollectors) throws IOException {
+    List<List<BitSetRecordingCollector>> collectorsPerSlice = new ArrayList<>();
+    searcher.search(
+        query,
+        new CollectorManager<Collector, Void>() {
+          @Override
+          public Collector newCollector() {
+            List<BitSetRecordingCollector> collectors = new ArrayList<>();
+            for (int i = 0; i < numCollectors; ++i) {
+              collectors.add(
+                  new BitSetRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
+            }
+            collectorsPerSlice.add(collectors);
+            return MultiCollector.wrap(collectors);
+          }
+
+          @Override
+          public Void reduce(Collection<Collector> collectors) {
+            return null;
+          }
+        });
+    List<List<Integer>> docs = new ArrayList<>();
+    for (int i = 0; i < numCollectors; ++i) {
+      List<Integer> collectorDocs = new ArrayList<>();
+      for (List<BitSetRecordingCollector> collectors : collectorsPerSlice) {
+        collectorDocs.addAll(collectors.get(i).docs);
+      }
+      Collections.sort(collectorDocs);
+      docs.add(collectorDocs);
+    }
+    return docs;
+  }
+
+  /** Return a random window of matches, with at least one match. */
+  private static FixedBitSet randomWindow() {
+    FixedBitSet window = new FixedBitSet(TestUtil.nextInt(random(), 1, 300));
+    for (int i = 0; i < window.length(); ++i) {
+      if (random().nextBoolean()) {
+        window.set(i);
+      }
+    }
+    window.set(random().nextInt(window.length()));
+    return window;
+  }
+
+  private static List<Integer> docs(FixedBitSet window, int base) {
+    List<Integer> docs = new ArrayList<>();
+    for (int i = 0; i < window.length(); ++i) {
+      if (window.get(i)) {
+        docs.add(base + i);
+      }
+    }
+    return docs;
+  }
+
+  /**
+   * Records collected doc IDs, and whether they were collected one by one or through a bit set.
+   * Throws a {@link CollectionTerminatedException} after {@code terminateAfter} docs.
+   */
+  private static class BitSetRecordingCollector extends SimpleCollector {
+
+    final List<Integer> docs = new ArrayList<>();
+    private final boolean useIntoArray;
+    private final int terminateAfter;
+    private int docBase;
+    int bitSetCalls;
+    int docCalls;
+    boolean finishCalled;
+
+    BitSetRecordingCollector(boolean useIntoArray, int terminateAfter) {
+      this.useIntoArray = useIntoArray;
+      this.terminateAfter = terminateAfter;
+    }
+
+    @Override
+    protected void doSetNextReader(LeafReaderContext context) throws IOException {
+      docBase = context.docBase;
+    }
+
+    @Override
+    public void collect(int doc) throws IOException {
+      docCalls++;
+      record(doc);
+    }
+
+    @Override
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      bitSetCalls++;
+      if (useIntoArray) {
+        int[] buffer = new int[7];
+        int from = 0;
+        while (from < bitSet.length()) {
+          int count = bitSet.intoArray(from, bitSet.length(), docIdBase, buffer);
+          if (count == 0) {
+            break;
+          }
+          for (int i = 0; i < count; ++i) {
+            record(buffer[i]);
+          }
+          from = buffer[count - 1] + 1 - docIdBase;
+        }
+      } else {
+        bitSet.forEach(0, bitSet.length(), docIdBase, this::record);
+      }
+    }
+
+    private void record(int doc) {
+      if (docs.size() >= terminateAfter) {
+        throw new CollectionTerminatedException();
+      }
+      docs.add(docBase + doc);
+    }
+
+    @Override
+    public void finish() {
+      finishCalled = true;
+    }
+
+    @Override
+    public ScoreMode scoreMode() {
+      return ScoreMode.COMPLETE_NO_SCORES;
     }
   }
 

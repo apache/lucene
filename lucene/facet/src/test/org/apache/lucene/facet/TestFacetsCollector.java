@@ -148,8 +148,7 @@ public class TestFacetsCollector extends FacetTestCase {
                 .add(new TermQuery(new Term("f", "b")), BooleanClause.Occur.MUST)
                 .build());
 
-    FacetsCollector facetsCollector = new FacetsCollector();
-    searcher.search(query, facetsCollector);
+    FacetsCollector facetsCollector = searcher.search(query, new FacetsCollectorManager());
 
     int actualMatches = 0;
     for (MatchingDocs matchingDocs : facetsCollector.getMatchingDocs()) {

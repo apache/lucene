@@ -58,8 +58,8 @@ class DisjunctionIntervalsSource extends IntervalsSource {
   private static Collection<IntervalsSource> simplify(Collection<IntervalsSource> sources) {
     Set<IntervalsSource> simplified = new HashSet<>();
     for (IntervalsSource source : sources) {
-      if (source instanceof DisjunctionIntervalsSource) {
-        simplified.addAll(source.pullUpDisjunctions());
+      if (source instanceof DisjunctionIntervalsSource nested && nested.pullUpDisjunctions) {
+        simplified.addAll(nested.subSources);
       } else {
         simplified.add(source);
       }
@@ -144,11 +144,25 @@ class DisjunctionIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    if (pullUpDisjunctions) {
-      return subSources;
+  public int maxExtent() {
+    int maxExtent = 0;
+    for (IntervalsSource subSource : subSources) {
+      maxExtent = Math.max(maxExtent, subSource.maxExtent());
     }
-    return Collections.singletonList(this);
+    return maxExtent;
+  }
+
+  @Override
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    if (pullUpDisjunctions == false) {
+      return Collections.singletonList(this);
+    }
+    // the sub-sources may themselves group disjunctions in a way the caller cannot accept
+    List<IntervalsSource> pulledUp = new ArrayList<>();
+    for (IntervalsSource subSource : subSources) {
+      pulledUp.addAll(subSource.pullUpDisjunctions(maxGaps));
+    }
+    return pulledUp;
   }
 
   static class DisjunctionIntervalIterator extends IntervalIterator {
