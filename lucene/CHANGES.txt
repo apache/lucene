@@ -475,11 +475,6 @@ Optimizations
 
 Bug Fixes
 ---------------------
-* GITHUB#17154: BooleanQuery skips a segment again when a required TermQuery, or a required
-  disjunction of TermQuery, matches no document of the segment and comes before costlier
-  required clauses. Since GITHUB#13359, TermQuery may defer its terms lookup, so these
-  costlier clauses were created on segments that could not match. (Jiping Li)
-
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
   alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
   interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
@@ -725,6 +720,15 @@ Other
 
 * GITHUB#17152: Change SerialIOCountingDirectory to not use CloseableThreadLocal with a value type (java.lang.Boolean)
   to ensure it works with value types (Java 28+).  (Uwe Schindler)
+
+======================= Lucene 10.6.2 =======================
+
+Bug Fixes
+---------------------
+* GITHUB#17154: BooleanQuery skips a segment again when a required TermQuery, or a required
+  disjunction of TermQuery, matches no document of the segment and comes before costlier
+  required clauses. Since GITHUB#13359, TermQuery may defer its terms lookup, so these
+  costlier clauses were created on segments that could not match. (Jiping Li)
 
 ======================= Lucene 10.6.1 =======================
 
