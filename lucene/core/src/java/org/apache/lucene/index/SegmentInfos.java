@@ -378,7 +378,7 @@ public final class SegmentInfos implements Cloneable, Iterable<SegmentCommitInfo
 
   private static void parseSegmentInfos(
       Directory directory,
-      DataInput input,
+      ChecksumIndexInput input,
       SegmentInfos infos,
       int format,
       int minSupportedMajorVersion)
@@ -479,6 +479,18 @@ public final class SegmentInfos implements Cloneable, Iterable<SegmentCommitInfo
           final int fieldNumber = CodecUtil.readBEInt(input);
           final long baseGen = CodecUtil.readBELong(input);
           final int numDeltas = CodecUtil.readBEInt(input);
+          // Validate against the bytes left before the footer, so that a corrupt count cannot
+          // trigger a huge allocation before the checksum is verified.
+          final long remaining = input.length() - input.getFilePointer() - CodecUtil.footerLength();
+          if (numDeltas < 0 || (long) numDeltas * Long.BYTES > remaining) {
+            throw new CorruptIndexException(
+                "invalid doc-values overlay delta count: "
+                    + numDeltas
+                    + " ("
+                    + remaining
+                    + " bytes remaining)",
+                input);
+          }
           final long[] deltaGens = new long[numDeltas];
           for (int g = 0; g < numDeltas; g++) {
             deltaGens[g] = CodecUtil.readBELong(input);
