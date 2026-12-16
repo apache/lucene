@@ -107,12 +107,17 @@ public final class StripedFrequencyTracker implements Accountable {
     return stripes[stripe].buffer.length;
   }
 
-  private Stripe stripeFor(int key) {
+  /** Return the index of the stripe that {@code key} maps to. */
+  int stripeIndex(int key) {
     if (stripes.length == 1) {
-      return stripes[0];
+      return 0;
     }
     // Fibonacci hashing: use the high bits so the stripe choice is independent of the low bits
-    return stripes[(key * 0x9E3779B9) >>> stripeShift];
+    return (key * 0x9E3779B9) >>> stripeShift;
+  }
+
+  private Stripe stripeFor(int key) {
+    return stripes[stripeIndex(key)];
   }
 
   @Override

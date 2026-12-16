@@ -16,6 +16,7 @@
  */
 package org.apache.lucene.util;
 
+import java.util.ArrayDeque;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import org.apache.lucene.tests.util.LuceneTestCase;
@@ -122,6 +123,94 @@ public class TestStripedFrequencyTracker extends LuceneTestCase {
       adds[key]++;
       assertTrue(tracker.frequency(key) <= adds[key]);
     }
+  }
+
+  public void testFrequencyMatchesModel() {
+    for (int iter = 0; iter < 20; ++iter) {
+      int historySize =
+          random().nextBoolean()
+              ? TestUtil.nextInt(random(), 2, 63)
+              : TestUtil.nextInt(random(), 64, 5000);
+      int sentinel = random().nextInt();
+      StripedFrequencyTracker tracker = new StripedFrequencyTracker(historySize, sentinel);
+
+      // reference model: one FIFO per stripe, initially full of sentinels
+      int numStripes = tracker.numStripes();
+      @SuppressWarnings({"unchecked", "rawtypes"})
+      ArrayDeque<Integer>[] model = new ArrayDeque[numStripes];
+      for (int i = 0; i < numStripes; ++i) {
+        model[i] = new ArrayDeque<>();
+        for (int j = 0; j < tracker.stripeSize(i); ++j) {
+          model[i].addLast(sentinel);
+        }
+      }
+
+      // a small pool of keys so that keys repeat and stripes fill up and evict
+      int[] keys = new int[TestUtil.nextInt(random(), 1, 3 * historySize)];
+      for (int i = 0; i < keys.length; ++i) {
+        keys[i] = random().nextInt();
+      }
+
+      int numOps = TestUtil.nextInt(random(), historySize, 10 * historySize);
+      for (int op = 0; op < numOps; ++op) {
+        int key = keys[random().nextInt(keys.length)];
+        tracker.add(key);
+        ArrayDeque<Integer> stripe = model[tracker.stripeIndex(key)];
+        stripe.pollFirst();
+        stripe.addLast(key);
+
+        int probe = random().nextBoolean() ? key : keys[random().nextInt(keys.length)];
+        assertEquals(
+            "historySize=" + historySize + ", op=" + op,
+            count(model[tracker.stripeIndex(probe)], probe),
+            tracker.frequency(probe));
+      }
+      for (int key : keys) {
+        assertEquals(count(model[tracker.stripeIndex(key)], key), tracker.frequency(key));
+      }
+      assertEquals(
+          count(model[tracker.stripeIndex(sentinel)], sentinel), tracker.frequency(sentinel));
+    }
+  }
+
+  public void testSingleStripeMatchesGlobalHistory() {
+    // below 64 entries there is a single stripe, so the tracker must behave exactly like a single
+    // ring buffer over the whole history (the previous FrequencyTrackingRingBuffer)
+    for (int iter = 0; iter < 20; ++iter) {
+      int historySize = TestUtil.nextInt(random(), 2, 63);
+      int sentinel = random().nextInt();
+      StripedFrequencyTracker tracker = new StripedFrequencyTracker(historySize, sentinel);
+      assertEquals(1, tracker.numStripes());
+
+      ArrayDeque<Integer> history = new ArrayDeque<>();
+      for (int i = 0; i < historySize; ++i) {
+        history.addLast(sentinel);
+      }
+      int numKeys = TestUtil.nextInt(random(), 1, 2 * historySize);
+      int numOps = TestUtil.nextInt(random(), historySize, 10 * historySize);
+      for (int op = 0; op < numOps; ++op) {
+        int key = random().nextInt(numKeys);
+        tracker.add(key);
+        history.pollFirst();
+        history.addLast(key);
+        for (int k = 0; k < numKeys; ++k) {
+          assertEquals(
+              "historySize=" + historySize + ", op=" + op + ", key=" + k,
+              count(history, k),
+              tracker.frequency(k));
+        }
+      }
+    }
+  }
+
+  private static int count(ArrayDeque<Integer> history, int key) {
+    int count = 0;
+    for (int value : history) {
+      if (value == key) {
+        ++count;
+      }
+    }
+    return count;
   }
 
   public void testRamBytesUsed() {
