@@ -106,6 +106,16 @@ public class ScalarQuantizer {
   }
 
   /**
+   * Returns if the quantization is degenerate - the min and max are the same, indicating the
+   * quantization doesn't actually have any useful information in it.
+   *
+   * <p>This can happen if the segment only contains one vector.
+   */
+  public boolean isDegenerate() {
+    return minQuantile == maxQuantile;
+  }
+
+  /**
    * Quantize a float vector into a byte vector
    *
    * @param src the source vector
