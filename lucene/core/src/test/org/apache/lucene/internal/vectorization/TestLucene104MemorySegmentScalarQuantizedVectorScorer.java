@@ -218,6 +218,25 @@ public class TestLucene104MemorySegmentScalarQuantizedVectorScorer extends Lucen
     }
   }
 
+  /** The query side vectors of an asymmetric encoding are not vectors to score against. */
+  public void testQuerySideTargetIsRejected() throws IOException {
+    try (Directory dir = new MMapDirectory(createTempDir("testQuerySideTarget"))) {
+      for (ScalarEncoding encoding : ScalarEncoding.values()) {
+        if (encoding.isAsymmetric() == false) {
+          continue;
+        }
+        try (MockLucene104Vectors vectors =
+            new MockLucene104Vectors(dir, encoding, VectorSimilarityFunction.DOT_PRODUCT, 64, 3)) {
+          expectThrows(
+              IllegalArgumentException.class,
+              () ->
+                  MEMSEG_SCORER.getRandomVectorScorerSupplier(
+                      vectors.similarity, vectors.queryValues, vectors.queryValues));
+        }
+      }
+    }
+  }
+
   public void testShortInputIsRejected() throws IOException {
     try (Directory dir = new MMapDirectory(createTempDir("testShortInput"))) {
       try (MockLucene104Vectors vectors =

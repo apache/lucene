@@ -142,7 +142,19 @@ final class Lucene104MemorySegmentScalarQuantizedVectorScorer
       if (segment == null) {
         return null;
       }
+      ScalarEncoding encoding = values.getScalarEncoding();
+      int dimension = values.dimension();
       int packedLength = values.getVectorByteLength();
+      // the query side vectors of an asymmetric encoding have another length
+      if (packedLength != encoding.getDocPackedLength(dimension)) {
+        throw new IllegalArgumentException(
+            "packedLength="
+                + packedLength
+                + " differs from expected="
+                + encoding.getDocPackedLength(dimension)
+                + " for "
+                + encoding);
+      }
       int stride = packedLength + CORRECTIONS_BYTES;
       if (segment.byteSize() < (long) stride * values.size()) {
         throw new CorruptIndexException("input length is less than expected vector data", slice);
@@ -150,9 +162,9 @@ final class Lucene104MemorySegmentScalarQuantizedVectorScorer
       return new QuantizedVectorField(
           segment,
           similarity,
-          values.getScalarEncoding(),
+          encoding,
           values.size(),
-          values.dimension(),
+          dimension,
           values.getCentroidDP(),
           packedLength,
           stride);
