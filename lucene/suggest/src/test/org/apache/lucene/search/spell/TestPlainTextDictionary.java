@@ -30,7 +30,7 @@ public class TestPlainTextDictionary extends LuceneTestCase {
     PlainTextDictionary ptd = new PlainTextDictionary(new StringReader(input));
     Directory ramDir = newDirectory();
     SpellChecker spellChecker = new SpellChecker(ramDir);
-    spellChecker.indexDictionary(ptd, newIndexWriterConfig(null), false);
+    spellChecker.indexDictionary(ptd, newIndexWriterConfig(), false);
     String[] similar = spellChecker.suggestSimilar("", 2);
     assertEquals(0, similar.length);
     similar = spellChecker.suggestSimilar("treeword", 2);

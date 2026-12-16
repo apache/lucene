@@ -361,9 +361,7 @@ public class TestIndexWriterMerging extends LuceneTestCase {
 
     IndexWriter deleter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 10; i++) {
       if (i % 2 == 0) {
         deleter.deleteDocuments(new Term("id", "" + i));
@@ -406,9 +404,7 @@ public class TestIndexWriterMerging extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(newStringField("id", "1", Field.Store.NO));
@@ -532,9 +528,7 @@ public class TestIndexWriterMerging extends LuceneTestCase {
 
     IndexWriter deleter =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < 10; i++) {
       if (i % 2 == 0) {
         deleter.deleteDocuments(new Term("id", "" + i));
@@ -564,9 +558,7 @@ public class TestIndexWriterMerging extends LuceneTestCase {
     Directory dir = newDirectory();
     IndexWriter iw =
         new IndexWriter(
-            dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document doc = new Document();
     doc.add(newStringField("id", "1", Field.Store.NO));
@@ -719,9 +711,7 @@ public class TestIndexWriterMerging extends LuceneTestCase {
     try (Directory dir = newDirectory();
         IndexWriter writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE))) {
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE))) {
 
       Document doc = new Document();
       doc.add(newTextField("field", "content", Field.Store.YES));

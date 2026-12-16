@@ -81,7 +81,7 @@ tasks.register("regenerateAntlr", {
       buildGlobals.modifyFile(file, {text ->
         text = text.replaceAll("public ((interface|class) Javascript\\w+)", "\$1")
         text = text.replaceAll("// Generated from .*",
-            """
+          """
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements.  See the NOTICE file distributed with

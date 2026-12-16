@@ -1040,7 +1040,7 @@ final class ReadersAndUpdates {
 
     // if there is a reader open, reopen it to reflect the updates
     if (reader != null) {
-      swapNewReaderWithLatestLiveDocs();
+      reopenReaderAfterWritingUpdates(infoStream);
     }
 
     if (infoStream.isEnabled("BD")) {
@@ -1091,7 +1091,6 @@ final class ReadersAndUpdates {
             true);
     try {
       pendingDeletes.onNewReader(newReader, info);
-      reader.decRef();
     } catch (Throwable t) {
       newReader.decRef();
       throw t;
@@ -1100,7 +1099,44 @@ final class ReadersAndUpdates {
   }
 
   private void swapNewReaderWithLatestLiveDocs() throws IOException {
-    reader = createNewReaderWithLatestLiveDocs(reader);
+    SegmentReader stale = reader;
+    reader = createNewReaderWithLatestLiveDocs(stale);
+    stale.decRef();
+  }
+
+  /** Returns a new reader and releases the caller's reference to {@code stale}. */
+  private SegmentReader replaceWithNewReaderWithLatestLiveDocs(SegmentReader stale)
+      throws IOException {
+    SegmentReader newReader = createNewReaderWithLatestLiveDocs(stale);
+    try {
+      stale.decRef();
+    } catch (Throwable t) {
+      newReader.decRef();
+      throw t;
+    }
+    return newReader;
+  }
+
+  // The updates are already written and recorded in info when this runs, so a failure here must
+  // not escape: the caller would skip the checkpoint and the deleter would remove the new files.
+  // A reader that could not be reopened is dropped, and opened again on next use.
+  private void reopenReaderAfterWritingUpdates(InfoStream infoStream) {
+    SegmentReader stale = reader;
+    try {
+      reader = createNewReaderWithLatestLiveDocs(stale);
+    } catch (IOException e) {
+      if (infoStream.isEnabled("BD")) {
+        infoStream.message("BD", "failed to reopen reader after writing field updates: " + e);
+      }
+      reader = null;
+    }
+    try {
+      stale.decRef();
+    } catch (IOException e) {
+      if (infoStream.isEnabled("BD")) {
+        infoStream.message("BD", "failed to release reader after writing field updates: " + e);
+      }
+    }
   }
 
   /** Returns a reader for merge, with the latest doc values updates and deletions. */
@@ -1111,7 +1147,7 @@ final class ReadersAndUpdates {
         || reader.getSegmentInfo().getDelGen() != pendingDeletes.info.getDelGen()) {
       // beware of zombies:
       assert pendingDeletes.getLiveDocs() != null;
-      reader = createNewReaderWithLatestLiveDocs(reader);
+      reader = replaceWithNewReaderWithLatestLiveDocs(reader);
     }
     assert pendingDeletes.verifyDocCounts(reader);
     MergePolicy.MergeReader mergeReader =
