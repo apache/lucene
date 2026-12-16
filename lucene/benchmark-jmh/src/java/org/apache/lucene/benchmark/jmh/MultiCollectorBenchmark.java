@@ -19,6 +19,7 @@ package org.apache.lucene.benchmark.jmh;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.facet.FacetsCollector;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
@@ -84,7 +85,11 @@ public class MultiCollectorBenchmark {
   @Param({"0.01", "0.1", "0.5"})
   double density;
 
-  @Param({"1", "4", "8"})
+  /**
+   * Number of collectors wrapped in the {@link MultiCollector}; {@code facetsPlusTopScoreDocs} uses
+   * {@code numCollectors / 2} (top hits, facets) pairs.
+   */
+  @Param({"2"})
   int numCollectors;
 
   @Param({
@@ -94,7 +99,9 @@ public class MultiCollectorBenchmark {
     "largeNumHitsTopDocs",
     "cachingTotalHitCount",
     "positiveScoresOnlyTopScoreDocs",
-    "filterTotalHitCount"
+    "filterTotalHitCount",
+    "facets",
+    "facetsPlusTopScoreDocs"
   })
   String collectorKind;
 
@@ -126,13 +133,16 @@ public class MultiCollectorBenchmark {
         ConstantScoreScorerSupplier.fromIterator(iterator, 1f, ScoreMode.COMPLETE_NO_SCORES, maxDoc)
             .bulkScorer();
 
-    // Real collectors need a real leaf context; the index contents are irrelevant
     dir = new ByteBuffersDirectory();
     try (IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig())) {
-      writer.addDocument(new Document());
+      Document doc = new Document();
+      for (int i = 0; i < maxDoc; ++i) {
+        writer.addDocument(doc);
+      }
+      writer.forceMerge(1);
     }
     reader = DirectoryReader.open(dir);
-    context = reader.leaves().get(0);
+    context = reader.leaves().getFirst();
   }
 
   @TearDown(Level.Trial)
@@ -144,10 +154,25 @@ public class MultiCollectorBenchmark {
   @Setup(Level.Invocation)
   public void setupInvocation() throws IOException {
     iterator.setDocId(-1);
-    collectors = new Collector[numCollectors];
-    inner = new Collector[numCollectors];
-    for (int i = 0; i < numCollectors; ++i) {
-      newCollector(i);
+    if (collectorKind.equals("facetsPlusTopScoreDocs")) {
+      // MultiCollector as built by FacetsCollectorManager.search
+      if (numCollectors % 2 != 0) {
+        throw new IllegalArgumentException(
+            "facetsPlusTopScoreDocs needs an even numCollectors, got " + numCollectors);
+      }
+      collectors = new Collector[numCollectors];
+      inner = new Collector[numCollectors];
+      for (int i = 0; i < numCollectors / 2; ++i) {
+        collectors[2 * i] =
+            inner[2 * i] = new TopScoreDocCollectorManager(10, Integer.MAX_VALUE).newCollector();
+        collectors[2 * i + 1] = inner[2 * i + 1] = new FacetsCollector(false);
+      }
+    } else {
+      collectors = new Collector[numCollectors];
+      inner = new Collector[numCollectors];
+      for (int i = 0; i < numCollectors; ++i) {
+        newCollector(i);
+      }
     }
     leafCollector = MultiCollector.wrap(collectors).getLeafCollector(context);
   }
@@ -175,6 +200,7 @@ public class MultiCollectorBenchmark {
         inner[i] = c;
         collectors[i] = new PositiveScoresOnlyCollector(c);
       }
+      case "facets" -> collectors[i] = inner[i] = new FacetsCollector(false);
       case "filterTotalHitCount" -> {
         c = new TotalHitCountCollector();
         inner[i] = c;
@@ -187,15 +213,20 @@ public class MultiCollectorBenchmark {
   @Benchmark
   public int score() throws IOException {
     scorer.score(leafCollector, (Bits) null, 0, DocIdSetIterator.NO_MORE_DOCS);
+    leafCollector.finish();
     int total = 0;
     for (Collector collector : inner) {
       int hits;
-      if (collector instanceof TotalHitCountCollector t) {
-        hits = t.getTotalHits();
-      } else if (collector instanceof LargeNumHitsTopDocsCollector l) {
-        hits = (int) l.topDocs().totalHits.value();
-      } else {
-        hits = ((TopDocsCollector<?>) collector).getTotalHits();
+      switch (collector) {
+        case TotalHitCountCollector t -> hits = t.getTotalHits();
+        case FacetsCollector f -> {
+          hits = 0;
+          for (FacetsCollector.MatchingDocs matchingDocs : f.getMatchingDocs()) {
+            hits += matchingDocs.totalHits();
+          }
+        }
+        case LargeNumHitsTopDocsCollector l -> hits = (int) l.topDocs().totalHits.value();
+        case null, default -> hits = ((TopDocsCollector<?>) collector).getTotalHits();
       }
       if (hits != expectedHitCount) {
         throw new AssertionError(

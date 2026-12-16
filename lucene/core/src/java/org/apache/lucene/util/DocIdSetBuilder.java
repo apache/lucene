@@ -61,7 +61,7 @@ public final class DocIdSetBuilder {
      * @param docIdBase The docId that bits[0] corresponds to. More generally, the i-th bit of
      *     {@code bits} is interpreted as corresponding to the docID {@code i + docIdBase}.
      */
-    void add(FixedBitSet bits, int docIdBase);
+    void add(FixedBitSet bits, int docIdBase) throws IOException;
 
     /**
      * Adds a contiguous range of doc IDs from {@code min} to {@code max}.
@@ -170,20 +170,8 @@ public final class DocIdSetBuilder {
     }
 
     @Override
-    public void add(FixedBitSet bits, int docIdBase) {
-      final long[] words = bits.getBits();
-      final int numWords = FixedBitSet.bits2words(bits.length());
-      final int[] array = buffer.array;
-      int length = buffer.length;
-      for (int i = 0; i < numWords; ++i) {
-        long word = words[i];
-        final int base = docIdBase + (i << 6);
-        while (word != 0) {
-          array[length++] = base + Long.numberOfTrailingZeros(word);
-          word &= word - 1;
-        }
-      }
-      buffer.length = length;
+    public void add(FixedBitSet bits, int docIdBase) throws IOException {
+      bits.forEach(0, bits.length(), docIdBase, this::add);
     }
 
     @Override

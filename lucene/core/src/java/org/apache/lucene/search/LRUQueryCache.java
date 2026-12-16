@@ -671,24 +671,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           @Override
-          public void collect(FixedBitSet bitSet, int docIdBase) {
-            final long[] words = bitSet.getBits();
-            final int numWords = FixedBitSet.bits2words(bitSet.length());
-            for (int i = 0; i < numWords; ++i) {
-              long word = words[i];
-              if (word == 0L) {
-                continue;
-              }
-              final int base = docIdBase + (i << 6);
-              if (word == -1L) {
-                builder.add(base, base + Long.SIZE);
-              } else {
-                do {
-                  builder.add(base + Long.numberOfTrailingZeros(word));
-                  word &= word - 1;
-                } while (word != 0L);
-              }
-            }
+          public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+            bitSet.forEach(0, bitSet.length(), docIdBase, builder::add);
           }
         },
         null,

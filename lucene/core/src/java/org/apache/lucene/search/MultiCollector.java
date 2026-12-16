@@ -230,6 +230,11 @@ public class MultiCollector implements Collector {
 
     @Override
     public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      // The optimal strategy depends on the number and types of sub collectors as well as the
+      // density of the bitset. Here we assume that `collectors.length` is relatively small and
+      // `bitSet` is relatively dense so we can leverage bulk optimizations and the JVM can avoid
+      // repeatedly resolving virtual method calls.
+
       for (int i = 0; i < collectors.length; ++i) {
         final LeafCollector collector = collectors[i];
         if (collector != null) {
