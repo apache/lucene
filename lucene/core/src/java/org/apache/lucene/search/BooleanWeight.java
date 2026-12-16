@@ -59,8 +59,11 @@ final class BooleanWeight extends Weight {
    */
   private final boolean[] requiredTermOrTermDisjunctionClauses;
 
-  /** Whether any of {@link #requiredTermOrTermDisjunctionClauses} is set. */
-  private final boolean hasRequiredTermOrTermDisjunctionClauses;
+  /**
+   * Whether a clause that is not a {@link TermQuery} comes after one of {@link
+   * #requiredTermOrTermDisjunctionClauses}. If not, {@link #scorerSupplier} has nothing to check.
+   */
+  private final boolean checkRequiredTermClauses;
 
   BooleanWeight(BooleanQuery query, IndexSearcher searcher, ScoreMode scoreMode, float boost)
       throws IOException {
@@ -77,16 +80,18 @@ final class BooleanWeight extends Weight {
     }
     termClauses = new boolean[weightedClauses.size()];
     requiredTermOrTermDisjunctionClauses = new boolean[weightedClauses.size()];
-    boolean hasRequiredTermOrTermDisjunction = false;
+    boolean seenRequiredTermClause = false;
+    boolean check = false;
     for (int i = 0; i < weightedClauses.size(); ++i) {
       BooleanClause c = weightedClauses.get(i).clause;
       termClauses[i] = c.query() instanceof TermQuery;
+      check |= seenRequiredTermClause && termClauses[i] == false;
       if (c.isRequired()) {
         requiredTermOrTermDisjunctionClauses[i] = termClauses[i] || isTermDisjunction(c.query());
-        hasRequiredTermOrTermDisjunction |= requiredTermOrTermDisjunctionClauses[i];
+        seenRequiredTermClause |= requiredTermOrTermDisjunctionClauses[i];
       }
     }
-    hasRequiredTermOrTermDisjunctionClauses = hasRequiredTermOrTermDisjunction;
+    checkRequiredTermClauses = check;
   }
 
   private static boolean isTermDisjunction(Query query) {
@@ -342,7 +347,7 @@ final class BooleanWeight extends Weight {
     // since the last check. TermQuery clauses are cheap to create and do not trigger a check, so
     // the lookups of consecutive TermQuery clauses can still run in parallel.
     final ScorerSupplier[] subScorers =
-        hasRequiredTermOrTermDisjunctionClauses ? new ScorerSupplier[weightedClauses.size()] : null;
+        checkRequiredTermClauses ? new ScorerSupplier[weightedClauses.size()] : null;
     int firstUnchecked = 0;
     for (int i = 0; i < weightedClauses.size(); ++i) {
       if (subScorers != null && termClauses[i] == false) {
