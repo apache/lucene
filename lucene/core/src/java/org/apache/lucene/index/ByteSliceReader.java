@@ -55,7 +55,7 @@ final class ByteSliceReader extends DataInput {
 
     final int firstSize = ByteSlicePool.LEVEL_SIZE_ARRAY[0];
 
-    if (startIndex + firstSize >= endIndex) {
+    if (endIndex - startIndex <= firstSize) {
       // There is only this one slice to read
       limit = endIndex & ByteBlockPool.BYTE_BLOCK_MASK;
     } else limit = upto + firstSize - 4;
@@ -106,7 +106,7 @@ final class ByteSliceReader extends DataInput {
     buffer = pool.getBuffer(bufferUpto);
     upto = nextIndex & ByteBlockPool.BYTE_BLOCK_MASK;
 
-    if (nextIndex + newSize >= endIndex) {
+    if (endIndex - nextIndex <= newSize) {
       // We are advancing to the final slice
       assert endIndex - nextIndex > 0;
       limit = endIndex - bufferOffset;
