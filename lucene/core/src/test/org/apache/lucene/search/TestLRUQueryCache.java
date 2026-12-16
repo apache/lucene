@@ -1515,6 +1515,132 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IOUtils.close(w, reader, dir, queryCache);
   }
 
+  public void testDenseEntryCostsItsWorstCase() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, new IndexWriterConfig());
+    Document doc = new Document();
+    doc.add(new StringField("color", "red", Store.NO));
+    for (int i = 0; i < 1000; i++) {
+      w.addDocument(doc);
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    LRUQueryCache queryCache =
+        new LRUQueryCache(1000, 10_000_000, _ -> true, Float.POSITIVE_INFINITY, 1, null);
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    Query red = new TermQuery(new Term("color", "red"));
+    searcher.search(new ConstantScoreQuery(red), 1);
+    assertEquals(1, queryCache.getCacheSize());
+    assertEquals(
+        LRUQueryCache.worstCaseEntryBytes(1000) + RamUsageEstimator.sizeOf(red, 32),
+        queryCache.ramBytesUsed());
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
+  public void testQueryIsCappedAtItsShareOfThePartition() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w =
+        new IndexWriter(dir, new IndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    Document doc = new Document();
+    doc.add(new StringField("color", "red", Store.NO));
+    doc.add(new StringField("shape", "round", Store.NO));
+    for (int i = 0; i < 8; i++) {
+      for (int j = 0; j < 1000; j++) {
+        w.addDocument(doc);
+      }
+      w.commit();
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    assertEquals(8, reader.leaves().size());
+    // the per-query cap fits 3 of the 8 segments
+    long maxRamBytesUsed = 5 * 3 * LRUQueryCache.worstCaseEntryBytes(1000);
+    AtomicInteger builds = new AtomicInteger();
+    LRUQueryCache queryCache =
+        new LRUQueryCache(1000, maxRamBytesUsed, _ -> true, Float.POSITIVE_INFINITY, 1, null) {
+          @Override
+          protected CacheAndCount cacheImpl(BulkScorer scorer, int maxDoc) throws IOException {
+            builds.incrementAndGet();
+            return super.cacheImpl(scorer, maxDoc);
+          }
+        };
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    Query red = new ConstantScoreQuery(new TermQuery(new Term("color", "red")));
+    searcher.search(red, 1);
+    assertEquals(3, queryCache.getCacheSize());
+    assertEquals(3, builds.get());
+
+    // at its cap, so nothing gets built, and results still cover every segment
+    assertEquals(8000, (int) searcher.search(red, DummyTotalHitCountCollector.createManager()));
+    assertEquals(3, builds.get());
+
+    // another query gets its own 3 entries without evicting the first one's
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("shape", "round"))), 1);
+    assertEquals(6, queryCache.getCacheSize());
+    assertEquals(0, queryCache.getEvictionCount());
+    queryCache.assertConsistent();
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
+  public void testEntryOverCapIsRefusedByActualSize() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, new IndexWriterConfig());
+    Document doc = new Document();
+    doc.add(new StringField("color", "red", Store.NO));
+    for (int i = 0; i < 1000; i++) {
+      w.addDocument(doc);
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    long cap = LRUQueryCache.worstCaseEntryBytes(1000);
+    // passes the worst-case check, but the entry that gets built is bigger than the cap
+    LRUQueryCache queryCache =
+        new LRUQueryCache(1000, 5 * cap, _ -> true, Float.POSITIVE_INFINITY, 1, null) {
+          @Override
+          protected CacheAndCount cacheImpl(BulkScorer scorer, int maxDoc) {
+            return new CacheAndCount(DocIdSet.EMPTY, 0) {
+              @Override
+              public long ramBytesUsed() {
+                return cap + 1;
+              }
+            };
+          }
+        };
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    assertEquals(0, queryCache.getCacheCount());
+    assertEquals(0, queryCache.ramBytesUsed());
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
+  public void testSegmentTooLargeForPartitionIsNotCached() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, new IndexWriterConfig());
+    Document doc = new Document();
+    doc.add(new StringField("color", "red", Store.NO));
+    for (int i = 0; i < 1000; i++) {
+      w.addDocument(doc);
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    // one byte short of fitting a dense entry for this segment
+    long maxRamBytesUsed = 5 * (LRUQueryCache.worstCaseEntryBytes(1000) - 1);
+    LRUQueryCache queryCache =
+        new LRUQueryCache(1000, maxRamBytesUsed, _ -> true, Float.POSITIVE_INFINITY, 1, null);
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    assertEquals(0, queryCache.getCacheCount());
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
   public void testRefuseToCacheTooLargeEntries() throws IOException {
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);
