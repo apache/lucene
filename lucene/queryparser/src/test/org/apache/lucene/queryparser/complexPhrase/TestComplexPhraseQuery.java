@@ -37,6 +37,7 @@ import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.analysis.MockSynonymAnalyzer;
+import org.apache.lucene.tests.analysis.MockTokenizer;
 import org.apache.lucene.tests.util.LuceneTestCaseJupiter;
 import org.apache.lucene.util.IOUtils;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,9 @@ public class TestComplexPhraseQuery extends LuceneTestCaseJupiter {
     new DocData("hapax neverson", "6", "never matches"),
     new DocData("dog cigar", "7", "just for synonyms"),
     new DocData("dogs don't smoke cigarettes", "8", "just for synonyms"),
+    new DocData("guinea pig food", "9", "just for synonyms"),
+    new DocData("cavy food", "10", "just for synonyms"),
+    new DocData("guinea food", "11", "just for synonyms"),
   };
 
   private IndexSearcher searcher;
@@ -112,6 +116,29 @@ public class TestComplexPhraseQuery extends LuceneTestCaseJupiter {
     checkMatches("\"dogs cigar*\"~2", "7,8", synonym);
     // synonym is unidirectional
     checkMatches("\"dog cigar*\"~2", "7", synonym);
+  }
+
+  @Test
+  public void testAnalyzedTermsAreSequential() throws Exception {
+    // plain words next to a wildcard
+    checkMatches("\"john percival smi*\"", "3");
+    checkMatches("\"john percival smith\"", "3");
+    // a term the analyzer splits into several positions (GITHUB#13680)
+    Analyzer letters = new MockAnalyzer(random(), MockTokenizer.SIMPLE, true);
+    checkMatches("\"john-percival smi*\"", "3", letters);
+    checkMatches("\"john-percival smith\"", "3", letters);
+    checkMatches("\"john-percival^2 smi*\"", "3", letters);
+    checkMatches("\"(john-percival OR johathon) smi*\"", "2,3", letters);
+    checkMatches("\"(jo* -john-percival) smi*\"~1", "1,2", letters);
+  }
+
+  @Test
+  public void testMultiWordSynonyms() throws Exception {
+    MockSynonymAnalyzer synonym = new MockSynonymAnalyzer(); // "guinea pig" -> "cavy"
+    checkMatches("\"guinea pig\"", "9,10", synonym);
+    checkMatches("\"guinea pig food\"", "9,10", synonym);
+    checkMatches("\"guinea pig foo*\"", "9,10", synonym);
+    checkMatches("\"dogs don't smo*\"", "8", synonym); // "dogs" -> "dog" at one position
   }
 
   @Test
