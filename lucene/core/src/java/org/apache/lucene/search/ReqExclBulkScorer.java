@@ -22,7 +22,7 @@ import org.apache.lucene.util.FixedBitSet;
 
 final class ReqExclBulkScorer extends BulkScorer {
 
-  private static final int WINDOW_SIZE = 4096;
+  static final int WINDOW_SIZE = 4096; // pkg-private for testing
   private final BulkScorer req;
   private final DocIdSetIterator exclApproximation;
   private final TwoPhaseIterator exclTwoPhase;
@@ -117,12 +117,23 @@ final class ReqExclBulkScorer extends BulkScorer {
     int upTo = min;
 
     while (upTo < max) {
+      int exclDoc = exclApproximation.docID();
+      if (exclDoc < upTo) {
+        exclDoc = exclApproximation.advance(upTo);
+      }
+      if (exclDoc == upTo) {
+        // Only skip runs that span at least a window. Dense exclusions often report short runs,
+        // and skipping those one at a time is slower than scoring the window.
+        int runEnd =
+            exclTwoPhase == null ? exclApproximation.docIDRunEnd() : exclTwoPhase.docIDRunEnd();
+        if (runEnd - upTo >= WINDOW_SIZE) {
+          upTo = Math.min(runEnd, max);
+          continue;
+        }
+      }
+
       int windowMin = upTo;
       int windowMax = (int) Math.min((long) max, (long) windowMin + WINDOW_SIZE);
-
-      if (exclApproximation.docID() < windowMin) {
-        exclApproximation.advance(windowMin);
-      }
 
       windowMask.clear();
       if (exclTwoPhase == null) {
