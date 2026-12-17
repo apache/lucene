@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-
-
-
 description = 'Highlights search keywords in results'
 
 dependencies {

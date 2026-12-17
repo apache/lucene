@@ -19,6 +19,7 @@ package org.apache.lucene.backward_codecs.lucene102;
 import static org.apache.lucene.backward_codecs.lucene102.Lucene102BinaryQuantizedVectorsFormat.BINARIZED_VECTOR_COMPONENT;
 import static org.apache.lucene.backward_codecs.lucene102.Lucene102BinaryQuantizedVectorsFormat.DIRECT_MONOTONIC_BLOCK_SHIFT;
 import static org.apache.lucene.backward_codecs.lucene102.Lucene102BinaryQuantizedVectorsFormat.INDEX_BITS;
+import static org.apache.lucene.codecs.KnnVectorsWriter.MergedVectorValues.hasVectorValues;
 import static org.apache.lucene.index.VectorSimilarityFunction.COSINE;
 import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 import static org.apache.lucene.util.RamUsageEstimator.shallowSizeOfInstance;
@@ -381,8 +382,7 @@ class Lucene102BinaryQuantizedVectorsWriter extends FlatVectorsWriter {
     int totalVectorCount = 0;
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
       KnnVectorsReader knnVectorsReader = mergeState.knnVectorsReaders[i];
-      if (knnVectorsReader == null
-          || knnVectorsReader.getFloatVectorValues(fieldInfo.name) == null) {
+      if (knnVectorsReader == null || !hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name)) {
         continue;
       }
       float[] centroid = getCentroid(knnVectorsReader, fieldInfo.name);
@@ -422,7 +422,9 @@ class Lucene102BinaryQuantizedVectorsWriter extends FlatVectorsWriter {
     int count = 0;
     for (int i = 0; i < mergeState.knnVectorsReaders.length; i++) {
       KnnVectorsReader knnVectorsReader = mergeState.knnVectorsReaders[i];
-      if (knnVectorsReader == null) continue;
+      if (knnVectorsReader == null || !hasVectorValues(mergeState.fieldInfos[i], fieldInfo.name)) {
+        continue;
+      }
       FloatVectorValues vectorValues =
           mergeState.knnVectorsReaders[i].getFloatVectorValues(fieldInfo.name);
       if (vectorValues == null) {

@@ -553,7 +553,11 @@ public class TestSortedSetSelector extends LuceneTestCase {
   private void doTestIntoBitSetAtOrPastUpTo(
       SortedSetSelector.Type type, String expected0, String expected1) throws Exception {
     Directory dir = newDirectory();
-    RandomIndexWriter writer = new RandomIndexWriter(random(), dir);
+    // The assertions below rely on doc IDs matching the insertion order, so use a merge policy
+    // that never reorders documents (MockRandomMergePolicy may reverse them).
+    RandomIndexWriter writer =
+        new RandomIndexWriter(
+            random(), dir, newIndexWriterConfig().setMergePolicy(newLogMergePolicy()));
     Document doc = new Document();
     for (String value : new String[] {"a", "b", "c", "d"}) {
       doc.add(new SortedSetDocValuesField("value", newBytesRef(value)));

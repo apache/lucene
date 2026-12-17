@@ -18,6 +18,7 @@
 package org.apache.lucene.queries.intervals;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -26,7 +27,9 @@ import java.util.Objects;
 class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
 
   static IntervalsSource build(IntervalsSource small, IntervalsSource big) {
-    return Intervals.or(Disjunctions.pullUp(big, s -> new ContainedByIntervalsSource(small, s)));
+    return Intervals.or(
+        Disjunctions.pullUpThrough(
+            big, Disjunctions.UNLIMITED_GAPS, s -> new ContainedByIntervalsSource(small, s)));
   }
 
   private final IntervalsSource small;
@@ -85,8 +88,17 @@ class ContainedByIntervalsSource extends ConjunctionIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    return Disjunctions.pullUp(big, s -> new ContainedByIntervalsSource(small, s));
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    // the gaps are those of small, but it is big that needs all of its intervals
+    Collection<IntervalsSource> smalls =
+        maxGaps == Disjunctions.UNLIMITED_GAPS ? List.of(small) : small.pullUpDisjunctions(maxGaps);
+    List<IntervalsSource> pulledUp = new ArrayList<>();
+    for (IntervalsSource s : smalls) {
+      pulledUp.addAll(
+          Disjunctions.pullUpThrough(
+              big, Disjunctions.UNLIMITED_GAPS, b -> new ContainedByIntervalsSource(s, b)));
+    }
+    return pulledUp;
   }
 
   @Override

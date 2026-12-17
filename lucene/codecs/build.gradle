@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Lucene codecs and postings formats'
 
 dependencies {

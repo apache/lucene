@@ -79,7 +79,7 @@ public class TestTaxonomyIndexArrays extends LuceneTestCase {
     Directory dir = newDirectory();
 
     // Produce empty index
-    new IndexWriter(dir, newIndexWriterConfig(null)).close();
+    new IndexWriter(dir, newIndexWriterConfig()).close();
 
     IndexReader reader = DirectoryReader.open(dir);
 

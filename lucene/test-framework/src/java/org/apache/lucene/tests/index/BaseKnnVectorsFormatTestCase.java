@@ -1407,8 +1407,7 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
         IndexWriter iw =
             new IndexWriter(
                 dir,
-                newIndexWriterConfig()
-                    .setMergePolicy(NoMergePolicy.INSTANCE)
+                newIndexWriterConfig(NoMergePolicy.INSTANCE)
                     .setMaxBufferedDocs(3)
                     .setRAMBufferSizeMB(-1))) {
       Document doc1 = new Document();
