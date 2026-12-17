@@ -402,8 +402,12 @@ public abstract class LogMergePolicy extends MergePolicy {
   }
 
   /**
-   * Finds merges necessary to force-merge all deletes from the index. We simply merge adjacent
-   * segments that have deletes, up to mergeFactor at a time.
+   * Finds merges necessary to force-merge all deletes from the index. We merge adjacent segments
+   * that have deletes, up to {@link #setMergeFactor mergeFactor} segments and subject to the
+   * configured max merge size (e.g., {@link LogByteSizeMergePolicy#setMaxMergeMB}) and {@link
+   * #setMaxMergeDocs maxMergeDocs} at a time. Unlike normal merges, a single segment with deletes
+   * that exceeds the max merge size or {@code maxMergeDocs} on its own is still merged by itself so
+   * that its deletes are expunged.
    */
   @Override
   public MergeSpecification findForcedDeletesMerges(
@@ -417,6 +421,8 @@ public abstract class LogMergePolicy extends MergePolicy {
 
     MergeSpecification spec = new MergeSpecification();
     int firstSegmentWithDeletions = -1;
+    long mergeSize = 0;
+    long mergeDocs = 0;
     assert mergeContext != null;
     for (int i = 0; i < numSegments; i++) {
       final SegmentCommitInfo info = segmentInfos.info(i);
@@ -426,17 +432,41 @@ public abstract class LogMergePolicy extends MergePolicy {
         if (verbose(mergeContext)) {
           message("  segment " + info.info.name + " has deletions", mergeContext);
         }
-        if (firstSegmentWithDeletions == -1) firstSegmentWithDeletions = i;
-        else if (i - firstSegmentWithDeletions == mergeFactor) {
-          // We've seen mergeFactor segments in a row with
-          // deletions, so force a merge now:
+        final long segmentSize = size(info, mergeContext);
+        final long segmentDocs = sizeDocs(info, mergeContext);
+        // Use subtraction to avoid long overflow when maxMergeSize == Long.MAX_VALUE (e.g., an
+        // unlimited byte-size policy); invariant: mergeSize <= maxMergeSize && mergeDocs <=
+        // maxMergeDocs.
+        if (firstSegmentWithDeletions != -1
+            && (i - firstSegmentWithDeletions == mergeFactor
+                || segmentSize > maxMergeSize - mergeSize
+                || segmentDocs > maxMergeDocs - mergeDocs)) {
           if (verbose(mergeContext)) {
             message(
                 "  add merge " + firstSegmentWithDeletions + " to " + (i - 1) + " inclusive",
                 mergeContext);
           }
           spec.add(new OneMerge(segments.subList(firstSegmentWithDeletions, i)));
-          firstSegmentWithDeletions = i;
+          firstSegmentWithDeletions = -1;
+          mergeSize = 0;
+          mergeDocs = 0;
+        }
+        if (firstSegmentWithDeletions == -1) {
+          if (segmentSize > maxMergeSize || segmentDocs > maxMergeDocs) {
+            // Segment i alone exceeds maxMergeSize or maxMergeDocs; emit a singleton merge so its
+            // deletes are still expunged without combining it with neighboring segments.
+            if (verbose(mergeContext)) {
+              message("  add merge " + i + " to " + i + " inclusive", mergeContext);
+            }
+            spec.add(new OneMerge(segments.subList(i, i + 1)));
+          } else {
+            firstSegmentWithDeletions = i;
+            mergeSize = segmentSize;
+            mergeDocs = segmentDocs;
+          }
+        } else {
+          mergeSize += segmentSize;
+          mergeDocs += segmentDocs;
         }
       } else if (firstSegmentWithDeletions != -1) {
         // End of a sequence of segments with deletions, so,
@@ -449,6 +479,8 @@ public abstract class LogMergePolicy extends MergePolicy {
         }
         spec.add(new OneMerge(segments.subList(firstSegmentWithDeletions, i)));
         firstSegmentWithDeletions = -1;
+        mergeSize = 0;
+        mergeDocs = 0;
       }
     }
 

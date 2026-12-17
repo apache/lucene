@@ -611,6 +611,10 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
+* GITHUB#<PR>: LogMergePolicy#findForcedDeletesMerges now respects maxMergeSize and maxMergeDocs
+  when grouping adjacent segments with deletes, emitting oversized segments with deletes as
+  singleton merges instead of merging them together.
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
