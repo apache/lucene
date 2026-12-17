@@ -95,17 +95,13 @@ public class FacetsCollector extends SimpleCollector {
 
   @Override
   public void collect(DocIdStream stream) throws IOException {
-    if (keepScores) {
-      // Scores must be read for each doc while the scorer is positioned on it.
+    DocIdStream counting;
+    if (keepScores || (counting = stream.fork()) == null) {
       super.collect(stream);
       return;
     }
+
     // The stream may only be consumed once: count on a fork, then add the original
-    final DocIdStream counting = stream.fork();
-    if (counting == null) {
-      super.collect(stream);
-      return;
-    }
     final int count = counting.count();
     if (count == 0) {
       return;

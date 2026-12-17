@@ -43,7 +43,6 @@ import org.apache.lucene.search.TotalHitCountCollector;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.util.BitSetIterator;
-import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.FixedBitSet;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -86,10 +85,10 @@ public class CollectorBenchmark {
   double density;
 
   /**
-   * Number of collectors wrapped in the {@link MultiCollector}; {@code facetsPlusTopScoreDocs} uses
-   * {@code numCollectors / 2} (top hits, facets) pairs.
+   * Number of collectors to wrap in a MultiCollector. A value of 1 means the collector will be used
+   * without a MultiCollector wrapper.
    */
-  @Param({"2"})
+  @Param({"1", "2"})
   int numCollectors;
 
   @Param({
@@ -112,7 +111,7 @@ public class CollectorBenchmark {
   private LeafReaderContext context;
   private int expectedHitCount;
 
-  /** What is wrapped by the {@link MultiCollector}. */
+  /** What is wrapped by the top-level MultiCollector. */
   private Collector[] collectors;
 
   /** What to check hit counts on. */
@@ -157,7 +156,7 @@ public class CollectorBenchmark {
    * setup, avoids per-invocation timestamping, which skews results of operations this short; their
    * cost is the same for every compared implementation.
    */
-  private void resetForNextOperation() throws IOException {
+  private void reset() throws IOException {
     iterator.setDocId(-1);
     if (collectorKind.equals("facetsPlusTopScoreDocs")) {
       // MultiCollector as built by FacetsCollectorManager.search
@@ -217,8 +216,8 @@ public class CollectorBenchmark {
 
   @Benchmark
   public int score() throws IOException {
-    resetForNextOperation();
-    scorer.score(leafCollector, (Bits) null, 0, DocIdSetIterator.NO_MORE_DOCS);
+    reset();
+    scorer.score(leafCollector, null, 0, DocIdSetIterator.NO_MORE_DOCS);
     leafCollector.finish();
     int total = 0;
     for (Collector collector : inner) {

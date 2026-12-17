@@ -709,6 +709,11 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
           }
 
           @Override
+          public void collect(DocIdStream stream) throws IOException {
+            fail();
+          }
+
+          @Override
           public void collectRange(int min, int max) throws IOException {
             assertFalse(called);
             called = true;

@@ -181,13 +181,18 @@ public abstract class CachingCollector extends FilterCollector {
       cached = false;
     }
 
+    /** Appends */
     protected void buffer(int doc) throws IOException {
       docs[docCount] = doc;
     }
 
     /**
-     * Makes room for {@code count} more docs, or invalidates the cache if caching them would exceed
-     * {@code maxDocsToCache}. Returns whether the docs should be buffered.
+     * Attempts to reserve room to add `count` docIDs to `docs`
+     *
+     * <p>It is illegal to call this method if {@code docs} is null.
+     *
+     * @return true if the reservation was a success and docIDs can be buffered, else clears the
+     *     cache and returns false.
      */
     private boolean reserve(int count) {
       if ((long) docCount + count > docs.length) {
@@ -213,24 +218,19 @@ public abstract class CachingCollector extends FilterCollector {
       super.collect(doc);
     }
 
-    // Batches are buffered in bulk and forwarded as batches. Forward to `in` directly: the
-    // inherited LeafCollector defaults would decompose the batch through this.collect(int) and
-    // buffer every doc twice. ScoreCachingLeafCollector buffers one score per doc; the Scorable's
-    // score is the same for every doc of a batch.
-
     @Override
     public void collect(DocIdStream stream) throws IOException {
+      // If the cache is alive, we will try to append the whole stream or bail out fast.
       if (docs != null) {
         // Forks must be created before the stream is consumed
         final DocIdStream counting = stream.fork();
-        final DocIdStream buffering = counting == null ? null : stream.fork();
-        if (buffering == null) {
-          // Not forkable: collect doc by doc
+        if (counting != null) {
+          if (reserve(counting.count())) {
+            stream.forEach(this::bufferNext);
+          }
+        } else {
+          // Not forkable, therefore no count. We must call collect one doc at a time
           stream.forEach(this::collect);
-          return;
-        }
-        if (reserve(counting.count())) {
-          buffering.forEach(this::bufferNext);
         }
       }
       in.collect(stream);
