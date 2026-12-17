@@ -1164,14 +1164,18 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
   }
 
   /**
-   * Iterators of one instance may share a position (sparse fields do), but an iterator of a new
-   * {@link KnnVectorValues#copy()} must start on -1 and visit every document with a vector.
+   * Every call to {@link KnnVectorValues#iterator()} must return an independent iterator that
+   * starts on -1 and visits every document with a vector, on dense and sparse fields.
    */
-  public void testIteratorOfCopyIsIndependent() throws Exception {
+  public void testIteratorsAreIndependent() throws Exception {
+    doTestIteratorsAreIndependent(false);
+    doTestIteratorsAreIndependent(true);
+  }
+
+  private void doTestIteratorsAreIndependent(boolean sparse) throws Exception {
     VectorEncoding encoding = randomVectorEncoding();
     int dimension = 2 * TestUtil.nextInt(random(), 1, 10);
     VectorSimilarityFunction similarity = randomSimilarity();
-    boolean sparse = random().nextBoolean();
     int numDocs = atLeast(20);
     List<Integer> docsWithVector = new ArrayList<>();
     try (Directory dir = newDirectory();
@@ -1197,13 +1201,13 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
         assertEquals(docsWithVector.get(0).intValue(), first.nextDoc());
         assertEquals(docsWithVector.get(1).intValue(), first.nextDoc());
 
-        KnnVectorValues.DocIndexIterator fromCopy = values.copy().iterator();
-        assertEquals(-1, fromCopy.docID());
+        KnnVectorValues.DocIndexIterator second = values.iterator();
+        assertEquals(-1, second.docID());
         for (int expected : docsWithVector) {
-          assertEquals(expected, fromCopy.nextDoc());
+          assertEquals(expected, second.nextDoc());
         }
-        assertEquals(NO_MORE_DOCS, fromCopy.nextDoc());
-        // the copy did not move the original iterator
+        assertEquals(NO_MORE_DOCS, second.nextDoc());
+        // advancing the second iterator did not move the first one
         assertEquals(docsWithVector.get(1).intValue(), first.docID());
       }
     }
@@ -1488,13 +1492,14 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
         ByteVectorValues vectorValues = leaf.getByteVectorValues(fieldName);
         assertEquals(2, vectorValues.dimension());
         assertEquals(3, vectorValues.size());
-        assertEquals("1", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        KnnVectorValues.DocIndexIterator iterator = vectorValues.iterator();
+        assertEquals("1", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(-1, vectorValues.vectorValue(0)[0], 0);
-        assertEquals("2", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        assertEquals("2", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(1, vectorValues.vectorValue(1)[0], 0);
-        assertEquals("4", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        assertEquals("4", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(0, vectorValues.vectorValue(2)[0], 0);
-        assertEquals(NO_MORE_DOCS, vectorValues.iterator().nextDoc());
+        assertEquals(NO_MORE_DOCS, iterator.nextDoc());
       }
     }
   }
