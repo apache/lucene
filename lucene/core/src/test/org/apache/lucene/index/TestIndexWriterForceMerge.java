@@ -18,11 +18,14 @@ package org.apache.lucene.index;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.codecs.Codec;
+import org.apache.lucene.codecs.CompoundFormat;
 import org.apache.lucene.codecs.DocValuesConsumer;
 import org.apache.lucene.codecs.DocValuesFormat;
 import org.apache.lucene.codecs.DocValuesProducer;
@@ -42,6 +45,7 @@ import org.apache.lucene.index.IndexWriterConfig.OpenMode;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.analysis.MockTokenizer;
+import org.apache.lucene.tests.index.MockRandomMergePolicy;
 import org.apache.lucene.tests.store.MockDirectoryWrapper;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
@@ -477,6 +481,245 @@ public class TestIndexWriterForceMerge extends LuceneTestCase {
     @Override
     public DocValuesProducer fieldsProducer(SegmentReadState state) throws IOException {
       return docValuesFormat.fieldsProducer(state);
+    }
+  }
+
+  private enum CFSLimitMode {
+    MAX_CFS_SEGMENT_SIZE,
+    CFS_THRESHOLD_BYTE_SIZE
+  }
+
+  private static final int MAX_FORCED_MERGES = 5;
+
+  private static MergePolicy newCountingForcedMergePolicy(
+      MergePolicy delegate, AtomicInteger forcedMergeCalls) {
+    return new FilterMergePolicy(delegate) {
+      @Override
+      public MergeSpecification findMerges(
+          MergeTrigger mergeTrigger, SegmentInfos segmentInfos, MergeContext mergeContext) {
+        return null;
+      }
+
+      @Override
+      public MergeSpecification findFullFlushMerges(
+          MergeTrigger mergeTrigger, SegmentInfos segmentInfos, MergeContext mergeContext) {
+        return null;
+      }
+
+      @Override
+      public MergeSpecification findForcedMerges(
+          SegmentInfos segmentInfos,
+          int maxSegmentCount,
+          Map<SegmentCommitInfo, Boolean> segmentsToMerge,
+          MergeContext mergeContext)
+          throws IOException {
+        MergeSpecification spec =
+            super.findForcedMerges(segmentInfos, maxSegmentCount, segmentsToMerge, mergeContext);
+        if (spec != null && forcedMergeCalls.incrementAndGet() > MAX_FORCED_MERGES) {
+          return null;
+        }
+        return spec;
+      }
+    };
+  }
+
+  private static MergePolicy[] createStraddlingTestPolicies() {
+    MockRandomMergePolicy randomPolicy = new MockRandomMergePolicy(random());
+    randomPolicy.setDoNonBulkMerges(false);
+    return new MergePolicy[] {
+      randomPolicy, new LogByteSizeMergePolicy(), new LogDocMergePolicy(), new TieredMergePolicy()
+    };
+  }
+
+  private static Document createForceMergeTestDoc(int id) {
+    Document doc = new Document();
+    doc.add(newStringField("id", Integer.toString(id), Field.Store.NO));
+    doc.add(newTextField("body", "lucene compound segment " + id, Field.Store.YES));
+    return doc;
+  }
+
+  private static void configureStraddlingLimit(
+      Directory dir, SegmentCommitInfo info, CompoundFormat compoundFormat, CFSLimitMode limitMode)
+      throws IOException {
+    assertTrue(info.info.getUseCompoundFile());
+    long packedSize = info.sizeInBytes();
+    long unpackedSize = 0;
+    try (Directory cfs = info.info.getCodec().compoundFormat().getCompoundReader(dir, info.info)) {
+      for (String file : cfs.listAll()) {
+        unpackedSize += cfs.fileLength(file);
+      }
+    }
+    long limit =
+        switch (limitMode) {
+          case CFS_THRESHOLD_BYTE_SIZE -> {
+            long threshold = packedSize - 1;
+            compoundFormat.setCfsThresholdByteSize(threshold);
+            yield threshold;
+          }
+          case MAX_CFS_SEGMENT_SIZE -> {
+            compoundFormat.setMaxCFSSegmentSizeMB((packedSize - 1) / (1024.0 * 1024.0));
+            yield (long) (compoundFormat.getMaxCFSSegmentSizeMB() * 1024.0 * 1024.0);
+          }
+        };
+    assertTrue(
+        "expected unpackedSize ("
+            + unpackedSize
+            + ") <= limit ("
+            + limit
+            + ") < packedSize ("
+            + packedSize
+            + ")",
+        unpackedSize <= limit && limit < packedSize);
+  }
+
+  public void testForceMergeStraddlingCFSLimits() throws IOException {
+    for (MergePolicy delegate : createStraddlingTestPolicies()) {
+      for (CFSLimitMode limitMode : CFSLimitMode.values()) {
+        AtomicInteger forcedMergeCalls = new AtomicInteger();
+        IndexWriterConfig iwc =
+            new IndexWriterConfig(new MockAnalyzer(random()))
+                .setCodec(TestUtil.getDefaultCodec())
+                .setMergeScheduler(new SerialMergeScheduler())
+                .setUseCompoundFile(false)
+                .setMergePolicy(newCountingForcedMergePolicy(delegate, forcedMergeCalls));
+        CompoundFormat compoundFormat = iwc.getCodec().compoundFormat();
+        compoundFormat.setShouldUseCompoundFile(true);
+        compoundFormat.setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
+        compoundFormat.setCfsThresholdByteSize(Long.MAX_VALUE);
+
+        try (Directory dir = newDirectory();
+            IndexWriter w = new IndexWriter(dir, iwc)) {
+          for (int i = 0; i < 10; i++) {
+            w.addDocument(createForceMergeTestDoc(i));
+          }
+          w.commit();
+          for (int i = 10; i < 20; i++) {
+            w.addDocument(createForceMergeTestDoc(i));
+          }
+          w.commit();
+
+          w.forceMerge(1);
+          w.commit();
+
+          SegmentInfos sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          configureStraddlingLimit(dir, sis.info(0), compoundFormat, limitMode);
+
+          forcedMergeCalls.set(0);
+          w.forceMerge(1);
+          w.commit();
+
+          assertEquals(0, forcedMergeCalls.get());
+          sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          assertTrue(sis.info(0).info.getUseCompoundFile());
+        }
+      }
+    }
+  }
+
+  public void testForceMergeStraddlingCFSControls() throws IOException {
+    for (MergePolicy delegate : createStraddlingTestPolicies()) {
+      for (CFSLimitMode limitMode : CFSLimitMode.values()) {
+        AtomicInteger forcedMergeCalls = new AtomicInteger();
+        IndexWriterConfig iwc =
+            new IndexWriterConfig(new MockAnalyzer(random()))
+                .setCodec(TestUtil.getDefaultCodec())
+                .setMergeScheduler(new SerialMergeScheduler())
+                .setUseCompoundFile(false)
+                .setMergePolicy(newCountingForcedMergePolicy(delegate, forcedMergeCalls));
+        CompoundFormat compoundFormat = iwc.getCodec().compoundFormat();
+        compoundFormat.setShouldUseCompoundFile(true);
+        compoundFormat.setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
+        compoundFormat.setCfsThresholdByteSize(Long.MAX_VALUE);
+
+        try (Directory dir = newDirectory();
+            IndexWriter w = new IndexWriter(dir, iwc)) {
+          for (int i = 0; i < 10; i++) {
+            w.addDocument(createForceMergeTestDoc(i));
+          }
+          w.commit();
+          for (int i = 10; i < 20; i++) {
+            w.addDocument(createForceMergeTestDoc(i));
+          }
+          w.commit();
+
+          w.forceMerge(1);
+          w.commit();
+
+          SegmentInfos sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          configureStraddlingLimit(dir, sis.info(0), compoundFormat, limitMode);
+
+          w.deleteDocuments(new Term("id", "0"));
+          forcedMergeCalls.set(0);
+          w.forceMerge(1);
+          w.commit();
+          assertEquals(1, forcedMergeCalls.get());
+          sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          assertFalse(sis.info(0).hasDeletions());
+          assertEquals(19, sis.info(0).info.maxDoc());
+
+          w.addDocument(createForceMergeTestDoc(20));
+          w.commit();
+          assertEquals(2, SegmentInfos.readLatestCommit(dir).size());
+          forcedMergeCalls.set(0);
+          w.forceMerge(1);
+          w.commit();
+          assertTrue(forcedMergeCalls.get() >= 1);
+          assertTrue(forcedMergeCalls.get() <= MAX_FORCED_MERGES);
+          sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          assertEquals(20, sis.info(0).info.maxDoc());
+        }
+      }
+    }
+  }
+
+  public void testForceMergeCFSMismatchNoOp() throws IOException {
+    for (MergePolicy delegate : createStraddlingTestPolicies()) {
+      for (boolean initialCfs : new boolean[] {true, false}) {
+        AtomicInteger forcedMergeCalls = new AtomicInteger();
+        IndexWriterConfig iwc =
+            new IndexWriterConfig(new MockAnalyzer(random()))
+                .setCodec(TestUtil.getDefaultCodec())
+                .setMergeScheduler(new SerialMergeScheduler())
+                .setUseCompoundFile(initialCfs)
+                .setMergePolicy(newCountingForcedMergePolicy(delegate, forcedMergeCalls));
+        CompoundFormat compoundFormat = iwc.getCodec().compoundFormat();
+        if (initialCfs) {
+          compoundFormat.setShouldUseCompoundFile(false);
+          compoundFormat.setMaxCFSSegmentSizeMB(0);
+          compoundFormat.setCfsThresholdByteSize(0);
+          compoundFormat.setCfsThresholdDocSize(0);
+        } else {
+          compoundFormat.setShouldUseCompoundFile(true);
+          compoundFormat.setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
+          compoundFormat.setCfsThresholdByteSize(Long.MAX_VALUE);
+          compoundFormat.setCfsThresholdDocSize(Integer.MAX_VALUE);
+        }
+
+        try (Directory dir = newDirectory();
+            IndexWriter w = new IndexWriter(dir, iwc)) {
+          for (int i = 0; i < 10; i++) {
+            w.addDocument(createForceMergeTestDoc(i));
+          }
+          w.commit();
+
+          SegmentInfos sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          assertEquals(initialCfs, sis.info(0).info.getUseCompoundFile());
+
+          w.forceMerge(1);
+          w.commit();
+
+          assertEquals(0, forcedMergeCalls.get());
+          sis = SegmentInfos.readLatestCommit(dir);
+          assertEquals(1, sis.size());
+          assertEquals(initialCfs, sis.info(0).info.getUseCompoundFile());
+        }
+      }
     }
   }
 }

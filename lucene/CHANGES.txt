@@ -611,6 +611,10 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
+* GITHUB#XX: Fix IndexWriter#forceMerge(1) infinite loop when a single segment's size straddles
+  CompoundFormat's maxCFSSegmentSize or cfsThresholdByteSize by not considering compound-file
+  status in MergePolicy#isMerged. (Costin Leau)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
