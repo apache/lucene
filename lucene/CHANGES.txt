@@ -364,6 +364,10 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#15658: DisjunctionMaxBulkScorer grows its scoring window from 1 to 4096 documents, so the
+  minimum competitive score reaches the clauses sooner. This speeds up top-k DisjunctionMaxQuery
+  searches with a tie-break multiplier of 0, which got slower in 10.1. (Shimpei Kodama, Adrian Antal)
+
 * GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)

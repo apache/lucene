@@ -680,6 +680,15 @@ public class TestDisjunctionMaxQuery extends LuceneTestCase {
               .add(tq("field", "c"), BooleanClause.Occur.FILTER)
               .build();
       CheckHits.checkTopScores(random(), query, searcher);
+
+      // A tie-breaker of 0 makes top-scores searches use DisjunctionMaxBulkScorer
+      query = new DisjunctionMaxQuery(clauses, 0f);
+      for (int numHits : new int[] {1, 10, 100}) {
+        TopDocs complete =
+            searcher.search(query, new TopScoreDocCollectorManager(numHits, Integer.MAX_VALUE));
+        TopDocs topScores = searcher.search(query, new TopScoreDocCollectorManager(numHits, 1));
+        CheckHits.checkEqual(query, complete.scoreDocs, topScores.scoreDocs);
+      }
     }
     reader.close();
     dir.close();
