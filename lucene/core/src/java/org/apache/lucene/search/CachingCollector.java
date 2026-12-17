@@ -195,6 +195,12 @@ public abstract class CachingCollector extends FilterCollector {
      *     cache and returns false.
      */
     private boolean reserve(int count) {
+      int targetCount = docCount + count;
+      if (targetCount < 0) {
+        invalidate();
+        return false;
+      }
+
       if ((long) docCount + count > docs.length) {
         if ((long) docCount + count > maxDocsToCache) {
           invalidate();
@@ -225,8 +231,9 @@ public abstract class CachingCollector extends FilterCollector {
         // Forks must be created before the stream is consumed
         final DocIdStream counting = stream.fork();
         if (counting != null) {
+          DocIdStream bufferFork = stream.fork();
           if (reserve(counting.count())) {
-            stream.forEach(this::bufferNext);
+            bufferFork.forEach(this::bufferNext);
           }
         } else {
           // Not forkable, therefore no count. We must call collect one doc at a time
