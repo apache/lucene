@@ -476,6 +476,8 @@ Optimizations
 * GITHUB#16306: Reduce lock contention in UsageTrackingQueryCachingPolicy by splitting its usage
   history into small per-lock ring buffers with lock-free reads. (prudhvigodithi)
 
+* GITHUB#15683: Reuse reader's fieldinfos. (Vliam Durina)
+
 Bug Fixes
 ---------------------
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
