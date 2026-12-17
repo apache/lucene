@@ -264,6 +264,10 @@ New Features
 
 * GITHUB#16710: Add scalar quantization support for FLOAT16 vectors in the dedup KNN codec. (Pranshu Shukla)
 
+* GITHUB#16843: Add BinaryFuseFilteringPostingsFormat to the codecs module: a postings format that
+  skips lookups of absent terms using binary fuse filters, which are faster to query than Bloom
+  filters. (Abhinav Chinnala, Daniel Lemire)
+
 Improvements
 ---------------------
 * GITHUB#15704: Replace LinkedList with more efficient data structure. (Renato Haeberli)

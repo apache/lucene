@@ -64,7 +64,7 @@ public final class BinaryFuse8 implements MembershipFilter {
     if (mixed == 0L) {
       mixed = 1L;
     }
-    byte f = (byte) mixed;
+    byte f = fingerprint(mixed);
 
     int h0 = reduce((int) (mixed >>> 32), segmentCountLength);
     int h1 = h0 + segmentLength;
@@ -97,6 +97,7 @@ public final class BinaryFuse8 implements MembershipFilter {
     int segmentCountLength = in.readInt();
     long seed = in.readLong();
     int len = in.readInt();
+    FuseLayout.check(segmentLength, segmentCountLength, len, in);
     byte[] fingerprints = new byte[len];
     in.readBytes(fingerprints, 0, len);
     return new BinaryFuse8(segmentLength, segmentCountLength, seed, fingerprints);
@@ -116,14 +117,11 @@ public final class BinaryFuse8 implements MembershipFilter {
       return new BinaryFuse8(1, 1, 0L, new byte[ARITY]);
     }
 
-    int segmentLength = calculateSegmentLength(size);
-    double sizeFactor = calculateSizeFactor(size);
-    int capacity = (int) (size * sizeFactor);
-    int segmentCount = (capacity + segmentLength - 1) / segmentLength - (ARITY - 1);
-    segmentCount = Math.max(1, segmentCount);
-
-    int arrayLength = (segmentCount + ARITY - 1) * segmentLength;
-    int segmentCountLength = segmentCount * segmentLength;
+    FuseLayout layout = FuseLayout.forSize(size);
+    int segmentLength = layout.segmentLength();
+    int segmentCountLength = layout.segmentCountLength();
+    int segmentCount = segmentCountLength / segmentLength;
+    int arrayLength = layout.arrayLength();
     int segmentLengthMask = segmentLength - 1;
 
     byte[] fingerprints = new byte[arrayLength];
@@ -225,7 +223,7 @@ public final class BinaryFuse8 implements MembershipFilter {
         for (int i = reverseOrderPos - 1; i >= 0; i--) {
           long hash = reverseOrder[i];
           int found = reverseH[i];
-          byte xor = (byte) hash;
+          byte xor = fingerprint(hash);
           h012[0] = getSlot(hash, 0, segmentCountLength, segmentLength, segmentLengthMask);
           h012[1] = getSlot(hash, 1, segmentCountLength, segmentLength, segmentLengthMask);
           h012[2] = getSlot(hash, 2, segmentCountLength, segmentLength, segmentLengthMask);
@@ -255,6 +253,14 @@ public final class BinaryFuse8 implements MembershipFilter {
     throw new IllegalStateException("Failed to construct BinaryFuse8 filter after 100 attempts");
   }
 
+  /**
+   * Mixes in the high bits: the low bits alone also select the third slot, and reusing them as is
+   * increases the false-positive rate of small filters.
+   */
+  private static byte fingerprint(long hash) {
+    return (byte) (hash ^ (hash >>> 32));
+  }
+
   private static int getSlot(
       long hash, int index, int segmentCountLength, int segmentLength, int segmentLengthMask) {
     long h = reduce((int) (hash >>> 32), segmentCountLength) + (long) index * segmentLength;
@@ -275,14 +281,5 @@ public final class BinaryFuse8 implements MembershipFilter {
     z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L;
     z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL;
     return z ^ (z >>> 31);
-  }
-
-  private static int calculateSegmentLength(int size) {
-    int segmentLength = 1 << (int) Math.floor(Math.log(size) / Math.log(3.33) + 2.11);
-    return Math.min(segmentLength, 1 << 18);
-  }
-
-  private static double calculateSizeFactor(int size) {
-    return Math.max(1.125, 0.875 + 0.25 * Math.log(1_000_000) / Math.log(size));
   }
 }

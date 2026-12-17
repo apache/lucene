@@ -17,11 +17,8 @@
 package org.apache.lucene.codecs.fuse;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
 import java.util.Random;
-import org.apache.lucene.codecs.bloom.FuzzySet;
+import org.apache.lucene.index.CorruptIndexException;
 import org.apache.lucene.store.ByteArrayDataInput;
 import org.apache.lucene.store.ByteArrayDataOutput;
 import org.apache.lucene.tests.util.LuceneTestCase;
@@ -29,7 +26,7 @@ import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.StringHelper;
 
-/** Comprehensive validation and empirical benchmark comparison for Binary Fuse filters. */
+/** Tests for {@link BinaryFuse8}, {@link BinaryFuse16} and {@link FuseHash}. */
 public class TestBinaryFuseFilter extends LuceneTestCase {
 
   public void testZeroFalseNegativesRoundTrip() throws IOException {
@@ -60,215 +57,41 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
     }
   }
 
-  public void testBenchmarkAndEmpiricalFpr() throws IOException {
-    int[] keyCounts = {1_000, 10_000, 100_000, 500_000, 1_000_000};
-    int absentCount = 1_000_000;
-    Random rnd = new Random(42);
-
-    // Pre-generate 1,000,000 distinct absent queries (fast bit-packing, ~60MB RAM)
-    BytesRef[] absentTerms = new BytesRef[absentCount];
-    long[] absentHashes = new long[absentCount];
-    for (int i = 0; i < absentCount; i++) {
-      byte[] b = new byte[16];
-      long v1 = 0x616273656e745f00L | (i & 0xFF); // "absent_\0"
-      long v2 = rnd.nextLong();
-      for (int j = 0; j < 8; j++) {
-        b[j] = (byte) (v1 >>> (j * 8));
-        b[j + 8] = (byte) (v2 >>> (j * 8));
-      }
-      BytesRef term = new BytesRef(b);
-      long[] h = StringHelper.murmurhash3_x64_128(term);
-      absentTerms[i] = term;
-      absentHashes[i] = h[0] ^ Long.rotateLeft(h[1], 32);
-    }
-
-    List<BenchmarkRow> rows = new ArrayList<>();
-
-    for (int size : keyCounts) {
-      // 1. Generate Present Keys
-      long[] presentHashes = new long[size];
-      BytesRef[] presentTerms = new BytesRef[size];
-
-      for (int i = 0; i < size; i++) {
-        byte[] b = new byte[16];
-        long v1 = 0x706b5f0000000000L | (i & 0xFFFFFFL); // "pk_\0"
-        long v2 = rnd.nextLong();
-        for (int j = 0; j < 8; j++) {
-          b[j] = (byte) (v1 >>> (j * 8));
-          b[j + 8] = (byte) (v2 >>> (j * 8));
+  public void testFalsePositiveRate() {
+    Random rnd = random();
+    for (int size : new int[] {1, 10, 100, 1_000, 10_000}) {
+      // Average over many filters: the rate of a single small filter varies a lot.
+      int numFilters = Math.max(10, 2_000 / size);
+      int queriesPerFilter = 2_000_000 / numFilters;
+      int falsePositives8 = 0;
+      int falsePositives16 = 0;
+      for (int i = 0; i < numFilters; i++) {
+        long[] keys = new long[size];
+        for (int j = 0; j < size; j++) {
+          keys[j] = rnd.nextLong();
         }
-        BytesRef term = new BytesRef(b);
-        long[] h = StringHelper.murmurhash3_x64_128(term);
-        presentHashes[i] = h[0] ^ Long.rotateLeft(h[1], 32);
-        presentTerms[i] = term;
+        BinaryFuse8 filter8 = BinaryFuse8.construct(keys.clone());
+        BinaryFuse16 filter16 = BinaryFuse16.construct(keys.clone());
+        for (int j = 0; j < queriesPerFilter; j++) {
+          long absent = rnd.nextLong(); // collides with a key with negligible probability
+          if (filter8.contains(absent)) {
+            falsePositives8++;
+          }
+          if (filter16.contains(absent)) {
+            falsePositives16++;
+          }
+        }
       }
-
-      // --- Benchmark A: Lucene FuzzySet Bloom (1% target) ---
-      long start = System.nanoTime();
-      FuzzySet bloom = FuzzySet.createOptimalSet(size, 0.01f);
-      for (BytesRef term : presentTerms) {
-        bloom.addValue(term);
+      double queries = (double) numFilters * queriesPerFilter;
+      double fpr8 = falsePositives8 / queries;
+      double fpr16 = falsePositives16 / queries;
+      if (VERBOSE) {
+        System.out.println("size=" + size + " fpr8=" + fpr8 + " fpr16=" + fpr16);
       }
-      long bloomBuildMs = (System.nanoTime() - start) / 1_000_000;
-
-      ByteArrayDataOutput bloomOut = new ByteArrayDataOutput(new byte[size * 5 + 4096]);
-      bloom.serialize(bloomOut);
-      int bloomBytes = bloomOut.getPosition();
-
-      int bloomFn = 0;
-      start = System.nanoTime();
-      for (BytesRef term : presentTerms) {
-        if (bloom.contains(term) == FuzzySet.ContainsResult.NO) bloomFn++;
-      }
-      double bloomPresentQps = (size * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      int bloomFp = 0;
-      start = System.nanoTime();
-      for (BytesRef term : absentTerms) {
-        if (bloom.contains(term) == FuzzySet.ContainsResult.MAYBE) bloomFp++;
-      }
-      double bloomAbsentQps = (absentCount * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      rows.add(
-          new BenchmarkRow(
-              size,
-              "Bloom (1% target)",
-              bloomBytes,
-              (8.0 * bloomBytes) / size,
-              bloomBuildMs,
-              bloomFp,
-              absentCount,
-              (double) bloomFp / absentCount,
-              bloomPresentQps,
-              bloomAbsentQps,
-              bloomFn));
-
-      // --- Benchmark B: BinaryFuse8 ---
-      start = System.nanoTime();
-      BinaryFuse8 fuse8 = BinaryFuse8.construct(presentHashes);
-      long fuse8BuildMs = (System.nanoTime() - start) / 1_000_000;
-
-      ByteArrayDataOutput fuse8Out = new ByteArrayDataOutput(new byte[size * 3 + 4096]);
-      fuse8.serialize(fuse8Out);
-      int fuse8Bytes = fuse8Out.getPosition();
-
-      int fuse8Fn = 0;
-      start = System.nanoTime();
-      for (long h : presentHashes) {
-        if (fuse8.contains(h) == false) fuse8Fn++;
-      }
-      double fuse8PresentQps = (size * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      int fuse8Fp = 0;
-      start = System.nanoTime();
-      for (long h : absentHashes) {
-        if (fuse8.contains(h)) fuse8Fp++;
-      }
-      double fuse8AbsentQps = (absentCount * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      rows.add(
-          new BenchmarkRow(
-              size,
-              "BinaryFuse 8-bit",
-              fuse8Bytes,
-              (8.0 * fuse8Bytes) / size,
-              fuse8BuildMs,
-              fuse8Fp,
-              absentCount,
-              (double) fuse8Fp / absentCount,
-              fuse8PresentQps,
-              fuse8AbsentQps,
-              fuse8Fn));
-
-      // --- Benchmark C: BinaryFuse16 ---
-      start = System.nanoTime();
-      BinaryFuse16 fuse16 = BinaryFuse16.construct(presentHashes);
-      long fuse16BuildMs = (System.nanoTime() - start) / 1_000_000;
-
-      ByteArrayDataOutput fuse16Out = new ByteArrayDataOutput(new byte[size * 4 + 4096]);
-      fuse16.serialize(fuse16Out);
-      int fuse16Bytes = fuse16Out.getPosition();
-
-      int fuse16Fn = 0;
-      start = System.nanoTime();
-      for (long h : presentHashes) {
-        if (fuse16.contains(h) == false) fuse16Fn++;
-      }
-      double fuse16PresentQps = (size * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      int fuse16Fp = 0;
-      start = System.nanoTime();
-      for (long h : absentHashes) {
-        if (fuse16.contains(h)) fuse16Fp++;
-      }
-      double fuse16AbsentQps = (absentCount * 1_000_000_000.0) / (System.nanoTime() - start);
-
-      rows.add(
-          new BenchmarkRow(
-              size,
-              "BinaryFuse 16-bit",
-              fuse16Bytes,
-              (8.0 * fuse16Bytes) / size,
-              fuse16BuildMs,
-              fuse16Fp,
-              absentCount,
-              (double) fuse16Fp / absentCount,
-              fuse16PresentQps,
-              fuse16AbsentQps,
-              fuse16Fn));
+      // The expected rates are 1/256 (0.39%) and 1/65536 (0.0015%), whatever the size.
+      assertEquals("BinaryFuse8 size=" + size, 1.0 / 256, fpr8, 0.0004);
+      assertTrue("BinaryFuse16 size=" + size + " fpr=" + fpr16, fpr16 < 4.0 / 65536);
     }
-
-    // 1. Compact Console Output (under 80 chars - never wraps in terminal!)
-    System.out.println("\n--- COMPACT RESULTS (CONSOLE FRIENDLY) ---");
-    System.out.printf(
-        Locale.ROOT,
-        "%-9s | %-18s | %-9s | %-6s | %-5s | %-7s | %-8s%n",
-        "Keys",
-        "Filter",
-        "Size",
-        "Bits/K",
-        "Build",
-        "FPR",
-        "AbsentQPS");
-    System.out.println("-------------------------------------------------------------------------");
-
-    for (BenchmarkRow row : rows) {
-      System.out.printf(
-          Locale.ROOT,
-          "%-9s | %-18s | %-9s | %-6.2f | %-4dms | %-6.2f%% | %-7.1fM%n",
-          formatCount(row.keys),
-          row.filter,
-          formatBytes(row.bytes),
-          row.bitsPerKey,
-          row.buildMs,
-          row.empiricalFpr * 100.0,
-          row.absentQps / 1_000_000.0);
-      assertEquals("Must have 0 false negatives", 0, row.falseNegatives);
-    }
-
-    // 2. Full GitHub Markdown Table (ready to copy-paste into GitHub)
-    System.out.println("\n--- GITHUB MARKDOWN TABLE ---");
-    System.out.println(
-        "| Keys | Filter | Size | Bits/Key | Build | False Positives | Empirical FPR | Present QPS | Absent QPS | FN |");
-    System.out.println("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
-    for (BenchmarkRow row : rows) {
-      System.out.printf(
-          Locale.ROOT,
-          "| %s | %s | %s | %.2f | %d ms | %,d / %,d | %.4f%% | %.1f M/s | %.1f M/s | %d |%n",
-          formatCount(row.keys),
-          row.filter,
-          formatBytes(row.bytes),
-          row.bitsPerKey,
-          row.buildMs,
-          row.falsePositives,
-          row.absentQueries,
-          row.empiricalFpr * 100.0,
-          row.presentQps / 1_000_000.0,
-          row.absentQps / 1_000_000.0,
-          row.falseNegatives);
-    }
-    System.out.println(
-        "-------------------------------------------------------------------------\n");
   }
 
   public void testSmallSizes() {
@@ -315,34 +138,50 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
     }
   }
 
+  public void testLayout() {
+    assertEquals(new FuseLayout(4, 4, 12), FuseLayout.forSize(1));
+    for (int size = 1; size <= 1_000_000; size += 1 + size / 10) {
+      FuseLayout layout = FuseLayout.forSize(size);
+      assertTrue(layout.arrayLength() >= size);
+      assertEquals(layout.arrayLength(), layout.segmentCountLength() + 2 * layout.segmentLength());
+    }
+    // Close to the maximum array length
+    assertTrue(FuseLayout.forSize(1_900_000_000).arrayLength() > 1_900_000_000);
+    expectThrows(IllegalArgumentException.class, () -> FuseLayout.forSize(Integer.MAX_VALUE - 8));
+  }
+
+  public void testCorruptHeader() throws IOException {
+    // segmentLength, segmentCountLength, number of fingerprints
+    int[][] invalid = {
+      {0, 4, 12}, // no segment
+      {-4, 4, 12},
+      {3, 3, 9}, // not a power of two
+      {1 << 19, 1 << 19, 3 << 19}, // segments too long
+      {4, 0, 8},
+      {4, 6, 14}, // partial segment
+      {4, 4, 11}, // fingerprints do not match the segments
+      {4, 4, -1},
+      {4, 4, Integer.MAX_VALUE}
+    };
+    for (int[] header : invalid) {
+      byte[] bytes = new byte[64];
+      ByteArrayDataOutput out = new ByteArrayDataOutput(bytes);
+      out.writeInt(header[0]);
+      out.writeInt(header[1]);
+      out.writeLong(0L);
+      out.writeInt(header[2]);
+      expectThrows(
+          CorruptIndexException.class,
+          () -> BinaryFuse8.deserialize(new ByteArrayDataInput(bytes)));
+      expectThrows(
+          CorruptIndexException.class,
+          () -> BinaryFuse16.deserialize(new ByteArrayDataInput(bytes)));
+    }
+  }
+
   public void testInvalidFingerprintBits() {
     expectThrows(
         IllegalArgumentException.class,
         () -> new BinaryFuseFilteringPostingsFormat(TestUtil.getDefaultPostingsFormat(), 12));
   }
-
-  private static String formatCount(int n) {
-    if (n >= 1_000_000) return (n / 1_000_000) + ",000,000";
-    if (n >= 1_000) return (n / 1_000) + ",000";
-    return String.valueOf(n);
-  }
-
-  private static String formatBytes(int bytes) {
-    if (bytes >= 1024 * 1024) return String.format(Locale.ROOT, "%.2f MB", bytes / 1048576.0);
-    if (bytes >= 1024) return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
-    return bytes + " B";
-  }
-
-  private record BenchmarkRow(
-      int keys,
-      String filter,
-      int bytes,
-      double bitsPerKey,
-      long buildMs,
-      int falsePositives,
-      int absentQueries,
-      double empiricalFpr,
-      double presentQps,
-      double absentQps,
-      int falseNegatives) {}
 }
