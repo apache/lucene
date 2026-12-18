@@ -599,7 +599,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return cached;
   }
 
-  private static CacheAndCount cacheIntoBitSet(BulkScorer scorer, int maxDoc) throws IOException {
+  // pkg-private for testing
+  static CacheAndCount cacheIntoBitSet(BulkScorer scorer, int maxDoc) throws IOException {
     final FixedBitSet bitSet = new FixedBitSet(maxDoc);
     scorer.score(
         new LeafCollector() {
@@ -618,8 +619,12 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 0);
+          public void collect(FixedBitSet bits, int docIdBase) {
+            // bits' window may extend past maxDoc, although no bit will be set there
+            final int length = (int) Math.min(bits.length(), (long) bitSet.length() - docIdBase);
+            if (length > 0) {
+              FixedBitSet.orRange(bits, 0, bitSet, docIdBase, length);
+            }
           }
         },
         null,
@@ -629,8 +634,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return new CacheAndCount(new BitDocIdSet(bitSet, count), count);
   }
 
-  private static CacheAndCount cacheIntoRoaringDocIdSet(BulkScorer scorer, int maxDoc)
-      throws IOException {
+  // pkg-private for testing
+  static CacheAndCount cacheIntoRoaringDocIdSet(BulkScorer scorer, int maxDoc) throws IOException {
     RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(maxDoc);
     scorer.score(
         new LeafCollector() {
@@ -649,8 +654,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           @Override
-          public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(builder::add);
+          public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+            bitSet.forEach(0, bitSet.length(), docIdBase, builder::add);
           }
         },
         null,

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * A {@link Collector} which allows running a search with several {@link Collector}s. It offers a
@@ -210,36 +211,12 @@ public class MultiCollector implements Collector {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      // A DocIdStream may only be consumed once, so give each collector its own fork. The last
-      // collector consumes the original stream. All forks must be created before any collector
-      // starts consuming, since forks start at the current position of the stream.
-      final DocIdStream[] streams = new DocIdStream[collectors.length];
-      int last = -1;
+    public void collect(int doc) throws IOException {
       for (int i = 0; i < collectors.length; i++) {
-        if (collectors[i] != null) {
-          if (last != -1) {
-            DocIdStream fork = stream.fork();
-            if (fork == null) {
-              // This stream doesn't support forking, fall back to collecting doc by doc.
-              stream.forEach(this::collect);
-              return;
-            }
-            streams[last] = fork;
-          }
-          last = i;
-        }
-      }
-      if (last == -1) {
-        return;
-      }
-      streams[last] = stream;
-
-      for (int i = 0; i < collectors.length; i++) {
-        final DocIdStream s = streams[i];
-        if (s != null) {
+        final LeafCollector collector = collectors[i];
+        if (collector != null) {
           try {
-            collectors[i].collect(s);
+            collector.collect(doc);
           } catch (CollectionTerminatedException _) {
             collectors[i].finish();
             collectors[i] = null;
@@ -252,12 +229,17 @@ public class MultiCollector implements Collector {
     }
 
     @Override
-    public void collect(int doc) throws IOException {
-      for (int i = 0; i < collectors.length; i++) {
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      // The optimal strategy depends on the number and types of sub collectors as well as the
+      // density of the bitset. Here we assume that `collectors.length` is relatively small and
+      // `bitSet` is relatively dense so we can leverage bulk optimizations and the JVM can avoid
+      // repeatedly resolving virtual method calls.
+
+      for (int i = 0; i < collectors.length; ++i) {
         final LeafCollector collector = collectors[i];
         if (collector != null) {
           try {
-            collector.collect(doc);
+            collector.collect(bitSet, docIdBase);
           } catch (CollectionTerminatedException _) {
             collectors[i].finish();
             collectors[i] = null;

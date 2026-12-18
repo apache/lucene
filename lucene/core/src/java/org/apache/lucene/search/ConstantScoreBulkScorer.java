@@ -151,7 +151,7 @@ final class ConstantScoreBulkScorer extends BulkScorer {
         acceptDocs.applyMask(windowMatches, windowBase);
       }
 
-      collector.collect(new BitSetDocIdStream(windowMatches, windowBase));
+      collector.collect(windowMatches, windowBase);
       windowMatches.clear();
 
       doc = iterator.docID();

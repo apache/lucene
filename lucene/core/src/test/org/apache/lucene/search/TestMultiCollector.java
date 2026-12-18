@@ -39,7 +39,6 @@ import org.apache.lucene.tests.search.DummyTotalHitCountCollector;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.FixedBitSet;
-import org.apache.lucene.util.IOIntConsumer;
 
 public class TestMultiCollector extends LuceneTestCase {
 
@@ -601,7 +600,7 @@ public class TestMultiCollector extends LuceneTestCase {
     }
   }
 
-  public void testCollectDocIdStream() throws IOException {
+  public void testCollectBitSet() throws IOException {
     Directory dir = newDirectory();
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
     iw.addDocument(new Document());
@@ -609,25 +608,25 @@ public class TestMultiCollector extends LuceneTestCase {
     iw.close();
     final LeafReaderContext ctx = reader.leaves().get(0);
 
-    List<DocIdStreamRecordingCollector> collectors = new ArrayList<>();
+    List<BitSetRecordingCollector> collectors = new ArrayList<>();
     for (int i = TestUtil.nextInt(random(), 2, 5); i > 0; --i) {
-      collectors.add(new DocIdStreamRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
+      collectors.add(new BitSetRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
     }
     LeafCollector lc = MultiCollector.wrap(collectors).getLeafCollector(ctx);
 
     FixedBitSet window1 = randomWindow();
     FixedBitSet window2 = randomWindow();
     int base2 = window1.length();
-    lc.collect(new BitSetDocIdStream(window1, 0));
-    lc.collect(new BitSetDocIdStream(window2, base2));
+    lc.collect(window1, 0);
+    lc.collect(window2, base2);
     lc.finish();
 
     List<Integer> expected = new ArrayList<>();
     expected.addAll(docs(window1, 0));
     expected.addAll(docs(window2, base2));
-    for (DocIdStreamRecordingCollector collector : collectors) {
-      // Every collector got the DocIdStreams, rather than doc IDs one by one
-      assertEquals(2, collector.streamCalls);
+    for (BitSetRecordingCollector collector : collectors) {
+      // Every collector got the bit sets, rather than doc IDs one by one
+      assertEquals(2, collector.bitSetCalls);
       assertEquals(0, collector.docCalls);
       assertEquals(expected, collector.docs);
     }
@@ -636,52 +635,7 @@ public class TestMultiCollector extends LuceneTestCase {
     dir.close();
   }
 
-  public void testCollectDocIdStreamWithoutForkSupport() throws IOException {
-    Directory dir = newDirectory();
-    RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
-    iw.addDocument(new Document());
-    DirectoryReader reader = iw.getReader();
-    iw.close();
-    final LeafReaderContext ctx = reader.leaves().get(0);
-
-    List<DocIdStreamRecordingCollector> collectors = new ArrayList<>();
-    List<String> events = new ArrayList<>();
-    for (int i = TestUtil.nextInt(random(), 2, 5); i > 0; --i) {
-      DocIdStreamRecordingCollector collector =
-          new DocIdStreamRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE);
-      collector.name = "c" + collectors.size();
-      collector.events = events;
-      collectors.add(collector);
-    }
-    LeafCollector lc = MultiCollector.wrap(collectors).getLeafCollector(ctx);
-
-    FixedBitSet window = randomWindow();
-    DocIdStream stream = notForkable(new BitSetDocIdStream(window, 0));
-    assertNull(stream.fork());
-    lc.collect(stream);
-
-    List<Integer> expected = docs(window, 0);
-    List<String> expectedEvents = new ArrayList<>();
-    for (int doc : expected) {
-      for (DocIdStreamRecordingCollector collector : collectors) {
-        expectedEvents.add(collector.name + ":" + doc);
-      }
-    }
-    for (DocIdStreamRecordingCollector collector : collectors) {
-      // Falls back to collecting doc by doc
-      assertEquals(0, collector.streamCalls);
-      assertEquals(expected.size(), collector.docCalls);
-      assertEquals(expected, collector.docs);
-    }
-    // Each doc is passed to all collectors before moving on to the next doc, like before forking
-    // was supported
-    assertEquals(expectedEvents, events);
-
-    reader.close();
-    dir.close();
-  }
-
-  public void testCollectDocIdStreamCollectionTermination() throws IOException {
+  public void testCollectBitSetCollectionTermination() throws IOException {
     Directory dir = newDirectory();
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
     iw.addDocument(new Document());
@@ -698,22 +652,20 @@ public class TestMultiCollector extends LuceneTestCase {
     // c1 terminates on the first window, c2 on the second one
     int terminateAfter1 = random().nextInt(docs1.size());
     int terminateAfter2 = docs1.size() + random().nextInt(docs2.size());
-    DocIdStreamRecordingCollector c1 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter1);
-    DocIdStreamRecordingCollector c2 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter2);
+    BitSetRecordingCollector c1 =
+        new BitSetRecordingCollector(random().nextBoolean(), terminateAfter1);
+    BitSetRecordingCollector c2 =
+        new BitSetRecordingCollector(random().nextBoolean(), terminateAfter2);
     LeafCollector lc = MultiCollector.wrap(c1, c2).getLeafCollector(ctx);
 
-    lc.collect(new BitSetDocIdStream(window1, 0));
+    lc.collect(window1, 0);
     assertTrue(c1.finishCalled);
     assertFalse(c2.finishCalled);
     assertEquals(docs1.subList(0, terminateAfter1), c1.docs);
     assertEquals(docs1, c2.docs);
 
-    expectThrows(
-        CollectionTerminatedException.class,
-        () -> lc.collect(new BitSetDocIdStream(window2, base2)));
-    assertEquals(1, c1.streamCalls);
+    expectThrows(CollectionTerminatedException.class, () -> lc.collect(window2, base2));
+    assertEquals(1, c1.bitSetCalls);
     assertTrue(c2.finishCalled);
     List<Integer> expected2 = new ArrayList<>(docs1);
     expected2.addAll(docs2);
@@ -723,79 +675,7 @@ public class TestMultiCollector extends LuceneTestCase {
     dir.close();
   }
 
-  public void testCollectDocIdStreamWithoutForkSupportCollectionTermination() throws IOException {
-    Directory dir = newDirectory();
-    RandomIndexWriter iw = new RandomIndexWriter(random(), dir);
-    iw.addDocument(new Document());
-    DirectoryReader reader = iw.getReader();
-    iw.close();
-    final LeafReaderContext ctx = reader.leaves().get(0);
-
-    FixedBitSet window = randomWindow();
-    List<Integer> docs = docs(window, 0);
-
-    // c1 terminates within the window, c2 doesn't: the stream is fully collected into c2
-    int terminateAfter = random().nextInt(docs.size());
-    DocIdStreamRecordingCollector c1 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter);
-    DocIdStreamRecordingCollector c2 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE);
-    LeafCollector lc1 = MultiCollector.wrap(c1, c2).getLeafCollector(ctx);
-    lc1.collect(notForkable(new BitSetDocIdStream(window, 0)));
-    assertTrue(c1.finishCalled);
-    assertFalse(c2.finishCalled);
-    assertEquals(docs.subList(0, terminateAfter), c1.docs);
-    assertEquals(docs, c2.docs);
-    assertEquals(0, c1.streamCalls);
-    assertEquals(0, c2.streamCalls);
-
-    // Both collectors terminate within the window: the exception propagates so that the caller
-    // stops collecting this leaf
-    int terminateAfter3 = random().nextInt(docs.size());
-    int terminateAfter4 = random().nextInt(docs.size());
-    DocIdStreamRecordingCollector c3 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter3);
-    DocIdStreamRecordingCollector c4 =
-        new DocIdStreamRecordingCollector(random().nextBoolean(), terminateAfter4);
-    LeafCollector lc2 = MultiCollector.wrap(c3, c4).getLeafCollector(ctx);
-    expectThrows(
-        CollectionTerminatedException.class,
-        () -> lc2.collect(notForkable(new BitSetDocIdStream(window, 0))));
-    assertTrue(c3.finishCalled);
-    assertTrue(c4.finishCalled);
-    assertEquals(docs.subList(0, terminateAfter3), c3.docs);
-    assertEquals(docs.subList(0, terminateAfter4), c4.docs);
-
-    reader.close();
-    dir.close();
-  }
-
-  /** Wrap the given stream so that it doesn't support forking. */
-  private static DocIdStream notForkable(DocIdStream in) {
-    return new DocIdStream() {
-      @Override
-      public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
-        in.forEach(upTo, consumer);
-      }
-
-      @Override
-      public int count(int upTo) throws IOException {
-        return in.count(upTo);
-      }
-
-      @Override
-      public int intoArray(int upTo, int[] array) {
-        return in.intoArray(upTo, array);
-      }
-
-      @Override
-      public boolean mayHaveRemaining() {
-        return in.mayHaveRemaining();
-      }
-    };
-  }
-
-  public void testCollectDocIdStreamRandomQueries() throws IOException {
+  public void testCollectBitSetRandomQueries() throws IOException {
     Directory dir = newDirectory();
     RandomIndexWriter w = new RandomIndexWriter(random(), dir);
     final int numDocs = atLeast(5000);
@@ -843,16 +723,16 @@ public class TestMultiCollector extends LuceneTestCase {
   /** Collect matches of {@code query} into {@code numCollectors} collectors. */
   private static List<List<Integer>> collectDocs(
       IndexSearcher searcher, Query query, int numCollectors) throws IOException {
-    List<List<DocIdStreamRecordingCollector>> collectorsPerSlice = new ArrayList<>();
+    List<List<BitSetRecordingCollector>> collectorsPerSlice = new ArrayList<>();
     searcher.search(
         query,
         new CollectorManager<Collector, Void>() {
           @Override
           public Collector newCollector() {
-            List<DocIdStreamRecordingCollector> collectors = new ArrayList<>();
+            List<BitSetRecordingCollector> collectors = new ArrayList<>();
             for (int i = 0; i < numCollectors; ++i) {
               collectors.add(
-                  new DocIdStreamRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
+                  new BitSetRecordingCollector(random().nextBoolean(), Integer.MAX_VALUE));
             }
             collectorsPerSlice.add(collectors);
             return MultiCollector.wrap(collectors);
@@ -866,7 +746,7 @@ public class TestMultiCollector extends LuceneTestCase {
     List<List<Integer>> docs = new ArrayList<>();
     for (int i = 0; i < numCollectors; ++i) {
       List<Integer> collectorDocs = new ArrayList<>();
-      for (List<DocIdStreamRecordingCollector> collectors : collectorsPerSlice) {
+      for (List<BitSetRecordingCollector> collectors : collectorsPerSlice) {
         collectorDocs.addAll(collectors.get(i).docs);
       }
       Collections.sort(collectorDocs);
@@ -898,23 +778,20 @@ public class TestMultiCollector extends LuceneTestCase {
   }
 
   /**
-   * Records collected doc IDs, and whether they were collected one by one or through a {@link
-   * DocIdStream}. Throws a {@link CollectionTerminatedException} after {@code terminateAfter} docs.
+   * Records collected doc IDs, and whether they were collected one by one or through a bit set.
+   * Throws a {@link CollectionTerminatedException} after {@code terminateAfter} docs.
    */
-  private static class DocIdStreamRecordingCollector extends SimpleCollector {
+  private static class BitSetRecordingCollector extends SimpleCollector {
 
     final List<Integer> docs = new ArrayList<>();
     private final boolean useIntoArray;
     private final int terminateAfter;
     private int docBase;
-    int streamCalls;
+    int bitSetCalls;
     int docCalls;
     boolean finishCalled;
-    // Optional log of "name:doc" events, which can be shared across collectors
-    String name;
-    List<String> events;
 
-    DocIdStreamRecordingCollector(boolean useIntoArray, int terminateAfter) {
+    BitSetRecordingCollector(boolean useIntoArray, int terminateAfter) {
       this.useIntoArray = useIntoArray;
       this.terminateAfter = terminateAfter;
     }
@@ -931,17 +808,23 @@ public class TestMultiCollector extends LuceneTestCase {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      streamCalls++;
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      bitSetCalls++;
       if (useIntoArray) {
         int[] buffer = new int[7];
-        for (int count = stream.intoArray(buffer); count != 0; count = stream.intoArray(buffer)) {
+        int from = 0;
+        while (from < bitSet.length()) {
+          int count = bitSet.intoArray(from, bitSet.length(), docIdBase, buffer);
+          if (count == 0) {
+            break;
+          }
           for (int i = 0; i < count; ++i) {
             record(buffer[i]);
           }
+          from = buffer[count - 1] + 1 - docIdBase;
         }
       } else {
-        stream.forEach(this::record);
+        bitSet.forEach(0, bitSet.length(), docIdBase, this::record);
       }
     }
 
@@ -950,9 +833,6 @@ public class TestMultiCollector extends LuceneTestCase {
         throw new CollectionTerminatedException();
       }
       docs.add(docBase + doc);
-      if (events != null) {
-        events.add(name + ":" + (docBase + doc));
-      }
     }
 
     @Override

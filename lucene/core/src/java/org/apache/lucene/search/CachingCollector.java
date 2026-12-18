@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Caches all docs, and optionally also scores, coming from a search, and is then able to replay
@@ -185,24 +186,55 @@ public abstract class CachingCollector extends FilterCollector {
       docs[docCount] = doc;
     }
 
+    /**
+     * Makes room for {@code count} more docs, or invalidates the cache if caching them would exceed
+     * {@code maxDocsToCache}. Returns whether the docs should be buffered.
+     */
+    private boolean reserve(int count) {
+      if ((long) docCount + count > docs.length) {
+        if ((long) docCount + count > maxDocsToCache) {
+          invalidate();
+          return false;
+        }
+        grow(Math.min(ArrayUtil.oversize(docCount + count, Integer.BYTES), maxDocsToCache));
+      }
+      return true;
+    }
+
+    private void bufferNext(int doc) throws IOException {
+      buffer(doc);
+      ++docCount;
+    }
+
     @Override
     public void collect(int doc) throws IOException {
-      if (docs != null) {
-        if (docCount >= docs.length) {
-          if (docCount >= maxDocsToCache) {
-            invalidate();
-          } else {
-            final int newLen =
-                Math.min(ArrayUtil.oversize(docCount + 1, Integer.BYTES), maxDocsToCache);
-            grow(newLen);
-          }
-        }
-        if (docs != null) {
-          buffer(doc);
-          ++docCount;
-        }
+      if (docs != null && reserve(1)) {
+        bufferNext(doc);
       }
       super.collect(doc);
+    }
+
+    // Batches are buffered in bulk and forwarded as batches. Forward to `in` directly: the
+    // inherited LeafCollector defaults would decompose the batch through this.collect(int) and
+    // buffer every doc twice. ScoreCachingLeafCollector buffers one score per doc; the Scorable's
+    // score is the same for every doc of a batch.
+
+    @Override
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      if (docs != null && reserve(bitSet.cardinality())) {
+        bitSet.forEach(0, bitSet.length(), docIdBase, this::bufferNext);
+      }
+      in.collect(bitSet, docIdBase);
+    }
+
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      if (docs != null && reserve(max - min)) {
+        for (int doc = min; doc < max; ++doc) {
+          bufferNext(doc);
+        }
+      }
+      in.collectRange(min, max);
     }
 
     protected void postCollect() {

@@ -36,7 +36,6 @@ import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.BulkScorer;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.LRUQueryCache;
 import org.apache.lucene.search.LeafCollector;
@@ -50,6 +49,7 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.Weight;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.MMapDirectory;
+import org.apache.lucene.util.FixedBitSet;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -341,11 +341,9 @@ public class CachedFilterConjunctionBenchmark {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
       // Match TotalHitCountCollector's batch path.
-      for (int streamCount = stream.count(); streamCount != 0; streamCount = stream.count()) {
-        count += streamCount;
-      }
+      count += bitSet.cardinality();
     }
   }
 

@@ -21,7 +21,6 @@ import java.util.concurrent.TimeUnit;
 import org.apache.lucene.search.BulkScorer;
 import org.apache.lucene.search.ConstantScoreScorerSupplier;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.ScoreMode;
@@ -190,10 +189,8 @@ public class DenseFilterRunEndBenchmark {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      for (int streamCount = stream.count(); streamCount != 0; streamCount = stream.count()) {
-        count += streamCount;
-      }
+    public void collect(FixedBitSet bitSet, int docIdBase) {
+      count += bitSet.cardinality();
     }
 
     @Override

@@ -19,23 +19,22 @@ package org.apache.lucene.tests.search;
 import java.io.IOException;
 import org.apache.lucene.search.ConstantScoreScorer;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.tests.util.LuceneTestCase;
-import org.apache.lucene.util.IOIntConsumer;
+import org.apache.lucene.util.FixedBitSet;
 
 public class TestAssertingLeafCollector extends LuceneTestCase {
 
-  public void testScoreRejectedDuringDocIdStreamCollection() throws IOException {
+  public void testScoreRejectedDuringBitSetCollection() throws IOException {
     AssertingLeafCollector collector = new AssertingLeafCollector(scoreCallingCollector(), 0, 10);
     collector.setScorer(new ConstantScoreScorer(1f, ScoreMode.COMPLETE, DocIdSetIterator.all(10)));
 
     if (TEST_ASSERTS_ENABLED) {
-      expectThrows(AssertionError.class, () -> collector.collect(singletonStream(1)));
+      expectThrows(AssertionError.class, () -> collector.collect(singletonBitSet(1), 0));
     } else {
-      collector.collect(singletonStream(1));
+      collector.collect(singletonBitSet(1), 0);
     }
   }
 
@@ -81,7 +80,7 @@ public class TestAssertingLeafCollector extends LuceneTestCase {
       }
 
       @Override
-      public void collect(DocIdStream stream) throws IOException {
+      public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
         scorer.score();
       }
 
@@ -92,42 +91,9 @@ public class TestAssertingLeafCollector extends LuceneTestCase {
     };
   }
 
-  private static DocIdStream singletonStream(int doc) {
-    return new DocIdStream() {
-      private boolean consumed;
-
-      @Override
-      public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
-        if (consumed == false && doc < upTo) {
-          consumed = true;
-          consumer.accept(doc);
-        }
-      }
-
-      @Override
-      public int count(int upTo) {
-        if (consumed || doc >= upTo) {
-          return 0;
-        }
-        consumed = true;
-        return 1;
-      }
-
-      @Override
-      public int intoArray(int upTo, int[] array) {
-        assert array.length > 0;
-        if (consumed || doc >= upTo) {
-          return 0;
-        }
-        consumed = true;
-        array[0] = doc;
-        return 1;
-      }
-
-      @Override
-      public boolean mayHaveRemaining() {
-        return consumed == false;
-      }
-    };
+  private static FixedBitSet singletonBitSet(int doc) {
+    FixedBitSet bitSet = new FixedBitSet(doc + 1);
+    bitSet.set(doc);
+    return bitSet;
   }
 }

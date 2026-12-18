@@ -17,31 +17,34 @@
 package org.apache.lucene.benchmark.jmh;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
-import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import org.apache.lucene.document.Document;
-import org.apache.lucene.document.IntPoint;
-import org.apache.lucene.document.NumericDocValuesField;
+import org.apache.lucene.facet.FacetsCollector;
 import org.apache.lucene.index.DirectoryReader;
-import org.apache.lucene.index.DocValues;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.NumericDocValues;
+import org.apache.lucene.sandbox.search.LargeNumHitsTopDocsCollector;
+import org.apache.lucene.search.BulkScorer;
+import org.apache.lucene.search.CachingCollector;
 import org.apache.lucene.search.Collector;
-import org.apache.lucene.search.CollectorManager;
-import org.apache.lucene.search.DocIdStream;
-import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.ConstantScoreScorerSupplier;
+import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.FilterCollector;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.MultiCollector;
-import org.apache.lucene.search.Query;
+import org.apache.lucene.search.PositiveScoresOnlyCollector;
 import org.apache.lucene.search.ScoreMode;
-import org.apache.lucene.search.SimpleCollector;
+import org.apache.lucene.search.Sort;
+import org.apache.lucene.search.TopDocsCollector;
+import org.apache.lucene.search.TopFieldCollectorManager;
+import org.apache.lucene.search.TopScoreDocCollectorManager;
+import org.apache.lucene.search.TotalHitCountCollector;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.util.BitSetIterator;
+import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -54,180 +57,183 @@ import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
+import org.openjdk.jmh.annotations.Threads;
 import org.openjdk.jmh.annotations.Warmup;
 
 /**
- * Benchmarks {@link MultiCollector} on a query whose bulk scorer passes matches to collectors in
- * windows of doc IDs via {@link LeafCollector#collect(DocIdStream)}.
+ * Measures the cost of feeding the batches of matches produced by a bulk scorer to a {@link
+ * MultiCollector} wrapping several collectors of one kind. Kinds range from collectors that consume
+ * whole batches ({@code totalHitCount}) to collectors that only implement per-doc collection.
  *
- * <p>Sub-collectors either only implement {@link LeafCollector#collect(int)} ({@code perDoc},
- * {@code perDocValues}), and thus rely on the default {@link LeafCollector#collect(DocIdStream)},
- * or also implement bulk collection ({@code bulk}). {@code mixed} combines all three kinds.
+ * <p>Note that the bulk scorer is driven directly in no-scores mode, which is more favorable to
+ * batching than a real search would be for collectors that need scores.
  */
-@State(Scope.Benchmark)
 @BenchmarkMode(Mode.Throughput)
-@OutputTimeUnit(TimeUnit.SECONDS)
-@Fork(
-    value = 1,
-    jvmArgsAppend = {"-Xmx2g", "-Xms2g"})
+@OutputTimeUnit(TimeUnit.MILLISECONDS)
+@State(Scope.Benchmark)
+@Threads(1)
 @Warmup(iterations = 3, time = 1)
 @Measurement(iterations = 5, time = 1)
+@Fork(
+    value = 3,
+    jvmArgsAppend = {"-Xmx2g", "-Xms2g", "-XX:+AlwaysPreTouch"})
 public class MultiCollectorBenchmark {
 
-  private static final int NUM_DOCS = 1_000_000;
-  private static final int NUM_VALUES = 1000;
+  @Param({"1000000"})
+  int maxDoc;
 
-  @Param({"2", "4"})
-  public int numCollectors;
+  @Param({"0.01", "0.1", "0.5"})
+  double density;
 
-  /** Fraction of documents that match the query. */
-  @Param({"0.05", "0.5"})
-  public double matchRatio;
+  /**
+   * Number of collectors wrapped in the {@link MultiCollector}; {@code facetsPlusTopScoreDocs} uses
+   * {@code numCollectors / 2} (top hits, facets) pairs.
+   */
+  @Param({"2"})
+  int numCollectors;
 
-  @Param({"perDoc", "perDocValues", "bulk", "mixed"})
-  public String subCollector;
+  @Param({
+    "totalHitCount",
+    "topScoreDocs",
+    "topFieldDocs",
+    "largeNumHitsTopDocs",
+    "cachingTotalHitCount",
+    "positiveScoresOnlyTopScoreDocs",
+    "filterTotalHitCount",
+    "facets",
+    "facetsPlusTopScoreDocs"
+  })
+  String collectorKind;
 
+  private BitSetIterator iterator;
+  private BulkScorer scorer;
   private Directory dir;
   private DirectoryReader reader;
-  private IndexSearcher searcher;
-  private Query query;
+  private LeafReaderContext context;
+  private int expectedHitCount;
+
+  /** What is wrapped by the {@link MultiCollector}. */
+  private Collector[] collectors;
+
+  /** What to check hit counts on. */
+  private Collector[] inner;
+
+  private LeafCollector leafCollector;
 
   @Setup(Level.Trial)
-  public void setup() throws IOException {
+  public void setupTrial() throws IOException {
+    FixedBitSet matchingDocs = new FixedBitSet(maxDoc);
+    int gap = Math.max(1, (int) Math.round(1d / density));
+    for (int doc = 0; doc < maxDoc; doc += gap) {
+      matchingDocs.set(doc);
+    }
+    expectedHitCount = matchingDocs.cardinality();
+    iterator = new BitSetIterator(matchingDocs, expectedHitCount);
+    scorer =
+        ConstantScoreScorerSupplier.fromIterator(iterator, 1f, ScoreMode.COMPLETE_NO_SCORES, maxDoc)
+            .bulkScorer();
+
     dir = new ByteBuffersDirectory();
-    try (IndexWriter w = new IndexWriter(dir, new IndexWriterConfig())) {
-      Random r = new Random(0);
-      for (int i = 0; i < NUM_DOCS; ++i) {
-        Document doc = new Document();
-        doc.add(new IntPoint("f", r.nextInt(NUM_VALUES)));
-        doc.add(new NumericDocValuesField("v", r.nextInt(NUM_VALUES)));
-        w.addDocument(doc);
+    try (IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig())) {
+      Document doc = new Document();
+      for (int i = 0; i < maxDoc; ++i) {
+        writer.addDocument(doc);
       }
-      w.forceMerge(1);
+      writer.forceMerge(1);
     }
     reader = DirectoryReader.open(dir);
-    searcher = new IndexSearcher(reader);
-    // Make sure that every iteration runs the query, rather than iterating a cached bit set
-    searcher.setQueryCache(null);
-    query = IntPoint.newRangeQuery("f", 0, (int) Math.round(matchRatio * NUM_VALUES) - 1);
-
-    // This benchmark is only meaningful if hits are collected via DocIdStreams
-    BulkCollector check = new BulkCollector();
-    searcher.search(query, new SubCollectorManager(List.of(check)));
-    if (check.streamCalls == 0) {
-      throw new IllegalStateException("Expected matches to be collected via DocIdStreams");
-    }
+    context = reader.leaves().getFirst();
   }
 
   @TearDown(Level.Trial)
-  public void tearDown() throws IOException {
+  public void tearDownTrial() throws IOException {
     reader.close();
     dir.close();
   }
 
+  @Setup(Level.Invocation)
+  public void setupInvocation() throws IOException {
+    iterator.setDocId(-1);
+    if (collectorKind.equals("facetsPlusTopScoreDocs")) {
+      // MultiCollector as built by FacetsCollectorManager.search
+      if (numCollectors % 2 != 0) {
+        throw new IllegalArgumentException(
+            "facetsPlusTopScoreDocs needs an even numCollectors, got " + numCollectors);
+      }
+      collectors = new Collector[numCollectors];
+      inner = new Collector[numCollectors];
+      for (int i = 0; i < numCollectors / 2; ++i) {
+        collectors[2 * i] =
+            inner[2 * i] = new TopScoreDocCollectorManager(10, Integer.MAX_VALUE).newCollector();
+        collectors[2 * i + 1] = inner[2 * i + 1] = new FacetsCollector(false);
+      }
+    } else {
+      collectors = new Collector[numCollectors];
+      inner = new Collector[numCollectors];
+      for (int i = 0; i < numCollectors; ++i) {
+        newCollector(i);
+      }
+    }
+    leafCollector = MultiCollector.wrap(collectors).getLeafCollector(context);
+  }
+
+  private void newCollector(int i) {
+    final Collector c;
+    switch (collectorKind) {
+      case "totalHitCount" -> collectors[i] = inner[i] = new TotalHitCountCollector();
+      case "topScoreDocs" ->
+          collectors[i] =
+              inner[i] = new TopScoreDocCollectorManager(10, Integer.MAX_VALUE).newCollector();
+      case "topFieldDocs" ->
+          collectors[i] =
+              inner[i] =
+                  new TopFieldCollectorManager(Sort.INDEXORDER, 10, Integer.MAX_VALUE)
+                      .newCollector();
+      case "largeNumHitsTopDocs" -> collectors[i] = inner[i] = new LargeNumHitsTopDocsCollector(10);
+      case "cachingTotalHitCount" -> {
+        c = new TotalHitCountCollector();
+        inner[i] = c;
+        collectors[i] = CachingCollector.create(c, false, 64d);
+      }
+      case "positiveScoresOnlyTopScoreDocs" -> {
+        c = new TopScoreDocCollectorManager(10, Integer.MAX_VALUE).newCollector();
+        inner[i] = c;
+        collectors[i] = new PositiveScoresOnlyCollector(c);
+      }
+      case "facets" -> collectors[i] = inner[i] = new FacetsCollector(false);
+      case "filterTotalHitCount" -> {
+        c = new TotalHitCountCollector();
+        inner[i] = c;
+        collectors[i] = new FilterCollector(c) {};
+      }
+      default -> throw new IllegalArgumentException(collectorKind);
+    }
+  }
+
   @Benchmark
-  public long search() throws IOException {
-    List<SubCollector> collectors = new ArrayList<>();
-    for (int i = 0; i < numCollectors; ++i) {
-      collectors.add(newSubCollector(i));
-    }
-    return searcher.search(query, new SubCollectorManager(collectors));
-  }
-
-  private SubCollector newSubCollector(int index) {
-    return switch (subCollector) {
-      case "perDoc" -> new PerDocCollector();
-      case "perDocValues" -> new PerDocValuesCollector();
-      case "bulk" -> new BulkCollector();
-      case "mixed" ->
-          switch (index % 3) {
-            case 0 -> new PerDocCollector();
-            case 1 -> new PerDocValuesCollector();
-            default -> new BulkCollector();
-          };
-      default -> throw new IllegalArgumentException(subCollector);
-    };
-  }
-
-  /**
-   * Collects into the given sub-collectors, wrapped in a {@link MultiCollector} if there are more
-   * than one. Only supports single-threaded searches.
-   */
-  private static class SubCollectorManager implements CollectorManager<Collector, Long> {
-
-    private final List<SubCollector> collectors;
-    private boolean called;
-
-    SubCollectorManager(List<SubCollector> collectors) {
-      this.collectors = collectors;
-    }
-
-    @Override
-    public Collector newCollector() {
-      if (called) {
-        throw new IllegalStateException("Only single-threaded searches are supported");
+  public int score() throws IOException {
+    scorer.score(leafCollector, (Bits) null, 0, DocIdSetIterator.NO_MORE_DOCS);
+    leafCollector.finish();
+    int total = 0;
+    for (Collector collector : inner) {
+      int hits;
+      switch (collector) {
+        case TotalHitCountCollector t -> hits = t.getTotalHits();
+        case FacetsCollector f -> {
+          hits = 0;
+          for (FacetsCollector.MatchingDocs matchingDocs : f.getMatchingDocs()) {
+            hits += matchingDocs.totalHits();
+          }
+        }
+        case LargeNumHitsTopDocsCollector l -> hits = (int) l.topDocs().totalHits.value();
+        case null, default -> hits = ((TopDocsCollector<?>) collector).getTotalHits();
       }
-      called = true;
-      return MultiCollector.wrap(collectors);
-    }
-
-    @Override
-    public Long reduce(Collection<Collector> unused) {
-      long result = 0;
-      for (SubCollector collector : collectors) {
-        result += collector.result;
+      if (hits != expectedHitCount) {
+        throw new AssertionError(
+            collectorKind + ": expected " + expectedHitCount + " hits but got " + hits);
       }
-      return result;
+      total += hits;
     }
-  }
-
-  private abstract static class SubCollector extends SimpleCollector {
-    long result;
-
-    @Override
-    public ScoreMode scoreMode() {
-      return ScoreMode.COMPLETE_NO_SCORES;
-    }
-  }
-
-  /** Does a minimal amount of work per doc, and relies on the default bulk collection. */
-  private static class PerDocCollector extends SubCollector {
-    @Override
-    public void collect(int doc) {
-      result += doc;
-    }
-  }
-
-  /** Reads a doc value per doc, and relies on the default bulk collection. */
-  private static class PerDocValuesCollector extends SubCollector {
-    private NumericDocValues values;
-
-    @Override
-    protected void doSetNextReader(LeafReaderContext context) throws IOException {
-      values = DocValues.getNumeric(context.reader(), "v");
-    }
-
-    @Override
-    public void collect(int doc) throws IOException {
-      if (values.advanceExact(doc)) {
-        result += values.longValue();
-      }
-    }
-  }
-
-  /** Counts hits, and implements bulk collection. */
-  private static class BulkCollector extends SubCollector {
-    int streamCalls;
-
-    @Override
-    public void collect(int doc) {
-      result++;
-    }
-
-    @Override
-    public void collect(DocIdStream stream) throws IOException {
-      streamCalls++;
-      result += stream.count();
-    }
+    return total;
   }
 }

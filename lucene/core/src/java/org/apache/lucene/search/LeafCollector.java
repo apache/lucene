@@ -19,6 +19,7 @@ package org.apache.lucene.search;
 import java.io.IOException;
 import org.apache.lucene.index.DocValuesSkipper;
 import org.apache.lucene.index.StoredFields;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Collector decouples the score from the collected doc: the score computation is skipped entirely
@@ -91,8 +92,7 @@ public interface LeafCollector {
    * <p>Extending this method is typically useful to take advantage of pre-aggregated data exposed
    * in a {@link DocValuesSkipper}.
    *
-   * <p>The default implementation calls {@link #collect(DocIdStream)} on a {@link DocIdStream} that
-   * matches the given range.
+   * <p>The default implementation calls {@link #collect(int)} on every doc ID of the given range.
    *
    * <p>The position of the {@link Scorable} set via {@link #setScorer} is undefined within this
    * method. Overrides must not call {@link Scorable#score()}, and if the {@link Scorable} is a
@@ -102,24 +102,34 @@ public interface LeafCollector {
    * @see #collect(int)
    */
   default void collectRange(int min, int max) throws IOException {
-    collect(new RangeDocIdStream(min, max));
+    for (int doc = min; doc < max; ++doc) {
+      collect(doc);
+    }
   }
 
   /**
-   * Bulk-collect doc IDs.
+   * Bulk-collect doc IDs, given as the set bits of a {@link FixedBitSet}: bit {@code i} set means
+   * that doc ID {@code docIdBase + i} matches.
    *
-   * <p>Note: The provided {@link DocIdStream} may be reused across calls and should be consumed
-   * immediately.
+   * <p>Note: The provided {@link FixedBitSet} may be reused across calls and must be consumed
+   * immediately; implementations must not retain a reference to it. It must not be modified.
    *
-   * <p>Note: The provided {@link DocIdStream} typically only holds a small subset of query matches.
-   * This method may be called multiple times per segment.
+   * <p>Note: Only set bits are meaningful. The window {@code [docIdBase, docIdBase +
+   * bitSet.length())} may extend past the segment's {@code maxDoc} (or even overflow {@code int}),
+   * but bits that do not correspond to a matching doc ID are never set. Implementations must
+   * therefore not assume {@code docIdBase + bitSet.length()} is a valid doc ID, and should do any
+   * arithmetic on it using {@code long}s.
+   *
+   * <p>Note: The provided {@link FixedBitSet} typically only holds a small subset of query matches.
+   * This method may be called multiple times per segment. It is guaranteed that a bit at index i is
+   * only set if {@code i + docIdBase < maxDoc}, but trailing unset bits may correspond to illegal
+   * docIDs.
    *
    * <p>Like {@link #collect(int)}, it is guaranteed that doc IDs get collected in order, ie. doc
-   * IDs are collected in order within a {@link DocIdStream}, and if called twice, all doc IDs from
-   * the second {@link DocIdStream} will be greater than all doc IDs from the first {@link
-   * DocIdStream}.
+   * IDs are collected in order within a bit set, and if called twice, all doc IDs from the second
+   * bit set will be greater than all doc IDs from the first one.
    *
-   * <p>It is legal for callers to mix calls to {@link #collect(DocIdStream)} and {@link
+   * <p>It is legal for callers to mix calls to {@link #collect(FixedBitSet, int)} and {@link
    * #collect(int)}.
    *
    * <p>The position of the {@link Scorable} set via {@link #setScorer} is undefined within this
@@ -127,10 +137,10 @@ public interface LeafCollector {
    * {@link Scorer}, must not assume {@link Scorer#docID()} corresponds to any document being
    * collected. Use {@link #collect(int)} if per-document scores are needed.
    *
-   * <p>The default implementation calls {@code stream.forEach(this::collect)}.
+   * <p>The default implementation calls {@link #collect(int)} on every set bit.
    */
-  default void collect(DocIdStream stream) throws IOException {
-    stream.forEach(this::collect);
+  default void collect(FixedBitSet bitset, int docIdBase) throws IOException {
+    bitset.forEach(0, bitset.length(), docIdBase, this::collect);
   }
 
   /**

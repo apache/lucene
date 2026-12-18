@@ -146,7 +146,7 @@ public class TestConstantScoreQuery extends LuceneTestCase {
     dir.close();
   }
 
-  public void testConstantBulkScorerForwardsDocIdStream() throws IOException {
+  public void testConstantBulkScorerForwardsBitSet() throws IOException {
     FixedBitSet docs = new FixedBitSet(8);
     docs.set(1);
     docs.set(3);
@@ -160,7 +160,7 @@ public class TestConstantScoreQuery extends LuceneTestCase {
               public int score(LeafCollector collector, Bits acceptDocs, int min, int max)
                   throws IOException {
                 collector.setScorer(scorable());
-                collector.collect(new BitSetDocIdStream(docs, 0));
+                collector.collect(docs, 0);
                 return DocIdSetIterator.NO_MORE_DOCS;
               }
 
@@ -183,18 +183,12 @@ public class TestConstantScoreQuery extends LuceneTestCase {
 
               @Override
               public void collect(int doc) {
-                fail("ConstantBulkScorer should preserve DocIdStream collection");
+                fail("ConstantBulkScorer should preserve bit set collection");
               }
 
               @Override
-              public void collect(DocIdStream stream) throws IOException {
-                int[] buffer = new int[collected.length];
-                for (int size = stream.intoArray(buffer);
-                    size != 0;
-                    size = stream.intoArray(buffer)) {
-                  System.arraycopy(buffer, 0, collected, count[0], size);
-                  count[0] += size;
-                }
+              public void collect(FixedBitSet bits, int base) throws IOException {
+                bits.forEach(0, bits.length(), base, doc -> collected[count[0]++] = doc);
               }
             },
             null,
