@@ -44,7 +44,10 @@ public class TestNativeVectorLibrary extends LuceneTestCase {
   public static void requireTestLibraries() {
     assumeTrue(
         "Build native test libraries with -Ptests.nativevector.run=true",
-        System.getProperty("tests.nativevector.libraryRoot") != null);
+        Boolean.getBoolean("tests.nativevector.run"));
+    assertNotNull(
+        "Native vector tests require tests.nativevector.libraryRoot",
+        System.getProperty("tests.nativevector.libraryRoot"));
   }
 
   public void testNativeCallsAndFallback() throws Exception {
@@ -146,9 +149,25 @@ public class TestNativeVectorLibrary extends LuceneTestCase {
           byte[] b = {-4, 5, 6};
           assertEquals(reference.dotProduct(a, b), support.dotProduct(a, b));
         }
-        case "native", "unprefixed" -> {
+        case "native" -> {
           assertTrue(NativeVectorUtilSupport.isLibraryLoaded());
-          checkFunctions(args[0].equals("native"));
+          checkFunctions(true);
+        }
+        case "unprefixed" -> {
+          assertTrue(NativeVectorUtilSupport.isLibraryLoaded());
+          SymbolLookup symbols = SymbolLookup.loaderLookup();
+          for (String name :
+              List.of(
+                  "dotProduct",
+                  "cosine",
+                  "dotProductFloat",
+                  "squareDistanceFloat",
+                  "cosineFloat",
+                  "l2normalize")) {
+            assertTrue("Missing fixture symbol " + name, symbols.find(name).isPresent());
+            assertTrue("Unexpected lucene_" + name, symbols.find("lucene_" + name).isEmpty());
+          }
+          checkFunctions(false);
         }
         default -> throw new AssertionError("Unknown scenario: " + args[0]);
       }
@@ -169,6 +188,11 @@ public class TestNativeVectorLibrary extends LuceneTestCase {
           fa[i] = a[i] * 0.25f;
           fb[i] = b[i] * 0.5f;
         }
+        // Keep independent copies since native calls can write through the input pointers.
+        byte[] originalA = a.clone();
+        byte[] originalB = b.clone();
+        int expectedDot = reference.dotProduct(a, b);
+        float expectedCosine = reference.cosine(a, b);
         // Exercise both heap and off-heap segments, including the static entry points.
         try (Arena arena = Arena.ofConfined()) {
           for (boolean offHeap : new boolean[] {false, true}) {
@@ -184,7 +208,7 @@ public class TestNativeVectorLibrary extends LuceneTestCase {
               counters.reset(length);
               int actual = call.getAsInt();
               counters.check(BYTE_DOT, length);
-              assertEquals(reference.dotProduct(a, b), actual);
+              assertEquals(expectedDot, actual);
             }
             for (Supplier<Float> call :
                 List.<Supplier<Float>>of(
@@ -194,27 +218,38 @@ public class TestNativeVectorLibrary extends LuceneTestCase {
               counters.reset(length);
               float actual = call.get();
               counters.check(BYTE_COSINE, length);
-              assertEquals(reference.cosine(a, b), actual, 1e-6f);
+              assertEquals(expectedCosine, actual, 1e-6f);
             }
+            assertArrayEquals(originalA, sa.toArray(JAVA_BYTE));
+            assertArrayEquals(originalB, sb.toArray(JAVA_BYTE));
           }
         }
+        // This symbol is absent even in the prefixed fixture.
+        counters.reset(length);
+        assertEquals(reference.squareDistance(originalA, originalB), support.squareDistance(a, b));
+        counters.check(-1, length);
+        assertArrayEquals(originalA, a);
+        assertArrayEquals(originalB, b);
+
+        float[] originalFa = fa.clone();
+        float[] originalFb = fb.clone();
+        float expectedFloatDot = reference.dotProduct(fa, fb);
+        float expectedDistance = reference.squareDistance(fa, fb);
+        float expectedFloatCosine = reference.cosine(fa, fb);
         counters.reset(length);
         float dot = support.dotProduct(fa, fb);
         counters.check(FLOAT_DOT, length);
-        assertEquals(reference.dotProduct(fa, fb), dot, 1e-5f);
+        assertEquals(expectedFloatDot, dot, 1e-5f);
         counters.reset(length);
         float distance = support.squareDistance(fa, fb);
         counters.check(FLOAT_DISTANCE, length);
-        assertEquals(reference.squareDistance(fa, fb), distance, 1e-5f);
+        assertEquals(expectedDistance, distance, 1e-5f);
         counters.reset(length);
         float cosine = support.cosine(fa, fb);
         counters.check(FLOAT_COSINE, length);
-        assertEquals(reference.cosine(fa, fb), cosine, 1e-6f);
-
-        // This symbol is absent even in the prefixed fixture.
-        counters.reset(length);
-        assertEquals(reference.squareDistance(a, b), support.squareDistance(a, b));
-        counters.check(-1, length);
+        assertEquals(expectedFloatCosine, cosine, 1e-6f);
+        assertArrayEquals(originalFa, fa, 0f);
+        assertArrayEquals(originalFb, fb, 0f);
       }
       counters.reset(3);
       float cosine = support.cosine(new byte[] {1, 0, 1}, new byte[] {1, 1, 0});

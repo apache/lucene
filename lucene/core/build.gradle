@@ -34,9 +34,9 @@ dependencies {
 
 // Real native integration tests are opt-in so ordinary tests do not need a C compiler.
 def nativeVectorTests = buildOptions.addBooleanOption("tests.nativevector.run",
-    "Build and run native vector integration tests (Linux/macOS, requires a C compiler)", false)
+  "Build and run native vector integration tests (Linux/macOS, requires a C compiler)", false)
 def nativeVectorCompiler = buildOptions.addOption("lucene.tool.cc",
-    "C compiler for native vector test libraries (path or name)", "cc")
+  "C compiler for native vector test libraries (path or name)", "cc")
 
 if (nativeVectorTests.get()) {
   boolean macOS = Os.isFamily(Os.FAMILY_MAC)
@@ -55,9 +55,9 @@ if (nativeVectorTests.get()) {
       outputs.file output
       executable = nativeVectorCompiler.get()
       args = [macOS ? "-dynamiclib" : "-shared", "-fPIC", "-std=c11", "-O2",
-              "-Wall", "-Wextra", "-Werror", "-I", header.parent,
-              "-DUNPREFIXED=${variant == 'unprefixed' ? 1 : 0}",
-              source.absolutePath, "-o", output.get().asFile.absolutePath, "-lm"]
+        "-Wall", "-Wextra", "-Werror", "-I", header.parent,
+        "-DUNPREFIXED=${variant == 'unprefixed' ? 1 : 0}",
+        source.absolutePath, "-o", output.get().asFile.absolutePath, "-lm"]
       doFirst {
         output.get().asFile.parentFile.mkdirs()
       }
@@ -66,6 +66,7 @@ if (nativeVectorTests.get()) {
   tasks.withType(Test).configureEach {
     dependsOn libraryTasks
     inputs.dir libraryRoot
+    systemProperty "tests.nativevector.run", true
     systemProperty "tests.nativevector.libraryRoot", libraryRoot.get().asFile.absolutePath
   }
 }

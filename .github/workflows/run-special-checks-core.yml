@@ -23,11 +23,12 @@ on:
       - 'lucene/core/src/test-native/**'
       - 'lucene/misc/src/c/**'
       - 'lucene/test-framework/src/java/org/apache/lucene/tests/util/LuceneTestCase.java'
+      - 'lucene/test-framework/src/java/org/apache/lucene/tests/util/LuceneTestCaseParent.java'
 
   push:
     branches:
       - 'main'
-      - 'branch_10x'
+      - 'branch_11x'
     paths:
       - '.github/workflows/run-special-checks-core.yml'
       - '.github/actions/prepare-for-build/**'
@@ -45,6 +46,7 @@ on:
       - 'lucene/core/src/test-native/**'
       - 'lucene/misc/src/c/**'
       - 'lucene/test-framework/src/java/org/apache/lucene/tests/util/LuceneTestCase.java'
+      - 'lucene/test-framework/src/java/org/apache/lucene/tests/util/LuceneTestCaseParent.java'
 
 permissions: {}
 
