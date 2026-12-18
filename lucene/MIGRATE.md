@@ -682,7 +682,7 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056, GITHUB#17173)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
 ([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
@@ -708,6 +708,11 @@ The stats callbacks fire as often as in 10.x. `onQueryCache` and
 `onDocIdSetEviction` fire once per `(segment, query)` entry. Clearing a segment
 now fires `onDocIdSetEviction` once per entry instead of once per segment, and
 the reported byte counts differ slightly from 10.x.
+
+All of a query's entries live in one partition, so each query's entries can use
+at most 20% of that partition's RAM
+([GITHUB#17173](https://github.com/apache/lucene/pull/17173)). Entries past
+that aren't cached.
 
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 

@@ -67,7 +67,7 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * entry is keyed by a composite of (segment, query), and entries are routed to a partition by the
  * query alone, so all entries for a given query reside in the same partition. Each partition
  * enforces its share of the maximum size and RAM budget and evicts its own least-recently-used
- * entries.
+ * entries. A single query's entries may use at most a fifth of their partition's RAM.
  *
  * <p>Each cache entry holds the matching documents of one segment, so this cache works best with
  * {@link QueryCachingPolicy caching policies} that only cache on "large" segments, and it is
@@ -116,7 +116,8 @@ import org.apache.lucene.util.RoaringDocIdSet;
  */
 public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
-  private final long maxRamBytesUsed;
+  // see MAX_PARTITION_RAM_FRACTION_PER_QUERY
+  private final long maxRamBytesPerQuery;
   private final Predicate<LeafReaderContext> leavesToCache;
   private volatile float skipCacheFactor;
   private final LongAdder hitCount;
@@ -133,6 +134,19 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   private final ScheduledThreadPoolExecutor scheduler;
 
   private static final int DEFAULT_NUMBER_OF_PARTITIONS = 16;
+
+  // Max share of its partition's RAM one query's entries can use, summed over segments. All of a
+  // query's entries live in one partition, so without this one dense query could flush it.
+  private static final double MAX_PARTITION_RAM_FRACTION_PER_QUERY = 0.2;
+
+  // What a dense entry costs besides its long[] words, so worstCaseEntryBytes matches entryBytes()
+  private static final long DENSE_ENTRY_OVERHEAD_BYTES =
+      QueryCacheKey.BASE_RAM_BYTES_USED
+          + LINKED_HASHTABLE_RAM_BYTES_PER_ENTRY
+          + HASHTABLE_RAM_BYTES_PER_ENTRY
+          + CacheAndCount.BASE_RAM_BYTES_USED
+          + RamUsageEstimator.shallowSizeOfInstance(BitDocIdSet.class)
+          + RamUsageEstimator.shallowSizeOfInstance(FixedBitSet.class);
 
   /**
    * Expert: Create a new instance that will cache at most <code>maxSize</code> cache entries (each
@@ -210,7 +224,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
               + ", numberOfPartitions="
               + numberOfPartitions);
     }
-    this.maxRamBytesUsed = maxRamBytesUsed;
     this.leavesToCache = leavesToCache;
     if (skipCacheFactor >= 1 == false) { // NaN >= 1 evaluates false
       throw new IllegalArgumentException(
@@ -224,6 +237,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     this.lruQueryCachePartition = new LRUQueryCachePartition[numberOfPartitions];
     int maxSizePerPartition = maxSize / this.numberOfPartitions;
     long maxRamBytesUsedPerPartition = maxRamBytesUsed / this.numberOfPartitions;
+    this.maxRamBytesPerQuery =
+        Math.round(maxRamBytesUsedPerPartition * MAX_PARTITION_RAM_FRACTION_PER_QUERY);
     for (int i = 0; i < numberOfPartitions; i++) {
       lruQueryCachePartition[i] =
           new LRUQueryCachePartition(maxSizePerPartition, maxRamBytesUsedPerPartition);
@@ -450,6 +465,19 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     onClear();
   }
 
+  // Cost of a dense bit set entry, the largest the default cacheImpl builds
+  // pkg-private for testing
+  static long worstCaseEntryBytes(int maxDoc) {
+    return DENSE_ENTRY_OVERHEAD_BYTES
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER
+                + (long) FixedBitSet.bits2words(maxDoc) * Long.BYTES);
+  }
+
+  private boolean queryHasRoomFor(Query query, long entryBytes) {
+    return lruQueryCachePartition[getPartitionNumber(query)].queryHasRoomFor(query, entryBytes);
+  }
+
   // Deep RAM cost of the query object itself. This is accounted once per distinct query in a
   // partition (see LRUQueryCachePartition#uniqueQueries), not once per (segment, query) cache
   // entry, because a query cached across N segments is a single shared Query instance on the heap.
@@ -508,6 +536,42 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
                   + recomputedRamBytesUsed
                   + " for partition: "
                   + i);
+        }
+
+        // per-query entry bytes must match their entries and stay under the cap
+        Map<Query, Long> recomputedEntryBytes = new HashMap<>();
+        for (Map.Entry<QueryCacheKey, CacheAndCount> e :
+            this.lruQueryCachePartition[i].cache.entrySet()) {
+          recomputedEntryBytes.merge(
+              e.getKey().query,
+              LRUQueryCachePartition.entryBytes(e.getKey().ramBytesUsed(), e.getValue()),
+              Long::sum);
+        }
+        for (Map.Entry<Query, LRUQueryCachePartition.QueryRef> e :
+            this.lruQueryCachePartition[i].uniqueQueries.entrySet()) {
+          long expected = recomputedEntryBytes.getOrDefault(e.getKey(), 0L);
+          if (e.getValue().entryBytes != expected) {
+            throw new AssertionError(
+                "entryBytes mismatch for query "
+                    + e.getKey()
+                    + ": "
+                    + e.getValue().entryBytes
+                    + " != "
+                    + expected
+                    + " for partition: "
+                    + i);
+          }
+          if (e.getValue().entryBytes > maxRamBytesPerQuery) {
+            throw new AssertionError(
+                "query "
+                    + e.getKey()
+                    + " uses "
+                    + e.getValue().entryBytes
+                    + " bytes, over the per-query cap of "
+                    + maxRamBytesPerQuery
+                    + " for partition: "
+                    + i);
+          }
         }
 
         recomputedCacheSize += this.lruQueryCachePartition[i].cache.size();
@@ -765,21 +829,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       return in.matches(context, doc);
     }
 
-    private boolean cacheEntryHasReasonableWorstCaseSize(int maxDoc) {
-      // The worst-case (dense) is a bit set which needs one bit per document
-      final long worstCaseRamUsage = maxDoc / 8;
-      // Imagine the worst-case that a cache entry is large than the size of
-      // the cache: not only will this entry be trashed immediately but it
-      // will also evict all current entries from the cache. For this reason
-      // we only cache on an IndexReader if we have available room for
-      // 5 different filters on this reader to avoid excessive trashing
-      return worstCaseRamUsage * 5 < (maxRamBytesUsed / numberOfPartitions);
-    }
-
     /** Check whether this segment is eligible for caching, regardless of the query. */
     private boolean shouldCache(LeafReaderContext context) throws IOException {
-      return cacheEntryHasReasonableWorstCaseSize(
-              ReaderUtil.getTopLevelContext(context).reader().maxDoc())
+      // An entry holds one segment, so size by the segment, not the whole index
+      return worstCaseEntryBytes(context.reader().maxDoc()) <= maxRamBytesPerQuery
           && leavesToCache.test(context);
     }
 
@@ -811,7 +864,9 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
       int maxDoc = context.reader().maxDoc();
       if (cached == null) {
-        if (policy.shouldCache(in.getQuery())) {
+        // don't build a set that putIfAbsent would refuse
+        if (policy.shouldCache(in.getQuery())
+            && queryHasRoomFor(in.getQuery(), worstCaseEntryBytes(maxDoc))) {
           final ScorerSupplier supplier = in.scorerSupplier(context);
           if (supplier == null) {
             putIfAbsent(in.getQuery(), CacheAndCount.EMPTY, cacheHelper);
@@ -944,12 +999,15 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
     /**
      * Canonical instance of a query held by this partition, plus a reference count of the cache
-     * entries (one per segment) that use it and the RAM cost of the query object.
+     * entries (one per segment) that use it, the RAM cost of the query object, and of its entries.
      */
     private static final class QueryRef {
       final Query canonical;
       final long queryBytes;
       int refCount;
+      // Sum of entryBytes() over its entries, checked against maxRamBytesPerQuery. Leaves out the
+      // query itself so big queries (e.g. TermInSetQuery) can still be cached.
+      long entryBytes;
 
       QueryRef(Query canonical, long queryBytes) {
         this.canonical = canonical;
@@ -959,13 +1017,14 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
     /**
      * Resolve {@code query} to this partition's canonical instance for that value, incrementing its
-     * reference count (creating the entry on the first reference). Does not touch {@link
-     * #ramBytesUsed}; callers add the query bytes to it on the first reference (when the returned
-     * ref's count is 1). Must be called under the write lock. Returns the {@link QueryRef}.
+     * reference count (creating the entry on the first reference). {@code ref} is the caller's
+     * lookup of {@code query}, null if absent. Does not touch {@link #ramBytesUsed}. Callers add
+     * the query bytes to it on the first reference (when the returned ref's count is 1). Must be
+     * called under the write lock. Returns the {@link QueryRef}.
      */
-    private QueryRef acquireQuery(Query query) {
+    private QueryRef acquireQuery(Query query, QueryRef ref) {
       assert writeLock.isHeldByCurrentThread();
-      QueryRef ref = uniqueQueries.get(query);
+      assert ref == uniqueQueries.get(query);
       if (ref == null) {
         ref = new QueryRef(query, queryRamBytesUsed(query));
         uniqueQueries.put(query, ref);
@@ -975,19 +1034,21 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     }
 
     /**
-     * Drops one reference to {@code query}. If that was the last one, the query is removed and we
-     * hand back its {@link QueryRef} so the caller can subtract its bytes from {@link
-     * #ramBytesUsed}. Otherwise we return null. We signal "last reference" with a non-null ref and
-     * not with the byte count, because an {@link Accountable} query can report 0 bytes. Call this
-     * under the write lock.
+     * Drops one reference to {@code query} and its entry's {@code entryBytes}. If that was the last
+     * one, the query is removed and we hand back its {@link QueryRef} so the caller can subtract
+     * its bytes from {@link #ramBytesUsed}. Otherwise we return null. We signal "last reference"
+     * with a non-null ref and not with the byte count, because an {@link Accountable} query can
+     * report 0 bytes. Call this under the write lock.
      */
-    private QueryRef releaseQuery(Query query) {
+    private QueryRef releaseQuery(Query query, long entryBytes) {
       assert writeLock.isHeldByCurrentThread();
       QueryRef ref = uniqueQueries.get(query);
       if (ref == null) {
         return null;
       }
+      ref.entryBytes -= entryBytes;
       if (--ref.refCount == 0) {
+        assert ref.entryBytes == 0 : "entry bytes left over for a query with no entries";
         uniqueQueries.remove(query);
         return ref;
       }
@@ -1001,6 +1062,21 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
      */
     private static long entryBytes(long perEntryBytes, CacheAndCount cached) {
       return perEntryBytes + HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
+    }
+
+    // ref is null if the query has no entries yet
+    private boolean fitsUnderQueryCap(QueryRef ref, long entryBytes) {
+      long used = ref == null ? 0 : ref.entryBytes;
+      return used + entryBytes <= maxRamBytesPerQuery;
+    }
+
+    boolean queryHasRoomFor(Query query, long entryBytes) {
+      readLock.lock();
+      try {
+        return fitsUnderQueryCap(uniqueQueries.get(query), entryBytes);
+      } finally {
+        readLock.unlock();
+      }
     }
 
     void setMaxSize(int maxSize) {
@@ -1091,10 +1167,17 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           return;
         }
 
+        // Over the query's cap, don't cache. Nothing to undo yet.
+        QueryRef ref = uniqueQueries.get(query);
+        if (fitsUnderQueryCap(ref, entryBytes) == false) {
+          return;
+        }
+
         // Absent: canonicalize the query to this partition's shared instance and store the entry
         // under it, so every segment's entry for this query references a single Query object. We
         // only acquire a reference on this path, so there is nothing to undo.
-        QueryRef ref = acquireQuery(query);
+        ref = acquireQuery(query, ref);
+        ref.entryBytes += entryBytes;
         boolean firstReference = ref.refCount == 1;
         Query canonical = ref.canonical;
         QueryCacheKey key =
@@ -1162,7 +1245,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
         }
 
         // Once per distinct query: reclaim the query bytes when its last entry goes.
-        QueryRef released = tracked ? releaseQuery(queryCacheKey.query) : null;
+        QueryRef released = tracked ? releaseQuery(queryCacheKey.query, entryBytes) : null;
         if (released != null) {
           onQueryEviction(queryCacheKey, released.queryBytes);
         }
