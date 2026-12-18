@@ -99,19 +99,21 @@ public class TestDefaultCodecParallelizesIO extends LuceneTestCase {
     assertThat(newCount, lessThan(prevCount + nonNullIOSuppliers));
   }
 
-  /** Term lookups of several required disjunctions of a BooleanQuery. */
+  /** Term lookups of several small required disjunctions of a BooleanQuery. */
   public void testRequiredTermDisjunctions() throws IOException {
-    String[][] disjunctions = {
+    String[][] smallDisjunctions = {
       {"a", "which"}, {"the", "for"}, {"he", "of"}, {"in", "to"}, {"and", "is"}
     };
+    // BooleanWeight checks the small disjunctions before it creates this larger one.
+    String[] largeDisjunction = {
+      "was", "on", "as", "by", "with", "that", "it", "at", "from", "his", "an", "be", "this", "are",
+      "or", "had", "not", "but", "were", "has"
+    };
     BooleanQuery.Builder builder = new BooleanQuery.Builder();
-    for (String[] termValues : disjunctions) {
-      BooleanQuery.Builder disjunction = new BooleanQuery.Builder();
-      for (String termValue : termValues) {
-        disjunction.add(new TermQuery(new Term("body", termValue)), Occur.SHOULD);
-      }
-      builder.add(disjunction.build(), Occur.FILTER);
+    for (String[] termValues : smallDisjunctions) {
+      builder.add(disjunction(termValues), Occur.FILTER);
     }
+    builder.add(disjunction(largeDisjunction), Occur.FILTER);
     IndexSearcher searcher = new IndexSearcher(reader);
     searcher.setQueryCache(null);
     Query query = searcher.rewrite(builder.build());
@@ -122,10 +124,19 @@ public class TestDefaultCodecParallelizesIO extends LuceneTestCase {
     assertNotNull(scorerSupplier);
     scorerSupplier.cost();
 
-    // The lookups of all terms run in parallel, there is not one serial I/O per disjunction.
+    // The lookups of the small disjunctions run in parallel, there is not one serial I/O per
+    // disjunction.
     long newCount = dir.count();
     assertThat(newCount, greaterThan(prevCount));
-    assertThat(newCount, lessThan(prevCount + disjunctions.length));
+    assertThat(newCount, lessThan(prevCount + smallDisjunctions.length));
+  }
+
+  private static Query disjunction(String[] termValues) {
+    BooleanQuery.Builder disjunction = new BooleanQuery.Builder();
+    for (String termValue : termValues) {
+      disjunction.add(new TermQuery(new Term("body", termValue)), Occur.SHOULD);
+    }
+    return disjunction.build();
   }
 
   /** Simulate stored fields retrieval. */
