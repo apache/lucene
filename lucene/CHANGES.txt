@@ -357,6 +357,11 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#17177: Faster reads of a numeric doc-values field that has incremental-update overlays
+  (IndexWriterConfig#setMaxDocValuesOverlays). The sparse deltas are merged apart from the base
+  column, which is read with its own advanceExact and bulk longValues, so a document that no delta
+  holds costs one comparison more than a read of the base column. (Dmitrii Tikhonov)
+
 * GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
   and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
   merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
