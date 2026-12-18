@@ -328,11 +328,21 @@ final class BooleanWeight extends Weight {
           }
         }
       }
-      for (ScorerSupplier requiredTermScorer : requiredTermScorers) {
-        // The cost of a TermQuery is its doc freq, and the query cache reports the cost of the
-        // supplier that it wraps. So a cost of 0 means that the term does not exist.
-        if (requiredTermScorer != null && requiredTermScorer.cost() == 0) {
-          return null;
+      for (int i = 0; i < requiredTermScorers.length; ++i) {
+        // The cost of a TermQuery is its doc freq, so a cost of 0 means that the term does not
+        // exist. But a cost is only an estimate in general, for example a QueryCache may wrap the
+        // supplier. So we return early only if the iterator confirms that there is no match.
+        if (requiredTermScorers[i] != null && requiredTermScorers[i].cost() == 0) {
+          DocIdSetIterator iterator = requiredTermScorers[i].get(Long.MAX_VALUE).iterator();
+          if (iterator.nextDoc() == DocIdSetIterator.NO_MORE_DOCS) {
+            return null;
+          }
+          // The estimate was wrong. A ScorerSupplier gives its Scorer only once, so we create the
+          // ScorerSupplier of this clause again.
+          requiredTermScorers[i] = weightedClauses.get(i).weight.scorerSupplier(context);
+          if (requiredTermScorers[i] == null) {
+            return null;
+          }
         }
       }
     }

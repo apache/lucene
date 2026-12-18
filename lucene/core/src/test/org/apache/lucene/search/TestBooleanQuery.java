@@ -289,6 +289,55 @@ public class TestBooleanQuery extends LuceneTestCase {
     }
   }
 
+  public void testRequiredTermWithWrongCostEstimate() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    Document doc = new Document();
+    doc.add(new StringField("id", "a", Store.NO));
+    w.addDocument(doc);
+    IndexReader reader = w.getReader();
+    w.close();
+
+    IndexSearcher searcher = newSearcher(reader);
+    // A cost is only an estimate. This query cache reports a cost of 0 for every clause.
+    searcher.setQueryCache(
+        new QueryCache() {
+          @Override
+          public Weight doCache(Weight weight, QueryCachingPolicy policy) {
+            return new FilterWeight(weight) {
+              @Override
+              public ScorerSupplier scorerSupplier(LeafReaderContext context) throws IOException {
+                ScorerSupplier in = super.scorerSupplier(context);
+                if (in == null) {
+                  return null;
+                }
+                return new ScorerSupplier() {
+                  @Override
+                  public Scorer get(long leadCost) throws IOException {
+                    return in.get(leadCost);
+                  }
+
+                  @Override
+                  public long cost() {
+                    return 0;
+                  }
+                };
+              }
+            };
+          }
+        });
+
+    Query query =
+        new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("id", "a")), Occur.FILTER)
+            .add(new ScorerSupplierCountingQuery(), Occur.FILTER)
+            .build();
+    assertEquals(1, searcher.count(query));
+
+    reader.close();
+    dir.close();
+  }
+
   public void testAbsentRequiredTermSkipsOtherClauses() throws IOException {
     Directory bbDir = new ByteBuffersDirectory();
     IndexWriterConfig iwc =
