@@ -2084,7 +2084,11 @@ public class TestLRUQueryCache extends LuceneTestCase {
             .add(new TermQuery(new Term("field", "term")), Occur.MUST)
             .build();
     assertEquals(0, searcher.count(bq));
-    assertEquals(0, cache.getCacheCount());
+    // BooleanWeight creates the required TermQuery clause first, so the cache may cache this
+    // clause. It must not cache the BooleanQuery.
+    for (Query cached : cache.cachedQueries()) {
+      assertTrue(cached.toString(), cached instanceof TermQuery);
+    }
 
     reader.close();
     w.close();

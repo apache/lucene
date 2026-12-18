@@ -42,15 +42,18 @@ import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.MultiReader;
+import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.ClassicSimilarity;
+import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.DummyTotalHitCountCollector;
 import org.apache.lucene.tests.search.FixedBitSetCollector;
 import org.apache.lucene.tests.search.QueryUtils;
+import org.apache.lucene.tests.store.SerialIOCountingDirectory;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.FixedBitSet;
@@ -242,6 +245,202 @@ public class TestBooleanQuery extends LuceneTestCase {
     r.close();
     w.close();
     dir.close();
+  }
+
+  /** A query that counts calls to {@link Weight#scorerSupplier} and matches all documents. */
+  private static class ScorerSupplierCountingQuery extends Query {
+    int scorerSupplierCalls;
+
+    @Override
+    public Weight createWeight(IndexSearcher searcher, ScoreMode scoreMode, float boost) {
+      return new ConstantScoreWeight(this, boost) {
+        @Override
+        public ScorerSupplier scorerSupplier(LeafReaderContext context) {
+          scorerSupplierCalls++;
+          DocIdSetIterator disi = DocIdSetIterator.all(context.reader().maxDoc());
+          return new DefaultScorerSupplier(new ConstantScoreScorer(score(), scoreMode, disi));
+        }
+
+        @Override
+        public boolean isCacheable(LeafReaderContext ctx) {
+          return false;
+        }
+      };
+    }
+
+    @Override
+    public String toString(String field) {
+      return "ScorerSupplierCountingQuery";
+    }
+
+    @Override
+    public void visit(QueryVisitor visitor) {
+      visitor.visitLeaf(this);
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return this == other;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
+    }
+  }
+
+  public void testRequiredTermWithWrongCostEstimate() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    Document doc = new Document();
+    doc.add(new StringField("id", "a", Store.NO));
+    w.addDocument(doc);
+    IndexReader reader = w.getReader();
+    w.close();
+
+    IndexSearcher searcher = newSearcher(reader);
+    // A cost is only an estimate. This query cache reports a cost of 0 for every clause.
+    searcher.setQueryCache(
+        new QueryCache() {
+          @Override
+          public Weight doCache(Weight weight, QueryCachingPolicy policy) {
+            return new FilterWeight(weight) {
+              @Override
+              public ScorerSupplier scorerSupplier(LeafReaderContext context) throws IOException {
+                ScorerSupplier in = super.scorerSupplier(context);
+                if (in == null) {
+                  return null;
+                }
+                return new ScorerSupplier() {
+                  @Override
+                  public Scorer get(long leadCost) throws IOException {
+                    return in.get(leadCost);
+                  }
+
+                  @Override
+                  public long cost() {
+                    return 0;
+                  }
+                };
+              }
+            };
+          }
+        });
+
+    Query query =
+        new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("id", "a")), Occur.FILTER)
+            .add(new ScorerSupplierCountingQuery(), Occur.FILTER)
+            .build();
+    assertEquals(1, searcher.count(query));
+
+    reader.close();
+    dir.close();
+  }
+
+  public void testAbsentRequiredTermSkipsOtherClauses() throws IOException {
+    Directory bbDir = new ByteBuffersDirectory();
+    IndexWriterConfig iwc =
+        new IndexWriterConfig()
+            .setCodec(TestUtil.getDefaultCodec())
+            .setMergePolicy(NoMergePolicy.INSTANCE)
+            .setUseCompoundFile(false);
+    try (IndexWriter w = new IndexWriter(bbDir, iwc)) {
+      // "b" only exists in the first segment. All segments have a term before and after "b", so
+      // the min and max terms of a segment do not rule "b" out.
+      for (String[] ids : new String[][] {{"a", "b", "c"}, {"a", "c"}, {"a", "c"}}) {
+        for (String id : ids) {
+          Document doc = new Document();
+          doc.add(new StringField("id", id, Store.NO));
+          doc.add(new StringField("other_id", id, Store.NO));
+          doc.add(new StringField("all", "x", Store.NO));
+          w.addDocument(doc);
+        }
+        w.commit();
+      }
+    }
+
+    // SerialIOCountingDirectory reports that prefetch did I/O, like a cold index. So TermQuery
+    // defers its terms dictionary lookups, and an absent term gives a non-null ScorerSupplier.
+    try (Directory dir = new SerialIOCountingDirectory(bbDir);
+        DirectoryReader reader = DirectoryReader.open(dir)) {
+      assertEquals(3, reader.leaves().size());
+      IndexSearcher searcher = new IndexSearcher(reader);
+      searcher.setQueryCache(null);
+
+      Query term = new TermQuery(new Term("id", "b"));
+      Query termDisjunction =
+          new BooleanQuery.Builder()
+              .add(new TermQuery(new Term("id", "b")), Occur.SHOULD)
+              .add(new TermQuery(new Term("other_id", "b")), Occur.SHOULD)
+              .build();
+      // Only "all:x" exists in the segments without "b", which is fewer than minShouldMatch.
+      Query termDisjunctionWithMinShouldMatch =
+          new BooleanQuery.Builder()
+              .add(new TermQuery(new Term("id", "b")), Occur.SHOULD)
+              .add(new TermQuery(new Term("other_id", "b")), Occur.SHOULD)
+              .add(new TermQuery(new Term("all", "x")), Occur.SHOULD)
+              .setMinimumNumberShouldMatch(2)
+              .build();
+      Query presentTerm = new TermQuery(new Term("all", "x"));
+      Query[][] termClauseLists = {
+        {term},
+        {termDisjunction},
+        {termDisjunctionWithMinShouldMatch},
+        {presentTerm, term},
+        {term, presentTerm}
+      };
+      for (Query[] termClauses : termClauseLists) {
+        for (Occur occur : new Occur[] {Occur.FILTER, Occur.MUST}) {
+          for (ScoreMode scoreMode :
+              new ScoreMode[] {ScoreMode.COMPLETE_NO_SCORES, ScoreMode.COMPLETE}) {
+            for (boolean otherClauseFirst : new boolean[] {false, true}) {
+              for (boolean queryCache : new boolean[] {false, true}) {
+                ScorerSupplierCountingQuery other = new ScorerSupplierCountingQuery();
+                BooleanQuery.Builder builder = new BooleanQuery.Builder();
+                if (otherClauseFirst) {
+                  builder.add(other, occur);
+                }
+                for (Query termClause : termClauses) {
+                  builder.add(termClause, occur);
+                }
+                if (otherClauseFirst == false) {
+                  builder.add(other, occur);
+                }
+                if (queryCache) {
+                  searcher.setQueryCache(
+                      new LRUQueryCache(10, 100_000, _ -> true, Float.POSITIVE_INFINITY));
+                  searcher.setQueryCachingPolicy(
+                      new QueryCachingPolicy() {
+                        @Override
+                        public void onUse(Query query) {}
+
+                        @Override
+                        public boolean shouldCache(Query query) {
+                          return true;
+                        }
+                      });
+                } else {
+                  searcher.setQueryCache(null);
+                }
+                Query query = searcher.rewrite(builder.build());
+                Weight weight = searcher.createWeight(query, scoreMode, 1);
+                int nonNullScorerSuppliers = 0;
+                for (LeafReaderContext context : reader.leaves()) {
+                  if (weight.scorerSupplier(context) != null) {
+                    nonNullScorerSuppliers++;
+                  }
+                }
+                String message = query + " " + scoreMode + " queryCache=" + queryCache;
+                assertEquals(message, 1, nonNullScorerSuppliers);
+                assertEquals(message, 1, other.scorerSupplierCalls);
+                assertEquals(message, 1, searcher.count(query));
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   public void testDeMorgan() throws Exception {
