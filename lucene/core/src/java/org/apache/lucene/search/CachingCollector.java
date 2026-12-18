@@ -181,7 +181,6 @@ public abstract class CachingCollector extends FilterCollector {
       cached = false;
     }
 
-    /** Appends */
     protected void buffer(int doc) throws IOException {
       docs[docCount] = doc;
     }
@@ -201,12 +200,12 @@ public abstract class CachingCollector extends FilterCollector {
         return false;
       }
 
-      if ((long) docCount + count > docs.length) {
-        if ((long) docCount + count > maxDocsToCache) {
+      if (targetCount > docs.length) {
+        if (targetCount > maxDocsToCache) {
           invalidate();
           return false;
         }
-        grow(Math.min(ArrayUtil.oversize(docCount + count, Integer.BYTES), maxDocsToCache));
+        grow(Math.min(ArrayUtil.oversize(targetCount, Integer.BYTES), maxDocsToCache));
       }
       return true;
     }
@@ -228,7 +227,7 @@ public abstract class CachingCollector extends FilterCollector {
     public void collect(DocIdStream stream) throws IOException {
       // If the cache is alive, we will try to append the whole stream or bail out fast.
       if (docs != null) {
-        // Forks must be created before the stream is consumed
+        // count() is a terminal operation, so we must fork the stream
         final DocIdStream counting = stream.fork();
         if (counting != null) {
           DocIdStream bufferFork = stream.fork();
@@ -238,6 +237,7 @@ public abstract class CachingCollector extends FilterCollector {
         } else {
           // Not forkable, therefore no count. We must call collect one doc at a time
           stream.forEach(this::collect);
+          return;
         }
       }
       in.collect(stream);
