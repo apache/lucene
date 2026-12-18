@@ -357,7 +357,7 @@ Improvements
 
 Optimizations
 ---------------------
-* GITHUB#NNNNN: Faster reads of a numeric doc-values field that has incremental-update overlays
+* GITHUB#17177: Faster reads of a numeric doc-values field that has incremental-update overlays
   (IndexWriterConfig#setMaxDocValuesOverlays). The sparse deltas are merged apart from the base
   column, which is read with its own advanceExact and bulk longValues, so a document that no delta
   holds costs one comparison more than a read of the base column. (Dmitrii Tikhonov)
