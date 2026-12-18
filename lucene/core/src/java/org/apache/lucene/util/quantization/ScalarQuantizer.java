@@ -97,18 +97,22 @@ public class ScalarQuantizer {
     }
     assert maxQuantile >= minQuantile;
     assert bits > 0 && bits <= 8;
+    this.minQuantile = minQuantile;
+    this.maxQuantile = maxQuantile;
     this.bits = bits;
     final float divisor = (float) ((1 << bits) - 1);
-    if (minQuantile == maxQuantile) {
-      // avoid divide-by-zero with an arbitrary but plausible choice (leads to alpha = scale = 1)
-      this.minQuantile = minQuantile - divisor;
-      this.maxQuantile = maxQuantile + divisor;
-    } else {
-      this.minQuantile = minQuantile;
-      this.maxQuantile = maxQuantile;
-    }
-    this.scale = divisor / (this.maxQuantile - this.minQuantile);
-    this.alpha = (this.maxQuantile - this.minQuantile) / divisor;
+    this.scale = divisor / (maxQuantile - minQuantile);
+    this.alpha = (maxQuantile - minQuantile) / divisor;
+  }
+
+  /**
+   * Returns if the quantization is degenerate - the min and max are the same, indicating the
+   * quantization doesn't actually have any useful information in it.
+   *
+   * <p>This can happen if the segment only contains one vector.
+   */
+  public boolean isDegenerate() {
+    return minQuantile == maxQuantile;
   }
 
   /**
