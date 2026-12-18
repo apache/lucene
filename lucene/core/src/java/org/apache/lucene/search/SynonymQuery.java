@@ -294,6 +294,7 @@ public final class SynonymQuery extends Query {
         List<ImpactsEnum> impacts;
         List<Float> termBoosts;
         long cost;
+        private boolean topLevelScoringClause = false;
 
         private void init() throws IOException {
           if (iterators != null) {
@@ -329,6 +330,11 @@ public final class SynonymQuery extends Query {
         }
 
         @Override
+        public void setTopLevelScoringClause() {
+          topLevelScoringClause = true;
+        }
+
+        @Override
         public Scorer get(long leadCost) throws IOException {
           init();
 
@@ -342,7 +348,7 @@ public final class SynonymQuery extends Query {
           if (iterators.size() == 1) {
             final TermScorer scorer;
             if (scoreMode == ScoreMode.TOP_SCORES) {
-              scorer = new TermScorer(impacts.get(0), simWeight, norms);
+              scorer = new TermScorer(impacts.get(0), simWeight, norms, topLevelScoringClause);
             } else {
               scorer = new TermScorer(iterators.get(0), simWeight, norms);
             }
