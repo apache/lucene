@@ -119,6 +119,12 @@ public class PrefetchableFlatVectorScorer implements FlatVectorsScorer {
     }
 
     @Override
+    public UpdateableRandomVectorScorer diversityScorer() throws IOException {
+      // diversity checks score one node at a time, so there is nothing to prefetch
+      return randomVectorScorerSupplier.diversityScorer();
+    }
+
+    @Override
     public RandomVectorScorerSupplier copy() throws IOException {
       return new PrefetchableRandomVectorScorerSupplier(
           randomVectorScorerSupplier.copy(), vectorValues.copy());

@@ -75,6 +75,10 @@ public class HnswGraphBuilder implements HnswBuilder {
   private final float[] bulkScores; // for bulk scoring
   private final SplittableRandom random;
   protected final UpdateableRandomVectorScorer scorer;
+
+  /** Scores the diversity checks, if the supplier provides one; otherwise {@link #scorer} does. */
+  protected final UpdateableRandomVectorScorer diversityScorer;
+
   protected final HnswGraphSearcher graphSearcher;
   private final GraphBuilderKnnCollector entryCandidates; // for upper levels of graph search
   protected final GraphBuilderKnnCollector
@@ -182,6 +186,7 @@ public class HnswGraphBuilder implements HnswBuilder {
     this.M = hnsw.maxConn();
     this.scorer =
         Objects.requireNonNull(scorerSupplier, "scorer supplier must not be null").scorer();
+    this.diversityScorer = scorerSupplier.diversityScorer();
     // normalization factor for level generation; currently not configurable
     this.ml = M == 1 ? 1 : 1 / Math.log(1.0 * M);
     this.random = new SplittableRandom(seed);
@@ -488,7 +493,11 @@ public class HnswGraphBuilder implements HnswBuilder {
         if (nbrsOfNbr.nodes()[j] == node) return;
       }
     }
-    nbrsOfNbr.addAndEnsureDiversity(node, score, nbr, scorer);
+    if (diversityScorer != null) {
+      nbrsOfNbr.addAndEnsureDiversity(node, score, nbr, diversityScorer, true);
+    } else {
+      nbrsOfNbr.addAndEnsureDiversity(node, score, nbr, scorer);
+    }
   }
 
   /**
@@ -514,8 +523,17 @@ public class HnswGraphBuilder implements HnswBuilder {
       }
       float cScore = candidates.getScores(i);
       assert cNode <= hnsw.maxNodeId();
-      scorer.setScoringOrdinal(cNode);
-      if (diversityCheck(cScore, neighbors, scorer)) {
+      final boolean diverse;
+      if (diversityScorer != null) {
+        // compare scores from one estimator: the candidate against the new node and against the
+        // neighbors selected so far
+        diversityScorer.setScoringOrdinal(cNode);
+        diverse = diversityCheck(diversityScorer.score(node), neighbors, diversityScorer);
+      } else {
+        scorer.setScoringOrdinal(cNode);
+        diverse = diversityCheck(cScore, neighbors, scorer);
+      }
+      if (diverse) {
         mask[i] = true;
         // here we don't need to lock, because there's no incoming link so no others is able to
         // discover this node such that no others will modify this neighbor array as well
