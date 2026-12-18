@@ -27,6 +27,7 @@ import org.apache.lucene.index.Fields;
 import org.apache.lucene.index.IndexOptions;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -38,7 +39,7 @@ import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefBuilder;
 
 /** Just like the default postings format but with additional asserts. */
-public final class AssertingPostingsFormat extends PostingsFormat {
+public class AssertingPostingsFormat extends PostingsFormat {
   private final PostingsFormat delegate;
 
   public AssertingPostingsFormat() {
@@ -232,6 +233,38 @@ public final class AssertingPostingsFormat extends PostingsFormat {
           }
         }
       }
+    }
+
+    @Override
+    public void merge(MergeState mergeState, NormsProducer norms) throws IOException {
+      // postings is per-field, so we need to take a copy so the PerFieldMergeState is maintained
+      FieldsProducer[] assertingProducers = mergeState.fieldsProducers.clone();
+      for (int i = 0; i < assertingProducers.length; i++) {
+        if (assertingProducers[i] != null
+            && assertingProducers[i] instanceof AssertingFieldsProducer == false) {
+          assertingProducers[i] = new AssertingFieldsProducer(assertingProducers[i]);
+        }
+      }
+      in.merge(
+          new MergeState(
+              mergeState.docMaps,
+              mergeState.segmentInfo,
+              mergeState.mergeFieldInfos,
+              mergeState.storedFieldsReaders,
+              mergeState.termVectorsReaders,
+              mergeState.normsProducers,
+              mergeState.docValuesProducers,
+              mergeState.fieldInfos,
+              mergeState.liveDocs,
+              assertingProducers,
+              mergeState.pointsReaders,
+              mergeState.knnVectorsReaders,
+              mergeState.maxDocs,
+              mergeState.infoStream,
+              mergeState.intraMergeTaskExecutor,
+              mergeState.needsIndexSort,
+              mergeState.oneMerge),
+          norms);
     }
 
     @Override

@@ -1153,10 +1153,9 @@ public class TestIndexWriterDelete extends LuceneTestCase {
     IndexWriter w =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
                 .setRAMBufferSizeMB(0.5f)
                 .setMaxBufferedDocs(1000)
-                .setMergePolicy(NoMergePolicy.INSTANCE)
                 .setReaderPooling(false));
     int count = 0;
     while (true) {
@@ -1206,10 +1205,9 @@ public class TestIndexWriterDelete extends LuceneTestCase {
     IndexWriter w =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
                 .setRAMBufferSizeMB(0.5)
                 .setMaxBufferedDocs(-1)
-                .setMergePolicy(NoMergePolicy.INSTANCE)
                 .setReaderPooling(false)
                 // always use CFS so we don't use tons of file handles in the test
                 .setUseCompoundFile(true)) {

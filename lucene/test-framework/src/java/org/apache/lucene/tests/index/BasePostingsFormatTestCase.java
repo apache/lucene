@@ -251,7 +251,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
 
   public void testJustEmptyField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir, iwc);
     Document doc = new Document();
@@ -273,7 +273,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
 
   public void testEmptyFieldAndEmptyTerm() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir, iwc);
     Document doc = new Document();
@@ -343,7 +343,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
   // TODO: can this be improved?
   public void testGhosts() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     iwc.setMergePolicy(newLogMergePolicy());
     RandomIndexWriter iw = new RandomIndexWriter(random(), dir, iwc);
@@ -377,7 +377,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
   public void testDisorder() throws Exception {
     Directory dir = newDirectory();
 
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     iwc.setMergePolicy(newTieredMergePolicy());
     IndexWriter iw = new IndexWriter(dir, iwc);
@@ -414,7 +414,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
   public void testBinarySearchTermLeaf() throws Exception {
     Directory dir = newDirectory();
 
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     iwc.setMergePolicy(newTieredMergePolicy());
     IndexWriter iw = new IndexWriter(dir, iwc);
@@ -468,7 +468,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
   public void testLevel2Ghosts() throws Exception {
     Directory dir = newDirectory();
 
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setCodec(getCodec());
     iwc.setMergePolicy(newLogMergePolicy());
     IndexWriter iw = new IndexWriter(dir, iwc);
@@ -1773,7 +1773,7 @@ public abstract class BasePostingsFormatTestCase extends BaseIndexFileFormatTest
   public void testDocIDRunEnd() throws Exception {
     Directory dir = newDirectory();
     for (int iter = 0; iter < 100; ++iter) {
-      IndexWriterConfig iwc = newIndexWriterConfig(null).setOpenMode(OpenMode.CREATE);
+      IndexWriterConfig iwc = newIndexWriterConfig().setOpenMode(OpenMode.CREATE);
       iwc.setCodec(getCodec());
       // Prevent randomization from slowing down indexing too much
       if (iwc.getMaxBufferedDocs() < 1_000) {

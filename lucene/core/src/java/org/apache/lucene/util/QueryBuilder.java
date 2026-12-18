@@ -220,6 +220,11 @@ public class QueryBuilder {
   /**
    * Set to <code>true</code> if phrase queries should be automatically generated for multi terms
    * synonyms. Default: false.
+   *
+   * <p>This applies to every multi-term path of a token graph, not only to synonyms: for example
+   * the parts of a word split by {@code WordDelimiterGraphFilter} next to the preserved original.
+   * When false, the terms of such a path become required clauses that may match anywhere in the
+   * field, even with {@link org.apache.lucene.search.BooleanClause.Occur#SHOULD}.
    */
   public void setAutoGenerateMultiTermSynonymsPhraseQuery(boolean enable) {
     this.autoGenerateMultiTermSynonymsPhraseQuery = enable;

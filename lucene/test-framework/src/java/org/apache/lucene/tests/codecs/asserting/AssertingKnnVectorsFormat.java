@@ -71,7 +71,7 @@ public class AssertingKnnVectorsFormat extends KnnVectorsFormat {
 
   @Override
   public int getMaxDimensions(String fieldName) {
-    return KnnVectorsFormat.DEFAULT_MAX_DIMENSIONS;
+    return delegate.getMaxDimensions(fieldName);
   }
 
   @Override

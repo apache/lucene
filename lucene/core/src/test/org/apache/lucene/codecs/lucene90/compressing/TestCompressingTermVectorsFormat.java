@@ -59,11 +59,8 @@ public class TestCompressingTermVectorsFormat extends BaseTermVectorsFormatTestC
       try (IndexWriter writer =
           new IndexWriter(
               dir,
-              newIndexWriterConfig()
-                  .setCodec(new LZ4WithPresetCompressingCodec(4096, 2, false, 8))
-                  .setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH)
-                  .setRAMBufferSizeMB(IndexWriterConfig.DEFAULT_RAM_BUFFER_SIZE_MB)
-                  .setMergePolicy(NoMergePolicy.INSTANCE))) {
+              newIndexWriterConfig(NoMergePolicy.INSTANCE)
+                  .setCodec(new LZ4WithPresetCompressingCodec(4096, 2, false, 8)))) {
         String[] values = {
           "a".repeat(128), "b".repeat(128), null, "c".repeat(128), "d".repeat(128), "e".repeat(128)
         };
@@ -124,8 +121,8 @@ public class TestCompressingTermVectorsFormat extends BaseTermVectorsFormatTestC
    */
   public void testChunkCleanup() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwConf = newIndexWriterConfig(new MockAnalyzer(random()));
-    iwConf.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwConf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
 
     // we have to enforce certain things like maxDocsPerChunk to cause dirty chunks to be created
     // by this test.
