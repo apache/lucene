@@ -18,20 +18,123 @@ package org.apache.lucene.util;
 
 import static org.hamcrest.Matchers.greaterThan;
 
+import com.carrotsearch.randomizedtesting.generators.RandomPicks;
 import java.io.IOException;
 import java.util.BitSet;
 import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.tests.util.BaseDocIdSetTestCase;
 
 public class TestRoaringDocIdSet extends BaseDocIdSetTestCase<RoaringDocIdSet> {
 
   @Override
   public RoaringDocIdSet copyOf(BitSet bs, int length) throws IOException {
-    final RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(length);
+    final RoaringDocIdSet.Builder builder = randomBuilder(length);
     for (int i = bs.nextSetBit(0); i != -1; i = bs.nextSetBit(i + 1)) {
       builder.add(i);
     }
     return builder.build();
+  }
+
+  private static RoaringDocIdSet.Builder randomBuilder(int length) {
+    final int maxArrayLength = RandomPicks.randomFrom(random(), new int[] {16, 1024, 4096});
+    final int maxRuns = RandomPicks.randomFrom(random(), new int[] {0, 8, 512});
+    return new RoaringDocIdSet.Builder(length, maxArrayLength, maxRuns);
+  }
+
+  private static class BitSetStream extends DocIdStream {
+    private final BitSet bits;
+    private int upTo;
+
+    BitSetStream(BitSet bits, int from) {
+      this.bits = bits;
+      this.upTo = from;
+    }
+
+    @Override
+    public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
+      for (int doc = bits.nextSetBit(this.upTo);
+          doc >= 0 && doc < upTo;
+          doc = bits.nextSetBit(doc + 1)) {
+        consumer.accept(doc);
+        this.upTo = doc + 1;
+      }
+    }
+
+    @Override
+    public int count(int upTo) throws IOException {
+      int[] count = new int[1];
+      forEach(upTo, doc -> count[0]++);
+      return count[0];
+    }
+
+    @Override
+    public int intoArray(int upTo, int[] array) {
+      int count = 0;
+      for (int doc = bits.nextSetBit(this.upTo);
+          doc >= 0 && doc < upTo && count < array.length;
+          doc = bits.nextSetBit(doc + 1)) {
+        array[count++] = doc;
+        this.upTo = doc + 1;
+      }
+      return count;
+    }
+
+    @Override
+    public boolean mayHaveRemaining() {
+      return bits.nextSetBit(upTo) >= 0;
+    }
+  }
+
+  public void testAddDocIdStreams() throws IOException {
+    final int maxDoc = random().nextInt(1, 300_000);
+    final BitSet bs = new BitSet(maxDoc);
+    final RoaringDocIdSet.Builder builder = randomBuilder(maxDoc);
+    final double density = random().nextDouble();
+    final boolean clustered = random().nextBoolean();
+    int from = 0;
+    while (from < maxDoc) {
+      final int to = Math.min(maxDoc, from + random().nextInt(1, 10_000));
+      final BitSet chunk = new BitSet(maxDoc);
+      for (int doc = from; doc < to; doc++) {
+        final boolean match =
+            clustered ? ((doc >> 7) & 1) == 0 && density > 0.3 : random().nextDouble() < density;
+        if (match) {
+          chunk.set(doc);
+          bs.set(doc);
+        }
+      }
+      builder.add(new BitSetStream(chunk, from));
+      from = to;
+    }
+    final RoaringDocIdSet set = builder.build();
+    assertEquals(maxDoc, bs, set);
+    if (bs.isEmpty() == false) {
+      assertDocIDRunEndMatches(bs, maxDoc, set);
+    }
+  }
+
+  public void testRunsAndRanges() throws IOException {
+    final int maxDoc = random().nextInt(1, 300_000);
+    final BitSet bs = new BitSet(maxDoc);
+    final RoaringDocIdSet.Builder builder = randomBuilder(maxDoc);
+    int doc = random().nextInt(100);
+    while (doc < maxDoc) {
+      final int end =
+          Math.min(maxDoc, doc + random().nextInt(1, random().nextBoolean() ? 5 : 3000));
+      if (random().nextBoolean()) {
+        builder.add(doc, end);
+      } else {
+        for (int d = doc; d < end; d++) {
+          builder.add(d);
+        }
+      }
+      bs.set(doc, end);
+      doc = end + random().nextInt(1, random().nextBoolean() ? 5 : 3000);
+    }
+    final RoaringDocIdSet set = builder.build();
+    assertEquals(maxDoc, bs, set);
+    assertDocIDRunEndMatches(bs, maxDoc, set);
   }
 
   @Override
