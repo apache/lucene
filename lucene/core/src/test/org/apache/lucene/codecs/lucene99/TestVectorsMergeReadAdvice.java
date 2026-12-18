@@ -28,6 +28,7 @@ import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorScorerUtil;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
 import org.apache.lucene.codecs.lucene104.Lucene104HnswScalarQuantizedVectorsFormat;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.KnnFloatVectorField;
 import org.apache.lucene.index.CodecReader;
@@ -71,6 +72,7 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     for (KnnVectorsFormat format : formats()) {
       List<Open> opens = new CopyOnWriteArrayList<>();
       List<Open> sequential;
+      List<Open> sequentialQuantized;
       try (Directory dir = new RecordingDirectory(newDirectory(), opens);
           IndexWriter w = writer(dir, format, false)) {
         addSegments(w, 2);
@@ -89,9 +91,23 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
                 format instanceof Lucene104HnswScalarQuantizedVectorsFormat,
                 open.context.hints().contains(NoReuseHint.INSTANCE));
           }
+          sequentialQuantized = sequentialQuantizedOpens(opens);
+          if (format instanceof Lucene104HnswScalarQuantizedVectorsFormat) {
+            assertEquals(opens.toString(), 2, sequentialQuantized.size());
+            for (Open open : sequentialQuantized) {
+              assertTrue(open.toString(), open.read);
+              assertEquals(open.toString(), IOContext.Context.MERGE, open.context.context());
+              assertFalse(open.toString(), open.context.hints().contains(NoReuseHint.INSTANCE));
+            }
+          } else {
+            assertEquals(opens.toString(), List.of(), sequentialQuantized);
+          }
         }
       }
       for (Open open : sequential) {
+        assertTrue("closed with the reader: " + open, open.closed);
+      }
+      for (Open open : sequentialQuantized) {
         assertTrue("closed with the reader: " + open, open.closed);
       }
     }
@@ -123,22 +139,25 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
 
   /** In a compound segment, merges and sequential values share one more copy of the file. */
   public void testCompoundMergesAndSequentialValues() throws Exception {
-    List<Open> opens = new CopyOnWriteArrayList<>();
-    try (Directory dir = new RecordingDirectory(newDirectory(), opens)) {
-      try (IndexWriter w = writer(dir, new Lucene99HnswVectorsFormat(), true)) {
-        addSegments(w, 1);
-      }
-      try (DirectoryReader reader = DirectoryReader.open(dir)) {
-        KnnVectorsReader vectors = fieldReader(reader);
-        opens.clear();
-        for (int i = 0; i < 2; i++) {
-          vectors.getMergeInstance();
-          vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
+    for (KnnVectorsFormat format : formats()) {
+      List<Open> opens = new CopyOnWriteArrayList<>();
+      try (Directory dir = new RecordingDirectory(newDirectory(), opens)) {
+        try (IndexWriter w = writer(dir, format, true)) {
+          addSegments(w, 1);
         }
-        assertEquals(
-            opens.toString(), 1, opens.stream().filter(o -> o.name.endsWith(".cfs")).count());
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+          KnnVectorsReader vectors = fieldReader(reader);
+          opens.clear();
+          for (int i = 0; i < 2; i++) {
+            KnnVectorsReader mergeInstance = vectors.getMergeInstance();
+            mergeInstance.checkIntegrity(null);
+            vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
+          }
+          assertEquals(
+              opens.toString(), 1, opens.stream().filter(o -> o.name.endsWith(".cfs")).count());
+        }
+        assertAllClosed(opens);
       }
-      assertAllClosed(opens);
     }
   }
 
@@ -203,6 +222,7 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     for (KnnVectorsFormat format : formats()) {
       List<Open> opens = new CopyOnWriteArrayList<>();
       List<Open> sequential;
+      List<Open> sequentialQuantized;
       try (Directory dir = new RecordingDirectory(newDirectory(), opens);
           DirectoryReader reader = openReader(dir, format)) {
         KnnVectorsReader vectors = ((CodecReader) getOnlyLeafReader(reader)).getVectorReader();
@@ -210,23 +230,40 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
 
         FloatVectorValues random = vectors.getFloatVectorValues("field", DataAccessHint.RANDOM);
         assertEquals(opens.toString(), List.of(), sequentialOpens(opens));
+        assertEquals(opens.toString(), List.of(), sequentialQuantizedOpens(opens));
 
         FloatVectorValues values = vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
         sequential = sequentialOpens(opens);
         assertEquals(opens.toString(), 1, sequential.size());
         assertEquals(IOContext.Context.DEFAULT, sequential.get(0).context.context());
+        sequentialQuantized = sequentialQuantizedOpens(opens);
+        if (format instanceof Lucene104HnswScalarQuantizedVectorsFormat) {
+          assertEquals(opens.toString(), 1, sequentialQuantized.size());
+          assertEquals(IOContext.Context.DEFAULT, sequentialQuantized.get(0).context.context());
+        } else {
+          assertEquals(opens.toString(), List.of(), sequentialQuantized);
+        }
         assertEquals(random.size(), values.size());
         for (int ord = 0; ord < random.size(); ord++) {
           assertArrayEquals(random.vectorValue(ord), values.vectorValue(ord), 0f);
         }
 
         KnnVectorsReader field = vectors.unwrapReaderForField("field");
-        field.getMergeInstance().finishMerge();
+        KnnVectorsReader mergeInstance = field.getMergeInstance();
+        mergeInstance.checkIntegrity(null);
+        mergeInstance.finishMerge();
         assertEquals(DIM, field.getMergeInstance().getFloatVectorValues("field").dimension());
         assertEquals(opens.toString(), 1, sequentialOpens(opens).size());
         assertFalse("kept while the reader is open", sequential.get(0).closed);
+        if (format instanceof Lucene104HnswScalarQuantizedVectorsFormat) {
+          assertEquals(opens.toString(), 1, sequentialQuantizedOpens(opens).size());
+          assertFalse("kept while the reader is open", sequentialQuantized.get(0).closed);
+        }
       }
       assertTrue("closed with the reader", sequential.get(0).closed);
+      for (Open open : sequentialQuantized) {
+        assertTrue("closed with the reader", open.closed);
+      }
     }
   }
 
@@ -246,6 +283,20 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
           AlreadyClosedException.class,
           () -> flat.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL));
       assertEquals(opens.toString(), List.of(), sequentialOpens(opens));
+    }
+    opens.clear();
+    try (Directory dir = new RecordingDirectory(newDirectory(), opens);
+        DirectoryReader reader = openReader(dir, new Lucene104HnswScalarQuantizedVectorsFormat())) {
+      FlatVectorsReader quantized =
+          quantizedFlatReader(dir, reader, IOContext.DEFAULT.withHints(DataAccessHint.RANDOM));
+      quantized.close();
+      opens.clear();
+      expectThrows(AlreadyClosedException.class, quantized::getMergeInstance);
+      expectThrows(
+          AlreadyClosedException.class,
+          () -> quantized.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL));
+      assertEquals(opens.toString(), List.of(), sequentialOpens(opens));
+      assertEquals(opens.toString(), List.of(), sequentialQuantizedOpens(opens));
     }
   }
 
@@ -406,6 +457,68 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     }
   }
 
+  /** Once a quantized data file is gone, merges and searches read through the open input. */
+  public void testMissingQuantizedFileReadsThroughTheOpenInput() throws Exception {
+    AtomicInteger attempts = new AtomicInteger();
+    AtomicBoolean gone = new AtomicBoolean();
+    Directory dir =
+        new RecordingDirectory(newDirectory(), new CopyOnWriteArrayList<>()) {
+          @Override
+          public IndexInput openInput(String name, IOContext context) throws IOException {
+            if (gone.get() && name.endsWith(".veq")) {
+              attempts.incrementAndGet();
+              throw new NoSuchFileException(name);
+            }
+            return super.openInput(name, context);
+          }
+        };
+    try (dir;
+        DirectoryReader reader = openReader(dir, new Lucene104HnswScalarQuantizedVectorsFormat())) {
+      KnnVectorsReader vectors = fieldReader(reader);
+      gone.set(true);
+      for (int i = 0; i < 2; i++) {
+        KnnVectorsReader mergeInstance = vectors.getMergeInstance();
+        mergeInstance.checkIntegrity(null);
+        assertEquals(16, vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL).size());
+      }
+      assertEquals("one attempt for merges and one for searches", 2, attempts.get());
+    }
+  }
+
+  /**
+   * When merges are served apart, quantized vectors also get separate merge and sequential search
+   * opens, whichever comes first, and nothing more.
+   */
+  public void testQuantizedMergesServedApartOpenOnTheirOwn() throws Exception {
+    for (boolean mergeFirst : new boolean[] {true, false}) {
+      List<Open> opens = new CopyOnWriteArrayList<>();
+      try (Directory dir = new RecordingDirectory(newDirectory(), opens, true, true);
+          DirectoryReader reader =
+              openReader(dir, new Lucene104HnswScalarQuantizedVectorsFormat())) {
+        KnnVectorsReader vectors = fieldReader(reader);
+        opens.clear();
+        for (int i = 0; i < 2; i++) {
+          if (mergeFirst) {
+            vectors.getMergeInstance().checkIntegrity(null);
+            vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
+          } else {
+            vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
+            vectors.getMergeInstance().checkIntegrity(null);
+          }
+        }
+        List<IOContext.Context> contexts =
+            sequentialQuantizedOpens(opens).stream().map(o -> o.context.context()).toList();
+        assertEquals(
+            opens.toString(),
+            mergeFirst
+                ? List.of(IOContext.Context.MERGE, IOContext.Context.DEFAULT)
+                : List.of(IOContext.Context.DEFAULT, IOContext.Context.MERGE),
+            contexts);
+      }
+      assertAllClosed(opens);
+    }
+  }
+
   /** The vectors reader of the only field of the only segment of {@code reader}. */
   private static KnnVectorsReader fieldReader(DirectoryReader reader) {
     return ((CodecReader) getOnlyLeafReader(reader))
@@ -460,6 +573,26 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
         .fieldsReader(state);
   }
 
+  /**
+   * A quantized flat vectors reader over the vectors of the only segment, opened with {@code
+   * context}.
+   */
+  private static FlatVectorsReader quantizedFlatReader(
+      Directory dir, DirectoryReader reader, IOContext context) throws IOException {
+    SegmentReader segment = (SegmentReader) getOnlyLeafReader(reader);
+    String segmentName = segment.getSegmentInfo().info.name;
+    String vectorData =
+        segment.getSegmentInfo().files().stream()
+            .filter(f -> f.endsWith("." + Lucene99FlatVectorsFormat.VECTOR_DATA_EXTENSION))
+            .findFirst()
+            .orElseThrow();
+    String suffix = vectorData.substring(segmentName.length() + 1, vectorData.lastIndexOf('.'));
+    SegmentReadState state =
+        new SegmentReadState(
+            dir, segment.getSegmentInfo().info, segment.getFieldInfos(), context, suffix);
+    return new Lucene104ScalarQuantizedVectorsFormat().fieldsReader(state);
+  }
+
   private static float[] vector() {
     float[] v = new float[DIM];
     for (int i = 0; i < DIM; i++) {
@@ -478,6 +611,15 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
   private static List<Open> sequentialOpens(List<Open> opens) {
     return opens.stream()
         .filter(o -> o.name.endsWith(".vec"))
+        .filter(o -> o.context.hints().contains(DataAccessHint.SEQUENTIAL))
+        .filter(o -> o.context.hints().contains(ReadOnceHint.INSTANCE) == false)
+        .toList();
+  }
+
+  /** The opens of the quantized vector data for sequential reads. */
+  private static List<Open> sequentialQuantizedOpens(List<Open> opens) {
+    return opens.stream()
+        .filter(o -> o.name.endsWith(".veq"))
         .filter(o -> o.context.hints().contains(DataAccessHint.SEQUENTIAL))
         .filter(o -> o.context.hints().contains(ReadOnceHint.INSTANCE) == false)
         .toList();
@@ -579,6 +721,18 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     @Override
     public IndexInput clone() {
       return new RecordingIndexInput(in.clone(), open, context, advises, mergesApart);
+    }
+
+    @Override
+    public byte readByte() throws IOException {
+      open.read = true;
+      return in.readByte();
+    }
+
+    @Override
+    public void readBytes(byte[] b, int offset, int len) throws IOException {
+      open.read = true;
+      in.readBytes(b, offset, len);
     }
 
     @Override
