@@ -21,6 +21,14 @@ import static org.hamcrest.Matchers.lessThan;
 
 import java.io.IOException;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.BooleanQuery;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.ScoreMode;
+import org.apache.lucene.search.ScorerSupplier;
+import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.search.Weight;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.store.SerialIOCountingDirectory;
@@ -89,6 +97,35 @@ public class TestDefaultCodecParallelizesIO extends LuceneTestCase {
     long newCount = dir.count();
     assertThat(newCount, greaterThan(prevCount));
     assertThat(newCount, lessThan(prevCount + nonNullIOSuppliers));
+  }
+
+  /** Term lookups of several required disjunctions of a BooleanQuery. */
+  public void testRequiredTermDisjunctions() throws IOException {
+    String[][] disjunctions = {
+      {"a", "which"}, {"the", "for"}, {"he", "of"}, {"in", "to"}, {"and", "is"}
+    };
+    BooleanQuery.Builder builder = new BooleanQuery.Builder();
+    for (String[] termValues : disjunctions) {
+      BooleanQuery.Builder disjunction = new BooleanQuery.Builder();
+      for (String termValue : termValues) {
+        disjunction.add(new TermQuery(new Term("body", termValue)), Occur.SHOULD);
+      }
+      builder.add(disjunction.build(), Occur.FILTER);
+    }
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(null);
+    Query query = searcher.rewrite(builder.build());
+    Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE_NO_SCORES, 1f);
+
+    long prevCount = dir.count();
+    ScorerSupplier scorerSupplier = weight.scorerSupplier(reader.leaves().get(0));
+    assertNotNull(scorerSupplier);
+    scorerSupplier.cost();
+
+    // The lookups of all terms run in parallel, there is not one serial I/O per disjunction.
+    long newCount = dir.count();
+    assertThat(newCount, greaterThan(prevCount));
+    assertThat(newCount, lessThan(prevCount + disjunctions.length));
   }
 
   /** Simulate stored fields retrieval. */
