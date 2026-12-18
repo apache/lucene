@@ -68,6 +68,11 @@ public class TotalHitCountCollector implements Collector {
       public void collect(DocIdStream stream) throws IOException {
         totalHits += stream.count();
       }
+
+      @Override
+      public void collectRange(int min, int max) {
+        totalHits += Math.max(0, max - min);
+      }
     };
   }
 }
