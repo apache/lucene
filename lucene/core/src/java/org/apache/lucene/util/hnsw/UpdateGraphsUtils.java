@@ -40,13 +40,15 @@ public class UpdateGraphsUtils {
    */
   public static IntHashSet computeJoinSet(HnswGraph graph) throws IOException {
     int k; // coverage for the current node
-    int size = graph.size();
-    TernaryLongHeap heap = new TernaryLongHeap(size);
+    int maxOrd = graph.maxNodeId() + 1;
+    TernaryLongHeap heap = new TernaryLongHeap(graph.size());
     IntHashSet j = new IntHashSet();
-    boolean[] stale = new boolean[size];
-    short[] counts = new short[size];
+    boolean[] stale = new boolean[maxOrd];
+    short[] counts = new short[maxOrd];
     long gExit = 0L;
-    for (int v = 0; v < size; v++) {
+    HnswGraph.NodesIterator nodes = graph.getNodesOnLevel(0);
+    while (nodes.hasNext()) {
+      int v = nodes.nextInt();
       graph.seek(0, v);
       int degree = graph.neighborCount();
       k = coverage(degree);

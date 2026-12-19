@@ -116,7 +116,7 @@ public class TestIncrementalHnswGraphMergerBaseSelection extends LuceneTestCase 
         for (CodecReader segment : segments) {
           int total = segment.maxDoc();
           int live = segment.numDocs();
-          if ((total - live) * 100 / total <= DELETE_PCT_THRESHOLD) {
+          if (100L * (total - live) <= (long) DELETE_PCT_THRESHOLD * total) {
             expectedLive = Math.max(expectedLive, live);
           }
         }
@@ -132,6 +132,27 @@ public class TestIncrementalHnswGraphMergerBaseSelection extends LuceneTestCase 
               CodecReader base = owner(segments, merger.largestGraphReader.reader());
               assertEquals("concurrent=" + concurrent, expectedLive, base.numDocs());
             }
+          }
+        }
+      }
+    }
+  }
+
+  public void testDeletionThresholdIsExact() throws IOException {
+    int docs = 1000;
+    int atThreshold = docs * DELETE_PCT_THRESHOLD / 100;
+    for (int deletes : new int[] {atThreshold, atThreshold + 1, atThreshold + 9}) {
+      boolean eligible = deletes <= atThreshold;
+      try (Directory dir = newDirectory()) {
+        buildIndex(dir, new int[] {docs}, new int[] {deletes});
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+          List<CodecReader> segments = segments(reader);
+          assertEquals(docs - deletes, segments.get(0).numDocs());
+          for (boolean concurrent : new boolean[] {false, true}) {
+            IncrementalHnswGraphMerger merger = addReaders(segments, concurrent);
+            String message = deletes + " deletes, concurrent=" + concurrent;
+            assertEquals(message, eligible, merger.largestGraphReader != null);
+            assertEquals(message, eligible ? 1 : 0, merger.graphReaders.size());
           }
         }
       }
