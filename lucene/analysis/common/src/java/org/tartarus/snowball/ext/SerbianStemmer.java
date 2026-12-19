@@ -1,4 +1,4 @@
-// Generated from serbian.sbl by Snowball 3.0.0 - https://snowballstem.org/
+// Generated from serbian.sbl by Snowball 3.2.1 - https://snowballstem.org/
 
 package org.tartarus.snowball.ext;
 
@@ -7,12 +7,10 @@ import org.tartarus.snowball.Among;
 /**
  * This class implements the stemming algorithm defined by a snowball script.
  *
- * <p>Generated from serbian.sbl by Snowball 3.0.0 - https://snowballstem.org/
+ * <p>Generated from serbian.sbl by Snowball 3.2.1 - https://snowballstem.org/
  */
 @SuppressWarnings("unused")
 public class SerbianStemmer extends org.tartarus.snowball.SnowballStemmer {
-
-  private static final long serialVersionUID = 1L;
 
   private static final Among[] a_0 = {
     new Among("\u0430", -1, 1),
@@ -2219,32 +2217,32 @@ public class SerbianStemmer extends org.tartarus.snowball.SnowballStemmer {
   };
 
   private static final Among[] a_3 = {
-    new Among("a", -1, 1),
-    new Among("oga", 0, 1),
-    new Among("ama", 0, 1),
-    new Among("ima", 0, 1),
-    new Among("ena", 0, 1),
-    new Among("e", -1, 1),
-    new Among("og", -1, 1),
-    new Among("anog", 6, 1),
-    new Among("enog", 6, 1),
-    new Among("anih", -1, 1),
-    new Among("enih", -1, 1),
-    new Among("i", -1, 1),
-    new Among("ani", 11, 1),
-    new Among("eni", 11, 1),
-    new Among("anoj", -1, 1),
-    new Among("enoj", -1, 1),
-    new Among("anim", -1, 1),
-    new Among("enim", -1, 1),
-    new Among("om", -1, 1),
-    new Among("enom", 18, 1),
-    new Among("o", -1, 1),
-    new Among("ano", 20, 1),
-    new Among("eno", 20, 1),
-    new Among("ost", -1, 1),
-    new Among("u", -1, 1),
-    new Among("enu", 24, 1)
+    new Among("a", -1, -1),
+    new Among("oga", 0, -1),
+    new Among("ama", 0, -1),
+    new Among("ima", 0, -1),
+    new Among("ena", 0, -1),
+    new Among("e", -1, -1),
+    new Among("og", -1, -1),
+    new Among("anog", 6, -1),
+    new Among("enog", 6, -1),
+    new Among("anih", -1, -1),
+    new Among("enih", -1, -1),
+    new Among("i", -1, -1),
+    new Among("ani", 11, -1),
+    new Among("eni", 11, -1),
+    new Among("anoj", -1, -1),
+    new Among("enoj", -1, -1),
+    new Among("anim", -1, -1),
+    new Among("enim", -1, -1),
+    new Among("om", -1, -1),
+    new Among("enom", 18, -1),
+    new Among("o", -1, -1),
+    new Among("ano", 20, -1),
+    new Among("eno", 20, -1),
+    new Among("ost", -1, -1),
+    new Among("u", -1, -1),
+    new Among("enu", 24, -1)
   };
 
   private static final char[] g_v = {17, 65, 16};
@@ -2258,1328 +2256,1297 @@ public class SerbianStemmer extends org.tartarus.snowball.SnowballStemmer {
 
   private static final char[] g_rg = {1};
 
-  private int I_p1;
-  private boolean B_no_diacritics;
-
-  private boolean r_cyr_to_lat() {
-    int among_var;
-    int v_1 = cursor;
-    lab0:
-    {
-      while (true) {
-        int v_2 = cursor;
-        lab1:
-        {
-          golab2:
-          while (true) {
-            int v_3 = cursor;
-            lab3:
-            {
-              bra = cursor;
-              among_var = find_among(a_0);
-              if (among_var == 0) {
-                break lab3;
-              }
-              ket = cursor;
-              switch (among_var) {
-                case 1:
-                  slice_from("a");
-                  break;
-                case 2:
-                  slice_from("b");
-                  break;
-                case 3:
-                  slice_from("v");
-                  break;
-                case 4:
-                  slice_from("g");
-                  break;
-                case 5:
-                  slice_from("d");
-                  break;
-                case 6:
-                  slice_from("\u0111");
-                  break;
-                case 7:
-                  slice_from("e");
-                  break;
-                case 8:
-                  slice_from("\u017E");
-                  break;
-                case 9:
-                  slice_from("z");
-                  break;
-                case 10:
-                  slice_from("i");
-                  break;
-                case 11:
-                  slice_from("j");
-                  break;
-                case 12:
-                  slice_from("k");
-                  break;
-                case 13:
-                  slice_from("l");
-                  break;
-                case 14:
-                  slice_from("lj");
-                  break;
-                case 15:
-                  slice_from("m");
-                  break;
-                case 16:
-                  slice_from("n");
-                  break;
-                case 17:
-                  slice_from("nj");
-                  break;
-                case 18:
-                  slice_from("o");
-                  break;
-                case 19:
-                  slice_from("p");
-                  break;
-                case 20:
-                  slice_from("r");
-                  break;
-                case 21:
-                  slice_from("s");
-                  break;
-                case 22:
-                  slice_from("t");
-                  break;
-                case 23:
-                  slice_from("\u0107");
-                  break;
-                case 24:
-                  slice_from("u");
-                  break;
-                case 25:
-                  slice_from("f");
-                  break;
-                case 26:
-                  slice_from("h");
-                  break;
-                case 27:
-                  slice_from("c");
-                  break;
-                case 28:
-                  slice_from("\u010D");
-                  break;
-                case 29:
-                  slice_from("d\u017E");
-                  break;
-                case 30:
-                  slice_from("\u0161");
-                  break;
-              }
-              cursor = v_3;
-              break golab2;
-            }
-            cursor = v_3;
-            if (cursor >= limit) {
-              break lab1;
-            }
-            cursor++;
-          }
-          continue;
-        }
-        cursor = v_2;
-        break;
-      }
-    }
-    cursor = v_1;
-    return true;
-  }
-
-  private boolean r_prelude() {
-    int v_1 = cursor;
-    lab0:
-    {
-      while (true) {
-        int v_2 = cursor;
-        lab1:
-        {
-          golab2:
-          while (true) {
-            int v_3 = cursor;
-            lab3:
-            {
-              if (!(in_grouping(g_ca, 98, 382))) {
-                break lab3;
-              }
-              bra = cursor;
-              if (!(eq_s("ije"))) {
-                break lab3;
-              }
-              ket = cursor;
-              if (!(in_grouping(g_ca, 98, 382))) {
-                break lab3;
-              }
-              slice_from("e");
-              cursor = v_3;
-              break golab2;
-            }
-            cursor = v_3;
-            if (cursor >= limit) {
-              break lab1;
-            }
-            cursor++;
-          }
-          continue;
-        }
-        cursor = v_2;
-        break;
-      }
-    }
-    cursor = v_1;
-    int v_4 = cursor;
-    lab4:
-    {
-      while (true) {
-        int v_5 = cursor;
-        lab5:
-        {
-          golab6:
-          while (true) {
-            int v_6 = cursor;
-            lab7:
-            {
-              if (!(in_grouping(g_ca, 98, 382))) {
-                break lab7;
-              }
-              bra = cursor;
-              if (!(eq_s("je"))) {
-                break lab7;
-              }
-              ket = cursor;
-              if (!(in_grouping(g_ca, 98, 382))) {
-                break lab7;
-              }
-              slice_from("e");
-              cursor = v_6;
-              break golab6;
-            }
-            cursor = v_6;
-            if (cursor >= limit) {
-              break lab5;
-            }
-            cursor++;
-          }
-          continue;
-        }
-        cursor = v_5;
-        break;
-      }
-    }
-    cursor = v_4;
-    int v_7 = cursor;
-    lab8:
-    {
-      while (true) {
-        int v_8 = cursor;
-        lab9:
-        {
-          golab10:
-          while (true) {
-            int v_9 = cursor;
-            lab11:
-            {
-              bra = cursor;
-              if (!(eq_s("dj"))) {
-                break lab11;
-              }
-              ket = cursor;
-              slice_from("\u0111");
-              cursor = v_9;
-              break golab10;
-            }
-            cursor = v_9;
-            if (cursor >= limit) {
-              break lab9;
-            }
-            cursor++;
-          }
-          continue;
-        }
-        cursor = v_8;
-        break;
-      }
-    }
-    cursor = v_7;
-    return true;
-  }
-
-  private boolean r_mark_regions() {
-    B_no_diacritics = true;
-    int v_1 = cursor;
-    lab0:
-    {
-      if (!go_out_grouping(g_sa, 263, 382)) {
-        break lab0;
-      }
-      cursor++;
-      B_no_diacritics = false;
-    }
-    cursor = v_1;
-    I_p1 = limit;
-    int v_2 = cursor;
-    lab1:
-    {
-      if (!go_out_grouping(g_v, 97, 117)) {
-        break lab1;
-      }
-      cursor++;
-      I_p1 = cursor;
-      if (I_p1 >= 2) {
-        break lab1;
-      }
-      if (!go_in_grouping(g_v, 97, 117)) {
-        break lab1;
-      }
-      cursor++;
-      I_p1 = cursor;
-    }
-    cursor = v_2;
-    int v_3 = cursor;
-    lab2:
-    {
-      golab3:
-      while (true) {
-        lab4:
-        {
-          if (!(eq_s("r"))) {
-            break lab4;
-          }
-          break golab3;
-        }
-        if (cursor >= limit) {
-          break lab2;
-        }
-        cursor++;
-      }
-      lab5:
-      {
-        int v_4 = cursor;
-        lab6:
-        {
-          if (cursor < 2) {
-            break lab6;
-          }
-          break lab5;
-        }
-        cursor = v_4;
-        if (!go_in_grouping(g_rg, 114, 114)) {
-          break lab2;
-        }
-        cursor++;
-      }
-      if ((I_p1 - cursor) <= 1) {
-        break lab2;
-      }
-      I_p1 = cursor;
-    }
-    cursor = v_3;
-    return true;
-  }
-
-  private boolean r_R1() {
-    return I_p1 <= cursor;
-  }
-
-  private boolean r_Step_1() {
-    int among_var;
-    ket = cursor;
-    among_var = find_among_b(a_1);
-    if (among_var == 0) {
-      return false;
-    }
-    bra = cursor;
-    switch (among_var) {
-      case 1:
-        slice_from("loga");
-        break;
-      case 2:
-        slice_from("peh");
-        break;
-      case 3:
-        slice_from("vojka");
-        break;
-      case 4:
-        slice_from("bojka");
-        break;
-      case 5:
-        slice_from("jak");
-        break;
-      case 6:
-        slice_from("\u010Dajni");
-        break;
-      case 7:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("cajni");
-        break;
-      case 8:
-        slice_from("erni");
-        break;
-      case 9:
-        slice_from("larni");
-        break;
-      case 10:
-        slice_from("esni");
-        break;
-      case 11:
-        slice_from("anjca");
-        break;
-      case 12:
-        slice_from("ajca");
-        break;
-      case 13:
-        slice_from("ljca");
-        break;
-      case 14:
-        slice_from("ejca");
-        break;
-      case 15:
-        slice_from("ojca");
-        break;
-      case 16:
-        slice_from("ajka");
-        break;
-      case 17:
-        slice_from("ojka");
-        break;
-      case 18:
-        slice_from("\u0161ca");
-        break;
-      case 19:
-        slice_from("ing");
-        break;
-      case 20:
-        slice_from("tvenik");
-        break;
-      case 21:
-        slice_from("tetika");
-        break;
-      case 22:
-        slice_from("nstva");
-        break;
-      case 23:
-        slice_from("nik");
-        break;
-      case 24:
-        slice_from("tik");
-        break;
-      case 25:
-        slice_from("zik");
-        break;
-      case 26:
-        slice_from("snik");
-        break;
-      case 27:
-        slice_from("kusi");
-        break;
-      case 28:
-        slice_from("kusni");
-        break;
-      case 29:
-        slice_from("kustva");
-        break;
-      case 30:
-        slice_from("du\u0161ni");
-        break;
-      case 31:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("dusni");
-        break;
-      case 32:
-        slice_from("antni");
-        break;
-      case 33:
-        slice_from("bilni");
-        break;
-      case 34:
-        slice_from("tilni");
-        break;
-      case 35:
-        slice_from("avilni");
-        break;
-      case 36:
-        slice_from("silni");
-        break;
-      case 37:
-        slice_from("gilni");
-        break;
-      case 38:
-        slice_from("rilni");
-        break;
-      case 39:
-        slice_from("nilni");
-        break;
-      case 40:
-        slice_from("alni");
-        break;
-      case 41:
-        slice_from("ozni");
-        break;
-      case 42:
-        slice_from("ravi");
-        break;
-      case 43:
-        slice_from("stavni");
-        break;
-      case 44:
-        slice_from("pravni");
-        break;
-      case 45:
-        slice_from("tivni");
-        break;
-      case 46:
-        slice_from("sivni");
-        break;
-      case 47:
-        slice_from("atni");
-        break;
-      case 48:
-        slice_from("enta");
-        break;
-      case 49:
-        slice_from("tetni");
-        break;
-      case 50:
-        slice_from("pletni");
-        break;
-      case 51:
-        slice_from("\u0161avi");
-        break;
-      case 52:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("savi");
-        break;
-      case 53:
-        slice_from("anta");
-        break;
-      case 54:
-        slice_from("a\u010Dka");
-        break;
-      case 55:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("acka");
-        break;
-      case 56:
-        slice_from("u\u0161ka");
-        break;
-      case 57:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("uska");
-        break;
-      case 58:
-        slice_from("atka");
-        break;
-      case 59:
-        slice_from("etka");
-        break;
-      case 60:
-        slice_from("itka");
-        break;
-      case 61:
-        slice_from("otka");
-        break;
-      case 62:
-        slice_from("utka");
-        break;
-      case 63:
-        slice_from("eskna");
-        break;
-      case 64:
-        slice_from("ti\u010Dni");
-        break;
-      case 65:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ticni");
-        break;
-      case 66:
-        slice_from("ojska");
-        break;
-      case 67:
-        slice_from("esma");
-        break;
-      case 68:
-        slice_from("metra");
-        break;
-      case 69:
-        slice_from("centra");
-        break;
-      case 70:
-        slice_from("istra");
-        break;
-      case 71:
-        slice_from("osti");
-        break;
-      case 72:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("osti");
-        break;
-      case 73:
-        slice_from("dba");
-        break;
-      case 74:
-        slice_from("\u010Dka");
-        break;
-      case 75:
-        slice_from("mca");
-        break;
-      case 76:
-        slice_from("nca");
-        break;
-      case 77:
-        slice_from("voljni");
-        break;
-      case 78:
-        slice_from("anki");
-        break;
-      case 79:
-        slice_from("vca");
-        break;
-      case 80:
-        slice_from("sca");
-        break;
-      case 81:
-        slice_from("rca");
-        break;
-      case 82:
-        slice_from("alca");
-        break;
-      case 83:
-        slice_from("elca");
-        break;
-      case 84:
-        slice_from("olca");
-        break;
-      case 85:
-        slice_from("njca");
-        break;
-      case 86:
-        slice_from("ekta");
-        break;
-      case 87:
-        slice_from("izma");
-        break;
-      case 88:
-        slice_from("jebi");
-        break;
-      case 89:
-        slice_from("baci");
-        break;
-      case 90:
-        slice_from("a\u0161ni");
-        break;
-      case 91:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("asni");
-        break;
-    }
-    return true;
-  }
-
-  private boolean r_Step_2() {
-    int among_var;
-    ket = cursor;
-    among_var = find_among_b(a_2);
-    if (among_var == 0) {
-      return false;
-    }
-    bra = cursor;
-    if (!r_R1()) {
-      return false;
-    }
-    switch (among_var) {
-      case 1:
-        slice_from("sk");
-        break;
-      case 2:
-        slice_from("\u0161k");
-        break;
-      case 3:
-        slice_from("stv");
-        break;
-      case 4:
-        slice_from("\u0161tv");
-        break;
-      case 5:
-        slice_from("tanij");
-        break;
-      case 6:
-        slice_from("manij");
-        break;
-      case 7:
-        slice_from("panij");
-        break;
-      case 8:
-        slice_from("ranij");
-        break;
-      case 9:
-        slice_from("ganij");
-        break;
-      case 10:
-        slice_from("an");
-        break;
-      case 11:
-        slice_from("in");
-        break;
-      case 12:
-        slice_from("on");
-        break;
-      case 13:
-        slice_from("n");
-        break;
-      case 14:
-        slice_from("a\u0107");
-        break;
-      case 15:
-        slice_from("e\u0107");
-        break;
-      case 16:
-        slice_from("u\u0107");
-        break;
-      case 17:
-        slice_from("ugov");
-        break;
-      case 18:
-        slice_from("ug");
-        break;
-      case 19:
-        slice_from("log");
-        break;
-      case 20:
-        slice_from("g");
-        break;
-      case 21:
-        slice_from("rari");
-        break;
-      case 22:
-        slice_from("oti");
-        break;
-      case 23:
-        slice_from("si");
-        break;
-      case 24:
-        slice_from("li");
-        break;
-      case 25:
-        slice_from("uj");
-        break;
-      case 26:
-        slice_from("caj");
-        break;
-      case 27:
-        slice_from("\u010Daj");
-        break;
-      case 28:
-        slice_from("\u0107aj");
-        break;
-      case 29:
-        slice_from("\u0111aj");
-        break;
-      case 30:
-        slice_from("laj");
-        break;
-      case 31:
-        slice_from("raj");
-        break;
-      case 32:
-        slice_from("bij");
-        break;
-      case 33:
-        slice_from("cij");
-        break;
-      case 34:
-        slice_from("dij");
-        break;
-      case 35:
-        slice_from("lij");
-        break;
-      case 36:
-        slice_from("nij");
-        break;
-      case 37:
-        slice_from("mij");
-        break;
-      case 38:
-        slice_from("\u017Eij");
-        break;
-      case 39:
-        slice_from("gij");
-        break;
-      case 40:
-        slice_from("fij");
-        break;
-      case 41:
-        slice_from("pij");
-        break;
-      case 42:
-        slice_from("rij");
-        break;
-      case 43:
-        slice_from("sij");
-        break;
-      case 44:
-        slice_from("tij");
-        break;
-      case 45:
-        slice_from("zij");
-        break;
-      case 46:
-        slice_from("nal");
-        break;
-      case 47:
-        slice_from("ijal");
-        break;
-      case 48:
-        slice_from("ozil");
-        break;
-      case 49:
-        slice_from("olov");
-        break;
-      case 50:
-        slice_from("ol");
-        break;
-      case 51:
-        slice_from("lem");
-        break;
-      case 52:
-        slice_from("ram");
-        break;
-      case 53:
-        slice_from("ar");
-        break;
-      case 54:
-        slice_from("dr");
-        break;
-      case 55:
-        slice_from("er");
-        break;
-      case 56:
-        slice_from("or");
-        break;
-      case 57:
-        slice_from("es");
-        break;
-      case 58:
-        slice_from("is");
-        break;
-      case 59:
-        slice_from("ta\u0161");
-        break;
-      case 60:
-        slice_from("na\u0161");
-        break;
-      case 61:
-        slice_from("ja\u0161");
-        break;
-      case 62:
-        slice_from("ka\u0161");
-        break;
-      case 63:
-        slice_from("ba\u0161");
-        break;
-      case 64:
-        slice_from("ga\u0161");
-        break;
-      case 65:
-        slice_from("va\u0161");
-        break;
-      case 66:
-        slice_from("e\u0161");
-        break;
-      case 67:
-        slice_from("i\u0161");
-        break;
-      case 68:
-        slice_from("ikat");
-        break;
-      case 69:
-        slice_from("lat");
-        break;
-      case 70:
-        slice_from("et");
-        break;
-      case 71:
-        slice_from("est");
-        break;
-      case 72:
-        slice_from("ist");
-        break;
-      case 73:
-        slice_from("kst");
-        break;
-      case 74:
-        slice_from("ost");
-        break;
-      case 75:
-        slice_from("i\u0161t");
-        break;
-      case 76:
-        slice_from("ova");
-        break;
-      case 77:
-        slice_from("av");
-        break;
-      case 78:
-        slice_from("ev");
-        break;
-      case 79:
-        slice_from("iv");
-        break;
-      case 80:
-        slice_from("ov");
-        break;
-      case 81:
-        slice_from("mov");
-        break;
-      case 82:
-        slice_from("lov");
-        break;
-      case 83:
-        slice_from("el");
-        break;
-      case 84:
-        slice_from("anj");
-        break;
-      case 85:
-        slice_from("enj");
-        break;
-      case 86:
-        slice_from("\u0161nj");
-        break;
-      case 87:
-        slice_from("en");
-        break;
-      case 88:
-        slice_from("\u0161n");
-        break;
-      case 89:
-        slice_from("\u010Din");
-        break;
-      case 90:
-        slice_from("ro\u0161i");
-        break;
-      case 91:
-        slice_from("o\u0161");
-        break;
-      case 92:
-        slice_from("evit");
-        break;
-      case 93:
-        slice_from("ovit");
-        break;
-      case 94:
-        slice_from("ast");
-        break;
-      case 95:
-        slice_from("k");
-        break;
-      case 96:
-        slice_from("eva");
-        break;
-      case 97:
-        slice_from("ava");
-        break;
-      case 98:
-        slice_from("iva");
-        break;
-      case 99:
-        slice_from("uva");
-        break;
-      case 100:
-        slice_from("ir");
-        break;
-      case 101:
-        slice_from("a\u010D");
-        break;
-      case 102:
-        slice_from("a\u010Da");
-        break;
-      case 103:
-        slice_from("ni");
-        break;
-      case 104:
-        slice_from("a");
-        break;
-      case 105:
-        slice_from("ur");
-        break;
-      case 106:
-        slice_from("astaj");
-        break;
-      case 107:
-        slice_from("istaj");
-        break;
-      case 108:
-        slice_from("ostaj");
-        break;
-      case 109:
-        slice_from("aj");
-        break;
-      case 110:
-        slice_from("asta");
-        break;
-      case 111:
-        slice_from("ista");
-        break;
-      case 112:
-        slice_from("osta");
-        break;
-      case 113:
-        slice_from("ta");
-        break;
-      case 114:
-        slice_from("inj");
-        break;
-      case 115:
-        slice_from("as");
-        break;
-      case 116:
-        slice_from("i");
-        break;
-      case 117:
-        slice_from("lu\u010D");
-        break;
-      case 118:
-        slice_from("jeti");
-        break;
-      case 119:
-        slice_from("e");
-        break;
-      case 120:
-        slice_from("at");
-        break;
-      case 121:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("luc");
-        break;
-      case 122:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("snj");
-        break;
-      case 123:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("os");
-        break;
-      case 124:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ac");
-        break;
-      case 125:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ec");
-        break;
-      case 126:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("uc");
-        break;
-      case 127:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("rosi");
-        break;
-      case 128:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("aca");
-        break;
-      case 129:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("jas");
-        break;
-      case 130:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("tas");
-        break;
-      case 131:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("gas");
-        break;
-      case 132:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("nas");
-        break;
-      case 133:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("kas");
-        break;
-      case 134:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("vas");
-        break;
-      case 135:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("bas");
-        break;
-      case 136:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("as");
-        break;
-      case 137:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("cin");
-        break;
-      case 138:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("astaj");
-        break;
-      case 139:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("istaj");
-        break;
-      case 140:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ostaj");
-        break;
-      case 141:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("asta");
-        break;
-      case 142:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ista");
-        break;
-      case 143:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("osta");
-        break;
-      case 144:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ava");
-        break;
-      case 145:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("eva");
-        break;
-      case 146:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("iva");
-        break;
-      case 147:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("uva");
-        break;
-      case 148:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ova");
-        break;
-      case 149:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("jeti");
-        break;
-      case 150:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("inj");
-        break;
-      case 151:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ist");
-        break;
-      case 152:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("es");
-        break;
-      case 153:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("et");
-        break;
-      case 154:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("is");
-        break;
-      case 155:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ir");
-        break;
-      case 156:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ur");
-        break;
-      case 157:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("uj");
-        break;
-      case 158:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ni");
-        break;
-      case 159:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("sn");
-        break;
-      case 160:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("ta");
-        break;
-      case 161:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("a");
-        break;
-      case 162:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("i");
-        break;
-      case 163:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("e");
-        break;
-      case 164:
-        if (!B_no_diacritics) {
-          return false;
-        }
-        slice_from("n");
-        break;
-    }
-    return true;
-  }
-
-  private boolean r_Step_3() {
-    ket = cursor;
-    if (find_among_b(a_3) == 0) {
-      return false;
-    }
-    bra = cursor;
-    if (!r_R1()) {
-      return false;
-    }
-    slice_from("");
-    return true;
-  }
-
   @Override
   public boolean stem() {
-    r_cyr_to_lat();
-    r_prelude();
-    r_mark_regions();
-    limit_backward = cursor;
-    cursor = limit;
-    int v_1 = limit - cursor;
-    r_Step_1();
-    cursor = limit - v_1;
-    int v_2 = limit - cursor;
+    int among_var;
+    int I_p1;
+    boolean B_no_diacritics;
     lab0:
     {
+      int v_1 = cursor;
       lab1:
       {
-        int v_3 = limit - cursor;
-        lab2:
-        {
-          if (!r_Step_2()) {
-            break lab2;
+        while (true) {
+          int v_2 = cursor;
+          lab2:
+          {
+            golab3:
+            while (true) {
+              int v_3 = cursor;
+              lab4:
+              {
+                bra = cursor;
+                among_var = find_among(a_0);
+                if (among_var == 0) {
+                  break lab4;
+                }
+                ket = cursor;
+                switch (among_var) {
+                  case 1:
+                    slice_from("a");
+                    break;
+                  case 2:
+                    slice_from("b");
+                    break;
+                  case 3:
+                    slice_from("v");
+                    break;
+                  case 4:
+                    slice_from("g");
+                    break;
+                  case 5:
+                    slice_from("d");
+                    break;
+                  case 6:
+                    slice_from("\u0111");
+                    break;
+                  case 7:
+                    slice_from("e");
+                    break;
+                  case 8:
+                    slice_from("\u017E");
+                    break;
+                  case 9:
+                    slice_from("z");
+                    break;
+                  case 10:
+                    slice_from("i");
+                    break;
+                  case 11:
+                    slice_from("j");
+                    break;
+                  case 12:
+                    slice_from("k");
+                    break;
+                  case 13:
+                    slice_from("l");
+                    break;
+                  case 14:
+                    slice_from("lj");
+                    break;
+                  case 15:
+                    slice_from("m");
+                    break;
+                  case 16:
+                    slice_from("n");
+                    break;
+                  case 17:
+                    slice_from("nj");
+                    break;
+                  case 18:
+                    slice_from("o");
+                    break;
+                  case 19:
+                    slice_from("p");
+                    break;
+                  case 20:
+                    slice_from("r");
+                    break;
+                  case 21:
+                    slice_from("s");
+                    break;
+                  case 22:
+                    slice_from("t");
+                    break;
+                  case 23:
+                    slice_from("\u0107");
+                    break;
+                  case 24:
+                    slice_from("u");
+                    break;
+                  case 25:
+                    slice_from("f");
+                    break;
+                  case 26:
+                    slice_from("h");
+                    break;
+                  case 27:
+                    slice_from("c");
+                    break;
+                  case 28:
+                    slice_from("\u010D");
+                    break;
+                  case 29:
+                    slice_from("d\u017E");
+                    break;
+                  case 30:
+                    slice_from("\u0161");
+                    break;
+                }
+                cursor = v_3;
+                break golab3;
+              }
+              cursor = v_3;
+              if (cursor >= limit) {
+                break lab2;
+              }
+              cursor++;
+            }
+            continue;
           }
-          break lab1;
-        }
-        cursor = limit - v_3;
-        if (!r_Step_3()) {
-          break lab0;
+          cursor = v_2;
+          break;
         }
       }
+      cursor = v_1;
     }
-    cursor = limit - v_2;
+    lab5:
+    {
+      int v_4 = cursor;
+      lab6:
+      {
+        while (true) {
+          int v_5 = cursor;
+          lab7:
+          {
+            golab8:
+            while (true) {
+              int v_6 = cursor;
+              lab9:
+              {
+                if (!(in_grouping(g_ca, 98, 382))) {
+                  break lab9;
+                }
+                bra = cursor;
+                if (!(eq_s("ije"))) {
+                  break lab9;
+                }
+                ket = cursor;
+                if (!(in_grouping(g_ca, 98, 382))) {
+                  break lab9;
+                }
+                slice_from("e");
+                cursor = v_6;
+                break golab8;
+              }
+              cursor = v_6;
+              if (cursor >= limit) {
+                break lab7;
+              }
+              cursor++;
+            }
+            continue;
+          }
+          cursor = v_5;
+          break;
+        }
+      }
+      cursor = v_4;
+      int v_7 = cursor;
+      lab10:
+      {
+        while (true) {
+          int v_8 = cursor;
+          lab11:
+          {
+            golab12:
+            while (true) {
+              int v_9 = cursor;
+              lab13:
+              {
+                if (!(in_grouping(g_ca, 98, 382))) {
+                  break lab13;
+                }
+                bra = cursor;
+                if (!(eq_s("je"))) {
+                  break lab13;
+                }
+                ket = cursor;
+                if (!(in_grouping(g_ca, 98, 382))) {
+                  break lab13;
+                }
+                slice_from("e");
+                cursor = v_9;
+                break golab12;
+              }
+              cursor = v_9;
+              if (cursor >= limit) {
+                break lab11;
+              }
+              cursor++;
+            }
+            continue;
+          }
+          cursor = v_8;
+          break;
+        }
+      }
+      cursor = v_7;
+      int v_10 = cursor;
+      lab14:
+      {
+        while (true) {
+          int v_11 = cursor;
+          lab15:
+          {
+            golab16:
+            while (true) {
+              int v_12 = cursor;
+              lab17:
+              {
+                bra = cursor;
+                if (!(eq_s("dj"))) {
+                  break lab17;
+                }
+                ket = cursor;
+                slice_from("\u0111");
+                cursor = v_12;
+                break golab16;
+              }
+              cursor = v_12;
+              if (cursor >= limit) {
+                break lab15;
+              }
+              cursor++;
+            }
+            continue;
+          }
+          cursor = v_11;
+          break;
+        }
+      }
+      cursor = v_10;
+    }
+    lab18:
+    {
+      B_no_diacritics = true;
+      int v_13 = cursor;
+      lab19:
+      {
+        if (!go_out_grouping(g_sa, 263, 382)) {
+          break lab19;
+        }
+        cursor++;
+        B_no_diacritics = false;
+      }
+      cursor = v_13;
+      I_p1 = limit;
+      int v_14 = cursor;
+      lab20:
+      {
+        if (!go_out_grouping(g_v, 97, 117)) {
+          break lab20;
+        }
+        cursor++;
+        I_p1 = cursor;
+        if (I_p1 > 1) {
+          break lab20;
+        }
+        if (!go_in_grouping(g_v, 97, 117)) {
+          break lab20;
+        }
+        cursor++;
+        I_p1 = cursor;
+      }
+      cursor = v_14;
+      int v_15 = cursor;
+      lab21:
+      {
+        golab22:
+        while (true) {
+          lab23:
+          {
+            if (!(eq_s("r"))) {
+              break lab23;
+            }
+            break golab22;
+          }
+          if (cursor >= limit) {
+            break lab21;
+          }
+          cursor++;
+        }
+        lab24:
+        {
+          lab25:
+          {
+            if (cursor < 2) {
+              break lab25;
+            }
+            break lab24;
+          }
+          if (!go_in_grouping(g_rg, 114, 114)) {
+            break lab21;
+          }
+          cursor++;
+        }
+        if ((I_p1 - cursor) < 2) {
+          break lab21;
+        }
+        I_p1 = cursor;
+      }
+      cursor = v_15;
+    }
+    limit_backward = cursor;
+    cursor = limit;
+    int v_16 = limit - cursor;
+    lab26:
+    {
+      ket = cursor;
+      among_var = find_among_b(a_1);
+      if (among_var == 0) {
+        break lab26;
+      }
+      bra = cursor;
+      switch (among_var) {
+        case 1:
+          slice_from("loga");
+          break;
+        case 2:
+          slice_from("peh");
+          break;
+        case 3:
+          slice_from("vojka");
+          break;
+        case 4:
+          slice_from("bojka");
+          break;
+        case 5:
+          slice_from("jak");
+          break;
+        case 6:
+          slice_from("\u010Dajni");
+          break;
+        case 7:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("cajni");
+          break;
+        case 8:
+          slice_from("erni");
+          break;
+        case 9:
+          slice_from("larni");
+          break;
+        case 10:
+          slice_from("esni");
+          break;
+        case 11:
+          slice_from("anjca");
+          break;
+        case 12:
+          slice_from("ajca");
+          break;
+        case 13:
+          slice_from("ljca");
+          break;
+        case 14:
+          slice_from("ejca");
+          break;
+        case 15:
+          slice_from("ojca");
+          break;
+        case 16:
+          slice_from("ajka");
+          break;
+        case 17:
+          slice_from("ojka");
+          break;
+        case 18:
+          slice_from("\u0161ca");
+          break;
+        case 19:
+          slice_from("ing");
+          break;
+        case 20:
+          slice_from("tvenik");
+          break;
+        case 21:
+          slice_from("tetika");
+          break;
+        case 22:
+          slice_from("nstva");
+          break;
+        case 23:
+          slice_from("nik");
+          break;
+        case 24:
+          slice_from("tik");
+          break;
+        case 25:
+          slice_from("zik");
+          break;
+        case 26:
+          slice_from("snik");
+          break;
+        case 27:
+          slice_from("kusi");
+          break;
+        case 28:
+          slice_from("kusni");
+          break;
+        case 29:
+          slice_from("kustva");
+          break;
+        case 30:
+          slice_from("du\u0161ni");
+          break;
+        case 31:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("dusni");
+          break;
+        case 32:
+          slice_from("antni");
+          break;
+        case 33:
+          slice_from("bilni");
+          break;
+        case 34:
+          slice_from("tilni");
+          break;
+        case 35:
+          slice_from("avilni");
+          break;
+        case 36:
+          slice_from("silni");
+          break;
+        case 37:
+          slice_from("gilni");
+          break;
+        case 38:
+          slice_from("rilni");
+          break;
+        case 39:
+          slice_from("nilni");
+          break;
+        case 40:
+          slice_from("alni");
+          break;
+        case 41:
+          slice_from("ozni");
+          break;
+        case 42:
+          slice_from("ravi");
+          break;
+        case 43:
+          slice_from("stavni");
+          break;
+        case 44:
+          slice_from("pravni");
+          break;
+        case 45:
+          slice_from("tivni");
+          break;
+        case 46:
+          slice_from("sivni");
+          break;
+        case 47:
+          slice_from("atni");
+          break;
+        case 48:
+          slice_from("enta");
+          break;
+        case 49:
+          slice_from("tetni");
+          break;
+        case 50:
+          slice_from("pletni");
+          break;
+        case 51:
+          slice_from("\u0161avi");
+          break;
+        case 52:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("savi");
+          break;
+        case 53:
+          slice_from("anta");
+          break;
+        case 54:
+          slice_from("a\u010Dka");
+          break;
+        case 55:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("acka");
+          break;
+        case 56:
+          slice_from("u\u0161ka");
+          break;
+        case 57:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("uska");
+          break;
+        case 58:
+          slice_from("atka");
+          break;
+        case 59:
+          slice_from("etka");
+          break;
+        case 60:
+          slice_from("itka");
+          break;
+        case 61:
+          slice_from("otka");
+          break;
+        case 62:
+          slice_from("utka");
+          break;
+        case 63:
+          slice_from("eskna");
+          break;
+        case 64:
+          slice_from("ti\u010Dni");
+          break;
+        case 65:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("ticni");
+          break;
+        case 66:
+          slice_from("ojska");
+          break;
+        case 67:
+          slice_from("esma");
+          break;
+        case 68:
+          slice_from("metra");
+          break;
+        case 69:
+          slice_from("centra");
+          break;
+        case 70:
+          slice_from("istra");
+          break;
+        case 71:
+          slice_from("osti");
+          break;
+        case 72:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("osti");
+          break;
+        case 73:
+          slice_from("dba");
+          break;
+        case 74:
+          slice_from("\u010Dka");
+          break;
+        case 75:
+          slice_from("mca");
+          break;
+        case 76:
+          slice_from("nca");
+          break;
+        case 77:
+          slice_from("voljni");
+          break;
+        case 78:
+          slice_from("anki");
+          break;
+        case 79:
+          slice_from("vca");
+          break;
+        case 80:
+          slice_from("sca");
+          break;
+        case 81:
+          slice_from("rca");
+          break;
+        case 82:
+          slice_from("alca");
+          break;
+        case 83:
+          slice_from("elca");
+          break;
+        case 84:
+          slice_from("olca");
+          break;
+        case 85:
+          slice_from("njca");
+          break;
+        case 86:
+          slice_from("ekta");
+          break;
+        case 87:
+          slice_from("izma");
+          break;
+        case 88:
+          slice_from("jebi");
+          break;
+        case 89:
+          slice_from("baci");
+          break;
+        case 90:
+          slice_from("a\u0161ni");
+          break;
+        case 91:
+          if (!B_no_diacritics) {
+            break lab26;
+          }
+          slice_from("asni");
+          break;
+      }
+    }
+    cursor = limit - v_16;
+    int v_17 = limit - cursor;
+    lab27:
+    {
+      lab28:
+      {
+        int v_18 = limit - cursor;
+        lab29:
+        {
+          ket = cursor;
+          among_var = find_among_b(a_2);
+          if (among_var == 0) {
+            break lab29;
+          }
+          bra = cursor;
+          if (I_p1 > cursor) {
+            break lab29;
+          }
+          switch (among_var) {
+            case 1:
+              slice_from("sk");
+              break;
+            case 2:
+              slice_from("\u0161k");
+              break;
+            case 3:
+              slice_from("stv");
+              break;
+            case 4:
+              slice_from("\u0161tv");
+              break;
+            case 5:
+              slice_from("tanij");
+              break;
+            case 6:
+              slice_from("manij");
+              break;
+            case 7:
+              slice_from("panij");
+              break;
+            case 8:
+              slice_from("ranij");
+              break;
+            case 9:
+              slice_from("ganij");
+              break;
+            case 10:
+              slice_from("an");
+              break;
+            case 11:
+              slice_from("in");
+              break;
+            case 12:
+              slice_from("on");
+              break;
+            case 13:
+              slice_from("n");
+              break;
+            case 14:
+              slice_from("a\u0107");
+              break;
+            case 15:
+              slice_from("e\u0107");
+              break;
+            case 16:
+              slice_from("u\u0107");
+              break;
+            case 17:
+              slice_from("ugov");
+              break;
+            case 18:
+              slice_from("ug");
+              break;
+            case 19:
+              slice_from("log");
+              break;
+            case 20:
+              slice_from("g");
+              break;
+            case 21:
+              slice_from("rari");
+              break;
+            case 22:
+              slice_from("oti");
+              break;
+            case 23:
+              slice_from("si");
+              break;
+            case 24:
+              slice_from("li");
+              break;
+            case 25:
+              slice_from("uj");
+              break;
+            case 26:
+              slice_from("caj");
+              break;
+            case 27:
+              slice_from("\u010Daj");
+              break;
+            case 28:
+              slice_from("\u0107aj");
+              break;
+            case 29:
+              slice_from("\u0111aj");
+              break;
+            case 30:
+              slice_from("laj");
+              break;
+            case 31:
+              slice_from("raj");
+              break;
+            case 32:
+              slice_from("bij");
+              break;
+            case 33:
+              slice_from("cij");
+              break;
+            case 34:
+              slice_from("dij");
+              break;
+            case 35:
+              slice_from("lij");
+              break;
+            case 36:
+              slice_from("nij");
+              break;
+            case 37:
+              slice_from("mij");
+              break;
+            case 38:
+              slice_from("\u017Eij");
+              break;
+            case 39:
+              slice_from("gij");
+              break;
+            case 40:
+              slice_from("fij");
+              break;
+            case 41:
+              slice_from("pij");
+              break;
+            case 42:
+              slice_from("rij");
+              break;
+            case 43:
+              slice_from("sij");
+              break;
+            case 44:
+              slice_from("tij");
+              break;
+            case 45:
+              slice_from("zij");
+              break;
+            case 46:
+              slice_from("nal");
+              break;
+            case 47:
+              slice_from("ijal");
+              break;
+            case 48:
+              slice_from("ozil");
+              break;
+            case 49:
+              slice_from("olov");
+              break;
+            case 50:
+              slice_from("ol");
+              break;
+            case 51:
+              slice_from("lem");
+              break;
+            case 52:
+              slice_from("ram");
+              break;
+            case 53:
+              slice_from("ar");
+              break;
+            case 54:
+              slice_from("dr");
+              break;
+            case 55:
+              slice_from("er");
+              break;
+            case 56:
+              slice_from("or");
+              break;
+            case 57:
+              slice_from("es");
+              break;
+            case 58:
+              slice_from("is");
+              break;
+            case 59:
+              slice_from("ta\u0161");
+              break;
+            case 60:
+              slice_from("na\u0161");
+              break;
+            case 61:
+              slice_from("ja\u0161");
+              break;
+            case 62:
+              slice_from("ka\u0161");
+              break;
+            case 63:
+              slice_from("ba\u0161");
+              break;
+            case 64:
+              slice_from("ga\u0161");
+              break;
+            case 65:
+              slice_from("va\u0161");
+              break;
+            case 66:
+              slice_from("e\u0161");
+              break;
+            case 67:
+              slice_from("i\u0161");
+              break;
+            case 68:
+              slice_from("ikat");
+              break;
+            case 69:
+              slice_from("lat");
+              break;
+            case 70:
+              slice_from("et");
+              break;
+            case 71:
+              slice_from("est");
+              break;
+            case 72:
+              slice_from("ist");
+              break;
+            case 73:
+              slice_from("kst");
+              break;
+            case 74:
+              slice_from("ost");
+              break;
+            case 75:
+              slice_from("i\u0161t");
+              break;
+            case 76:
+              slice_from("ova");
+              break;
+            case 77:
+              slice_from("av");
+              break;
+            case 78:
+              slice_from("ev");
+              break;
+            case 79:
+              slice_from("iv");
+              break;
+            case 80:
+              slice_from("ov");
+              break;
+            case 81:
+              slice_from("mov");
+              break;
+            case 82:
+              slice_from("lov");
+              break;
+            case 83:
+              slice_from("el");
+              break;
+            case 84:
+              slice_from("anj");
+              break;
+            case 85:
+              slice_from("enj");
+              break;
+            case 86:
+              slice_from("\u0161nj");
+              break;
+            case 87:
+              slice_from("en");
+              break;
+            case 88:
+              slice_from("\u0161n");
+              break;
+            case 89:
+              slice_from("\u010Din");
+              break;
+            case 90:
+              slice_from("ro\u0161i");
+              break;
+            case 91:
+              slice_from("o\u0161");
+              break;
+            case 92:
+              slice_from("evit");
+              break;
+            case 93:
+              slice_from("ovit");
+              break;
+            case 94:
+              slice_from("ast");
+              break;
+            case 95:
+              slice_from("k");
+              break;
+            case 96:
+              slice_from("eva");
+              break;
+            case 97:
+              slice_from("ava");
+              break;
+            case 98:
+              slice_from("iva");
+              break;
+            case 99:
+              slice_from("uva");
+              break;
+            case 100:
+              slice_from("ir");
+              break;
+            case 101:
+              slice_from("a\u010D");
+              break;
+            case 102:
+              slice_from("a\u010Da");
+              break;
+            case 103:
+              slice_from("ni");
+              break;
+            case 104:
+              slice_from("a");
+              break;
+            case 105:
+              slice_from("ur");
+              break;
+            case 106:
+              slice_from("astaj");
+              break;
+            case 107:
+              slice_from("istaj");
+              break;
+            case 108:
+              slice_from("ostaj");
+              break;
+            case 109:
+              slice_from("aj");
+              break;
+            case 110:
+              slice_from("asta");
+              break;
+            case 111:
+              slice_from("ista");
+              break;
+            case 112:
+              slice_from("osta");
+              break;
+            case 113:
+              slice_from("ta");
+              break;
+            case 114:
+              slice_from("inj");
+              break;
+            case 115:
+              slice_from("as");
+              break;
+            case 116:
+              slice_from("i");
+              break;
+            case 117:
+              slice_from("lu\u010D");
+              break;
+            case 118:
+              slice_from("jeti");
+              break;
+            case 119:
+              slice_from("e");
+              break;
+            case 120:
+              slice_from("at");
+              break;
+            case 121:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("luc");
+              break;
+            case 122:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("snj");
+              break;
+            case 123:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("os");
+              break;
+            case 124:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ac");
+              break;
+            case 125:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ec");
+              break;
+            case 126:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("uc");
+              break;
+            case 127:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("rosi");
+              break;
+            case 128:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("aca");
+              break;
+            case 129:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("jas");
+              break;
+            case 130:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("tas");
+              break;
+            case 131:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("gas");
+              break;
+            case 132:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("nas");
+              break;
+            case 133:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("kas");
+              break;
+            case 134:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("vas");
+              break;
+            case 135:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("bas");
+              break;
+            case 136:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("as");
+              break;
+            case 137:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("cin");
+              break;
+            case 138:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("astaj");
+              break;
+            case 139:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("istaj");
+              break;
+            case 140:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ostaj");
+              break;
+            case 141:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("asta");
+              break;
+            case 142:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ista");
+              break;
+            case 143:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("osta");
+              break;
+            case 144:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ava");
+              break;
+            case 145:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("eva");
+              break;
+            case 146:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("iva");
+              break;
+            case 147:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("uva");
+              break;
+            case 148:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ova");
+              break;
+            case 149:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("jeti");
+              break;
+            case 150:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("inj");
+              break;
+            case 151:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ist");
+              break;
+            case 152:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("es");
+              break;
+            case 153:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("et");
+              break;
+            case 154:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("is");
+              break;
+            case 155:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ir");
+              break;
+            case 156:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ur");
+              break;
+            case 157:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("uj");
+              break;
+            case 158:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ni");
+              break;
+            case 159:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("sn");
+              break;
+            case 160:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("ta");
+              break;
+            case 161:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("a");
+              break;
+            case 162:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("i");
+              break;
+            case 163:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("e");
+              break;
+            case 164:
+              if (!B_no_diacritics) {
+                break lab29;
+              }
+              slice_from("n");
+              break;
+          }
+          break lab28;
+        }
+        cursor = limit - v_18;
+        ket = cursor;
+        if (find_among_b(a_3) == 0) {
+          break lab27;
+        }
+        bra = cursor;
+        if (I_p1 > cursor) {
+          break lab27;
+        }
+        slice_del();
+      }
+    }
+    cursor = limit - v_17;
     cursor = limit_backward;
     return true;
   }
