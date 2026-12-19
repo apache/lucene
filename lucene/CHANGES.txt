@@ -262,7 +262,7 @@ API Changes
 
 New Features
 ---------------------
-* GITHUB#xxxxx: Upgrade snowball to ae7477951f047df0b5aac0526ec46891f7acf4ec. New stemmers: AzerbaijaniStemmer,
+* GITHUB#17179: Upgrade snowball to ae7477951f047df0b5aac0526ec46891f7acf4ec. New stemmers: AzerbaijaniStemmer,
   CzechStemmer, EarlymodernenglishStemmer, PersianStemmer, SesothoStemmer and UkrainianStemmer, and stop word
   lists for Sesotho and Ukrainian. Some existing stemmers now give different stems, mostly for words with an
   apostrophe (Danish, Estonian, Finnish, German, Italian, Lithuanian, Norwegian, Polish). (Ismat Samadov)
