@@ -24,6 +24,7 @@ import org.apache.lucene.codecs.NormsFormat;
 import org.apache.lucene.codecs.NormsProducer;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.MergePolicy;
+import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SegmentReadState;
 import org.apache.lucene.index.SegmentWriteState;
@@ -85,6 +86,17 @@ public class AssertingNormsFormat extends NormsFormat {
       }
 
       in.addNormsField(field, valuesProducer);
+    }
+
+    @Override
+    public void merge(MergeState mergeState) throws IOException {
+      NormsProducer[] producers = mergeState.normsProducers;
+      for (int i = 0; i < producers.length; i++) {
+        if (producers[i] != null && producers[i] instanceof AssertingNormsProducer == false) {
+          producers[i] = new AssertingNormsProducer(producers[i], mergeState.maxDocs[i], true);
+        }
+      }
+      in.merge(mergeState);
     }
 
     @Override

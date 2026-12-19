@@ -334,8 +334,8 @@ public class TestControlledRealTimeReopenThread extends ThreadedIndexingAndSearc
    * LUCENE-3528 - NRTManager hangs in certain situations
    */
   public void testThreadStarvationNoDeleteNRTReader() throws IOException, InterruptedException {
-    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
-    conf.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig conf =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     Directory d = newDirectory();
     final CountDownLatch latch = new CountDownLatch(1);
     final CountDownLatch signal = new CountDownLatch(1);

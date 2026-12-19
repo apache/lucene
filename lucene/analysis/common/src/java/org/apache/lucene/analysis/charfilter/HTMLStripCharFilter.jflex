@@ -38,6 +38,7 @@ import org.apache.lucene.analysis.util.OpenStringBuilder;
 %final
 %public
 %char
+%buffer 4096
 %function nextChar
 %class HTMLStripCharFilter
 %extends BaseCharFilter
