@@ -142,8 +142,8 @@ class ExtendedIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
-    Collection<IntervalsSource> inner = source.pullUpDisjunctions();
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    Collection<IntervalsSource> inner = source.pullUpDisjunctions(maxGaps);
     if (inner.size() == 0) {
       return Collections.singleton(this);
     }

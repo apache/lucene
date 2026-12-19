@@ -28,6 +28,13 @@ with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
 ## Migration from Lucene 10.x to Lucene 11.0
 
+### Merges with several merge workers read vectors through copy() (GITHUB#16871)
+
+With `numMergeWorkers > 1`, `Lucene104HnswScalarQuantizedVectorsFormat` now also computes the
+centroid and quantizes the merged vectors on its merge workers. Each worker reads the vectors of
+the merged segments through `KnnVectorValues#copy()`, so a reader that wraps vector values, such as
+a `FilterCodecReader`, must implement `copy()`. Merges with one worker, the default, do not call it.
+
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
 
 `IntervalsSource` has a new abstract method `maxExtent()`, the counterpart of `minExtent()`. It
@@ -39,6 +46,35 @@ Custom `IntervalsSource` subclasses must implement it. If the width of your inte
 bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. Only return a
 value equal to `minExtent()` if every interval your source returns has exactly that width in
 every document, including at the start and end of a field.
+
+### IntervalsSource.pullUpDisjunctions() takes the maximum number of gaps (GITHUB#17148)
+
+`IntervalsSource.pullUpDisjunctions()` has been replaced by the abstract method
+`pullUpDisjunctions(int maxGaps)`. The argument is the maximum number of gaps accepted in an
+interval of the source, or `Integer.MAX_VALUE` if there is no limit. `Intervals.maxgaps()` now
+pushes the limit directly into minimizing ordered and unordered sources, rather than
+filtering the minimal ones afterwards, so a minimal interval that has too many gaps can no longer
+hide a wider interval that has too few. Queries that wrap ordered or unordered intervals in
+`maxgaps` can therefore return correct matches that they used to miss.
+
+Custom `IntervalsSource` subclasses must implement the new method in place of the old one:
+
+- A source that has no disjunctions to pull up, such as a term, can ignore the argument and return
+  `Collections.singleton(this)`, as before.
+- A source that wraps another and returns its intervals unchanged, or only filters them, such as
+  `extend` or `maxwidth`, should pass the argument on to the wrapped source and rebuild itself
+  around each of the results.
+- A source that combines several sources, or that looks at the extent of the intervals it wraps,
+  such as `containing`, should pull them up with `Integer.MAX_VALUE`, because the gaps inside a
+  sub-source count as part of its width. If it reports the gaps of a sub-source, it then pulls each
+  result for that source up again with the limit, which applies the limit without expanding
+  anything further.
+
+Two other behaviours have changed. `notContainedBy` now excludes an interval that is contained by
+any alternative of a disjunction in `big`. Before, if the alternatives had different widths, an
+interval was only excluded if every alternative contained it. And if expanding the disjunctions of
+a source would make more sources than `IndexSearcher.getMaxClauseCount()`, they are now left
+grouped, which can miss matches, rather than failing with an `IllegalArgumentException`.
 
 ### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
 
@@ -646,35 +682,32 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache.clearCoreCacheKey` now takes `CacheKey` (GITHUB#15558)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
-([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) partitions the
-query cache; keys are `(query, segment)`. `clearCoreCacheKey` takes
-`IndexReader.CacheKey` instead of `Object`. The old `onQueryCache` /
-`onDocIdSetCache` / eviction hooks still compile but now fire once per
-`(segment, query)` entry. Prefer `onCacheEntryInserted` /
-`onCacheEntryEvicted`.
+([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
+query cache into partitions to reduce lock contention. `clearCoreCacheKey` now
+takes `IndexReader.CacheKey` instead of `Object`:
 
 ```java
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
-
-class MyQueryCache extends LRUQueryCache {
-    MyQueryCache(int maxSize, long maxRamBytesUsed) {
-        super(maxSize, maxRamBytesUsed);
-    }
-
-    @Override
-    protected void onCacheEntryInserted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) insertion
-    }
-
-    @Override
-    protected void onCacheEntryEvicted(Object readerCoreKey, Query query, long ramBytesUsed) {
-        // called once per (segment, query) eviction
-    }
-}
 ```
+
+The constructors now reject `maxSize <= 0`
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
+off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+`numberOfPartitions` yourself, it must be a power of two and no greater than
+`maxSize`.
+
+`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
+queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
+if you pass `CacheCleanUpParameters` with an executor.
+
+The stats callbacks fire as often as in 10.x. `onQueryCache` and
+`onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
+`onDocIdSetEviction` fire once per `(segment, query)` entry. Clearing a segment
+now fires `onDocIdSetEviction` once per entry instead of once per segment, and
+the reported byte counts differ slightly from 10.x.
 
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 

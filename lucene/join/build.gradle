@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Index-time and Query-time joins for normalized content'
 
 dependencies {

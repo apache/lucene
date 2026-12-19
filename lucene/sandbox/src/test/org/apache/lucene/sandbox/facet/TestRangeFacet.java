@@ -1145,8 +1145,7 @@ public class TestRangeFacet extends SandboxFacetTestCase {
 
   public void testByNameNoSkipIndexMixedSegmentsEquivalence() throws Exception {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig();
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig iwc = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     RandomIndexWriter w = new RandomIndexWriter(random(), dir, iwc);
     w.setDoRandomForceMerge(false);
 

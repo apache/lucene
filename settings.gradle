@@ -16,37 +16,37 @@
  */
 
 pluginManagement {
-    apply from: file("build-tools/build-infra/declare-repositories.gradle"), to: delegate
+  apply from: file("build-tools/build-infra/declare-repositories.gradle"), to: delegate
 
-    // the classpath of the included composite project is resolved independently.
-    // so custom ecj versions are not found unless we repeat the same code
-    // as in ecj-source.gradle
-    apply from: file("build-tools/build-infra/ecj-source.gradle"), to: delegate
+  // the classpath of the included composite project is resolved independently.
+  // so custom ecj versions are not found unless we repeat the same code
+  // as in ecj-source.gradle
+  apply from: file("build-tools/build-infra/ecj-source.gradle"), to: delegate
 
-    includeBuild("build-tools/build-infra")
+  includeBuild("build-tools/build-infra")
 }
 
 plugins {
-    id "org.gradle.toolchains.foojay-resolver-convention" version "1.0.0"
-    id 'com.gradle.develocity' version '4.6.0' apply false
-    id 'com.gradle.common-custom-user-data-gradle-plugin' version '2.8.0' apply false
-    id 'io.github.ben-manes.versions.settings' version '0.67.0'
+  id "org.gradle.toolchains.foojay-resolver-convention" version "1.0.0"
+  id 'com.gradle.develocity' version '4.6.0' apply false
+  id 'com.gradle.common-custom-user-data-gradle-plugin' version '2.8.0' apply false
+  id 'io.github.ben-manes.versions.settings' version '0.67.0'
 }
 
 dependencyResolutionManagement {
-    versionCatalogs {
-        deps {
-            from(files('gradle/libs.versions.toml'))
-        }
+  versionCatalogs {
+    deps {
+      from(files('gradle/libs.versions.toml'))
     }
+  }
 }
 
 boolean isCIBuild = System.getenv().keySet().find { it ==~ /(?i)((JENKINS|HUDSON)(_\w+)?|CI)/ } != null
 boolean enableDevelocity = Boolean.parseBoolean(providers.gradleProperty("gradle.ge").orElse("false").get()) || isCIBuild
 if (enableDevelocity) {
-    apply plugin: "com.gradle.develocity"
-    apply plugin: "com.gradle.common-custom-user-data-gradle-plugin"
-    apply from: file('gradle/develocity.gradle')
+  apply plugin: "com.gradle.develocity"
+  apply plugin: "com.gradle.common-custom-user-data-gradle-plugin"
+  apply from: file('gradle/develocity.gradle')
 }
 
 rootProject.name = "lucene-root"

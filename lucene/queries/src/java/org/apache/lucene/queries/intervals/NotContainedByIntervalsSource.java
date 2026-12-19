@@ -20,13 +20,28 @@ package org.apache.lucene.queries.intervals;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
 
   static IntervalsSource build(IntervalsSource minuend, IntervalsSource subtrahend) {
+    // The minuend alternatives are separate sources, but an interval of one survives only if every
+    // alternative of the subtrahend leaves it alone, so those are applied one after the other
+    List<IntervalsSource> exclusions =
+        Disjunctions.pullUpThrough(subtrahend, Disjunctions.UNLIMITED_GAPS, s -> s);
     return Intervals.or(
-        Disjunctions.pullUp(subtrahend, s -> new NotContainedByIntervalsSource(minuend, s)));
+        Disjunctions.pullUpThrough(
+            minuend, Disjunctions.UNLIMITED_GAPS, m -> excluding(m, exclusions)));
+  }
+
+  private static IntervalsSource excluding(
+      IntervalsSource minuend, List<IntervalsSource> exclusions) {
+    IntervalsSource excluded = minuend;
+    for (IntervalsSource exclusion : exclusions) {
+      excluded = new NotContainedByIntervalsSource(excluded, exclusion);
+    }
+    return excluded;
   }
 
   private NotContainedByIntervalsSource(IntervalsSource minuend, IntervalsSource subtrahend) {
@@ -39,7 +54,12 @@ class NotContainedByIntervalsSource extends DifferenceIntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
+    if (maxGaps != Disjunctions.UNLIMITED_GAPS) {
+      // the disjunctions were pulled up when this was built, so this only applies the limit
+      return Disjunctions.pullUpThenLimitGaps(
+          minuend, maxGaps, m -> new NotContainedByIntervalsSource(m, subtrahend));
+    }
     return Collections.singletonList(this);
   }
 
