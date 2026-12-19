@@ -262,6 +262,11 @@ API Changes
 
 New Features
 ---------------------
+* GITHUB#xxxxx: Upgrade snowball to ae7477951f047df0b5aac0526ec46891f7acf4ec. New stemmers: AzerbaijaniStemmer,
+  CzechStemmer, EarlymodernenglishStemmer, PersianStemmer, SesothoStemmer and UkrainianStemmer, and stop word
+  lists for Sesotho and Ukrainian. Some existing stemmers now give different stems, mostly for words with an
+  apostrophe (Danish, Estonian, Finnish, German, Italian, Lithuanian, Norwegian, Polish). (Ismat Samadov)
+
 * GITHUB#16957: Add Albanian analyzer (org.apache.lucene.analysis.sq): a normalizer that folds ë/ç and
   in-word apostrophes, a light suffix-stripping stemmer covering standard and Gheg inflection,
   and a stop word list. (Visar Uruqi)
