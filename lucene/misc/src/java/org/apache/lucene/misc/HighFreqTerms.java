@@ -71,19 +71,19 @@ public class HighFreqTerms {
       }
     }
 
-    IndexReader reader = DirectoryReader.open(dir);
-    TermStats[] terms = getHighFreqTerms(reader, numTerms, field, comparator);
+    try (IndexReader reader = DirectoryReader.open(dir)) {
+      TermStats[] terms = getHighFreqTerms(reader, numTerms, field, comparator);
 
-    for (int i = 0; i < terms.length; i++) {
-      System.out.printf(
-          Locale.ROOT,
-          "%s:%s \t totalTF = %,d \t docFreq = %,d \n",
-          terms[i].field,
-          terms[i].termtext.utf8ToString(),
-          terms[i].totalTermFreq,
-          terms[i].docFreq);
+      for (int i = 0; i < terms.length; i++) {
+        System.out.printf(
+            Locale.ROOT,
+            "%s:%s \t totalTF = %,d \t docFreq = %,d \n",
+            terms[i].field,
+            terms[i].termtext.utf8ToString(),
+            terms[i].totalTermFreq,
+            terms[i].docFreq);
+      }
     }
-    reader.close();
   }
 
   @SuppressForbidden(reason = "System.out required: command line tool")

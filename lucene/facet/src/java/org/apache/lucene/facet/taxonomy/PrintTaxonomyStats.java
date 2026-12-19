@@ -52,11 +52,10 @@ public class PrintTaxonomyStats {
           "\nUsage: java -classpath ... org.apache.lucene.facet.util.PrintTaxonomyStats [-printTree] /path/to/taxononmy/index\n");
       System.exit(1);
     }
-    Directory dir = FSDirectory.open(Paths.get(path));
-    TaxonomyReader r = new DirectoryTaxonomyReader(dir);
-    printStats(r, System.out, printTree);
-    r.close();
-    dir.close();
+    try (Directory dir = FSDirectory.open(Paths.get(path));
+        TaxonomyReader r = new DirectoryTaxonomyReader(dir)) {
+      printStats(r, System.out, printTree);
+    }
   }
 
   /** Recursively prints stats for all ordinals. */

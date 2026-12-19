@@ -187,14 +187,29 @@ public class TermFilteredPresearcher extends Presearcher {
       TokenStream ts,
       BiPredicate<String, BytesRef> termAcceptor)
       throws IOException {
-    TermToBytesRefAttribute termAtt = ts.addAttribute(TermToBytesRefAttribute.class);
-    while (ts.incrementToken()) {
-      BytesRef term = termAtt.getBytesRef();
-      if (termAcceptor.test(field, term)) {
-        queryBuilder.addTerm(field, BytesRef.deepCopyOf(term));
+    Throwable primary = null;
+    try {
+      TermToBytesRefAttribute termAtt = ts.addAttribute(TermToBytesRefAttribute.class);
+      while (ts.incrementToken()) {
+        BytesRef term = termAtt.getBytesRef();
+        if (termAcceptor.test(field, term)) {
+          queryBuilder.addTerm(field, BytesRef.deepCopyOf(term));
+        }
+      }
+    } catch (IOException | RuntimeException | Error e) {
+      primary = e;
+      throw e;
+    } finally {
+      try {
+        ts.close();
+      } catch (IOException | RuntimeException | Error e) {
+        if (primary != null) {
+          primary.addSuppressed(e);
+        } else {
+          throw e;
+        }
       }
     }
-    ts.close();
   }
 
   /**

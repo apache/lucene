@@ -212,31 +212,41 @@ public abstract class CheckGoogleJavaFormatTask extends ParentGoogleJavaFormatTa
       var formatter = getFormatter();
       var outputFile = getParameters().getOutputFile().get().getAsFile().toPath();
       Writer diffOutput = null;
-      for (File inputFile : getParameters().getTargetFiles().getFiles()) {
-        var inputPath = inputFile.toPath();
-        try {
-          String input = Files.readString(inputPath);
-          String expected = applyFormatter(formatter, input);
-
-          if (!input.equals(expected)) {
-            if (diffOutput == null) {
-              diffOutput = Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8);
-            }
-
-            diffOutput.write("== " + inputPath + "\n");
-            writeDiff(diffOutput, input, expected);
-          }
-        } catch (FormatterException | IOException e) {
-          throw new RuntimeException("Could not format file: " + inputPath, e);
-        }
-      }
-
+      Throwable primary = null;
       try {
-        if (diffOutput != null) {
-          diffOutput.close();
+        for (File inputFile : getParameters().getTargetFiles().getFiles()) {
+          var inputPath = inputFile.toPath();
+          try {
+            String input = Files.readString(inputPath);
+            String expected = applyFormatter(formatter, input);
+
+            if (!input.equals(expected)) {
+              if (diffOutput == null) {
+                diffOutput = Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8);
+              }
+
+              diffOutput.write("== " + inputPath + "\n");
+              writeDiff(diffOutput, input, expected);
+            }
+          } catch (FormatterException | IOException e) {
+            throw new RuntimeException("Could not format file: " + inputPath, e);
+          }
         }
-      } catch (IOException e) {
-        throw new UncheckedIOException(e);
+      } catch (RuntimeException | Error e) {
+        primary = e;
+        throw e;
+      } finally {
+        if (diffOutput != null) {
+          try {
+            diffOutput.close();
+          } catch (IOException e) {
+            if (primary != null) {
+              primary.addSuppressed(e);
+            } else {
+              throw new UncheckedIOException(e);
+            }
+          }
+        }
       }
     }
 

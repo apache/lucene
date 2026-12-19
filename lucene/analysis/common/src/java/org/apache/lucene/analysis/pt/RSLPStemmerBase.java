@@ -19,7 +19,6 @@ package org.apache.lucene.analysis.pt;
 import static org.apache.lucene.analysis.util.StemmerUtil.endsWith;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.LineNumberReader;
 import java.nio.charset.StandardCharsets;
@@ -242,16 +241,15 @@ public abstract class RSLPStemmerBase {
   protected static Map<String, Step> parse(
       Class<? extends RSLPStemmerBase> clazz, String resource) {
     // TODO: this parser is ugly, but works. use a jflex grammar instead.
-    try {
-      InputStream is = clazz.getResourceAsStream(resource);
-      LineNumberReader r = new LineNumberReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+    try (LineNumberReader r =
+        new LineNumberReader(
+            new InputStreamReader(clazz.getResourceAsStream(resource), StandardCharsets.UTF_8))) {
       Map<String, Step> steps = new HashMap<>();
       String step;
       while ((step = readLine(r)) != null) {
         Step s = parseStep(r, step);
         steps.put(s.name, s);
       }
-      r.close();
       return steps;
     } catch (IOException e) {
       throw new RuntimeException(e);

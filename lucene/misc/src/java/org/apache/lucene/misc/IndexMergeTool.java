@@ -112,16 +112,15 @@ public class IndexMergeTool {
       indexes[i] = FSDirectory.open(Paths.get(options.indexPaths[i]));
     }
 
-    IndexWriter writer = new IndexWriter(mergedIndex, options.config);
+    try (IndexWriter writer = new IndexWriter(mergedIndex, options.config)) {
+      System.out.println("Merging...");
+      writer.addIndexes(indexes);
 
-    System.out.println("Merging...");
-    writer.addIndexes(indexes);
-
-    if (options.maxSegments > 0) {
-      System.out.println("Force-merging to " + options.maxSegments + "...");
-      writer.forceMerge(options.maxSegments);
+      if (options.maxSegments > 0) {
+        System.out.println("Force-merging to " + options.maxSegments + "...");
+        writer.forceMerge(options.maxSegments);
+      }
     }
-    writer.close();
     System.out.println("Done.");
   }
 }
