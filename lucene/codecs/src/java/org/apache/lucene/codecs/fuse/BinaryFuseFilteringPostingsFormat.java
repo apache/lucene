@@ -51,6 +51,18 @@ import org.apache.lucene.util.automaton.CompiledAutomaton;
  *
  * <p>Uses {@link BinaryFuse8} by default (or {@link BinaryFuse16}).
  *
+ * <p><b>Heap usage</b>: this format trades indexing resources for faster lookups. Flushing or
+ * merging a segment buffers a 64-bit hash of every unique term of a field, and then builds the
+ * filter of that field in memory: this transiently needs about 33 bytes of heap per unique term.
+ * For example, merging into a segment with 100 million unique IDs needs over 3 GB of heap. This
+ * memory is not accounted for by {@link
+ * org.apache.lucene.index.IndexWriterConfig#setRAMBufferSizeMB}. At search time, the filters of all
+ * open segments are kept on the heap, using about 1.1 bytes per unique term with 8-bit fingerprints
+ * and twice as much with 16-bit fingerprints.
+ *
+ * <p>A field cannot have more than about 1.9 billion unique terms per segment: flushing or merging
+ * such a segment fails.
+ *
  * @lucene.experimental
  */
 public final class BinaryFuseFilteringPostingsFormat extends PostingsFormat {
@@ -179,6 +191,8 @@ public final class BinaryFuseFilteringPostingsFormat extends PostingsFormat {
           } else if (filter instanceof BinaryFuse16 f16) {
             out.writeByte((byte) 2);
             f16.serialize(out);
+          } else {
+            throw new IllegalStateException("Unknown filter type: " + filter.getClass());
           }
         }
         CodecUtil.writeFooter(out);
@@ -211,6 +225,9 @@ public final class BinaryFuseFilteringPostingsFormat extends PostingsFormat {
           int fieldNum = in.readInt();
           byte type = in.readByte();
           FieldInfo fieldInfo = state.fieldInfos.fieldInfo(fieldNum);
+          if (fieldInfo == null) {
+            throw new CorruptIndexException("Invalid field number: " + fieldNum, in);
+          }
           MembershipFilter filter =
               switch (type) {
                 case 1 -> BinaryFuse8.deserialize(in);
