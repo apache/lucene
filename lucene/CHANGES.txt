@@ -7,7 +7,7 @@ http://s.apache.org/luceneversions
 
 API Changes
 ---------------------
-* GITHUB#XXXX: Remove deprecated Operations.complement() and Operations.minus(). For tests, use
+* GITHUB#17185: Remove deprecated Operations.complement() and Operations.minus(). For tests, use
   AutomatonTestUtil.complement() and AutomatonTestUtil.minus() instead. (Adarsh-s-007)
 
 New Features
