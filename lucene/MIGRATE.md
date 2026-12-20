@@ -19,7 +19,7 @@
 
 ## Migration from Lucene 11.x to Lucene 12.0
 
-### `Operations.complement()` and `Operations.minus()` have been removed (GITHUB#XXXX)
+### `Operations.complement()` and `Operations.minus()` have been removed (GITHUB#17185)
 
 These methods were deprecated in Lucene 11. For tests, use `AutomatonTestUtil.complement()` and
 `AutomatonTestUtil.minus()` from the test framework instead.
