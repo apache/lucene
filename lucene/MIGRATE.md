@@ -682,7 +682,7 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056, GITHUB#17163)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
 ([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
@@ -693,15 +693,29 @@ takes `IndexReader.CacheKey` instead of `Object`:
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
 ```
 
-The constructors now reject `maxSize <= 0`
+Settings beyond `maxSize` and `maxRamBytesUsed` now go through
+`LRUQueryCache.Config`
+([GITHUB#17163](https://github.com/apache/lucene/issues/17163)), and the
+constructor that takes `leavesToCache` and `skipCacheFactor` is deprecated:
+
+```java
+LRUQueryCache cache =
+    new LRUQueryCache(
+        LRUQueryCache.Config.builder(maxSize, maxRamBytesUsed)
+            .leavesToCache(leavesToCache)
+            .skipCacheFactor(skipCacheFactor)
+            .build());
+```
+
+`maxSize` must be positive
 ([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
-off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+off, call `IndexSearcher#setQueryCache(null)` instead. When you set
 `numberOfPartitions` yourself, it must be a power of two and no greater than
 `maxSize`.
 
 `clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
-queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
-if you pass `CacheCleanUpParameters` with an executor.
+queue them, and the entries are removed when `cleanUp()` runs. Call it
+periodically, for example from your own scheduled executor.
 
 The stats callbacks fire as often as in 10.x. `onQueryCache` and
 `onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
