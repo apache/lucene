@@ -41,6 +41,7 @@
     "lucene/analysis/common/src/java/org/tartarus/snowball/ext/TurkishStemmer.java": "7a7c8336e3211c0144aab1f83567540434294da0",
     "lucene/analysis/common/src/java/org/tartarus/snowball/ext/UkrainianStemmer.java": "596d906d4430ef091cca097af9402e3ae23db27c",
     "lucene/analysis/common/src/java/org/tartarus/snowball/ext/YiddishStemmer.java": "5aaeb260aabd2b53e2ed50f24ed5b871b25367bc",
+    "lucene/analysis/common/src/resources/org/apache/lucene/analysis/snowball/azerbaijani_stop.txt": "90e31bde100b7f6395c164bd60534059963b7cbb",
     "lucene/analysis/common/src/resources/org/apache/lucene/analysis/snowball/danish_stop.txt": "ce45d41833f77aa5a444134de4e4587b696f40c6",
     "lucene/analysis/common/src/resources/org/apache/lucene/analysis/snowball/dutch_stop.txt": "f5e864c47ca680cf3b381152f37caafe1b694f57",
     "lucene/analysis/common/src/resources/org/apache/lucene/analysis/snowball/english_stop.txt": "7dd0570a176257b1d7bccd78a2cd47c9b7c06003",

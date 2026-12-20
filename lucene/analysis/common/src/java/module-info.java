@@ -22,6 +22,7 @@ module org.apache.lucene.analysis.common {
   requires java.logging;
 
   exports org.apache.lucene.analysis.ar;
+  exports org.apache.lucene.analysis.az;
   exports org.apache.lucene.analysis.bg;
   exports org.apache.lucene.analysis.bn;
   exports org.apache.lucene.analysis.boost;

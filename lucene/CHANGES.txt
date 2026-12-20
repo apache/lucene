@@ -222,6 +222,9 @@ API Changes
 
 New Features
 ---------------------
+* GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
+  and stop word list, with Turkish lower-casing of dotted and dotless i. (Ismat Samadov)
+
 * GITHUB#17179: Upgrade snowball to ae7477951f047df0b5aac0526ec46891f7acf4ec. New stemmers: AzerbaijaniStemmer,
   CzechStemmer, EarlymodernenglishStemmer, PersianStemmer, SesothoStemmer and UkrainianStemmer, and stop word
   lists for Sesotho and Ukrainian. Some existing stemmers now give different stems, mostly for words with an
