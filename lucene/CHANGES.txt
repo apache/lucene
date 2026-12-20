@@ -260,6 +260,9 @@ API Changes
   MultiCollector now uses it to pass DocIdStreams to all its collectors instead of collecting doc
   IDs one by one. (Ankit Jain)
 
+* GITHUB#17187: Add a builder-based LRUQueryCache.Config and deprecate the LRUQueryCache
+  constructor that takes leavesToCache and skipCacheFactor. (Eugene Rizhkov)
+
 New Features
 ---------------------
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
