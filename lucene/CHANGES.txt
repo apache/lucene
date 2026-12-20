@@ -723,7 +723,7 @@ Other
 
 ======================= Lucene 10.6.2 =======================
 
-Bug Fixes
+Improvements
 ---------------------
 * GITHUB#17154: BooleanQuery skips a segment again when a required TermQuery, or a required
   disjunction of few TermQuery, matches no document of the segment. Since GITHUB#13359, TermQuery
