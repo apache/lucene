@@ -891,18 +891,13 @@ public abstract class MergePolicy {
     return true;
   }
 
-  /**
-   * Returns true if this single info is already fully merged (has no pending deletes, is in the
-   * same dir as the writer, and matches the current compound file setting
-   */
+  /** Returns true if this single info has no deletions to merge. */
   protected final boolean isMerged(
       SegmentInfos infos, SegmentCommitInfo info, MergeContext mergeContext) throws IOException {
     assert mergeContext != null;
     int delCount = mergeContext.numDeletesToMerge(info);
     assert assertDelCount(delCount, info);
-    return delCount == 0
-        && info.info.getCodec().compoundFormat().useCompoundFile(size(info, mergeContext), this)
-            == info.info.getUseCompoundFile();
+    return delCount == 0;
   }
 
   /**
