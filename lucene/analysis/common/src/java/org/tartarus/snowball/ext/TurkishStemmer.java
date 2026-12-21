@@ -1,4 +1,4 @@
-// Generated from turkish.sbl by Snowball 3.0.0 - https://snowballstem.org/
+// Generated from turkish.sbl by Snowball 3.2.1 - https://snowballstem.org/
 
 package org.tartarus.snowball.ext;
 
@@ -7,12 +7,10 @@ import org.tartarus.snowball.Among;
 /**
  * This class implements the stemming algorithm defined by a snowball script.
  *
- * <p>Generated from turkish.sbl by Snowball 3.0.0 - https://snowballstem.org/
+ * <p>Generated from turkish.sbl by Snowball 3.2.1 - https://snowballstem.org/
  */
 @SuppressWarnings("unused")
 public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
-
-  private static final long serialVersionUID = 1L;
 
   private static final Among[] a_0 = {
     new Among("m", -1, -1),
@@ -204,8 +202,6 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
 
   private static final char[] g_vowel6 = {65};
 
-  private boolean B_continue_stemming_noun_suffixes;
-
   private boolean r_check_vowel_harmony() {
     int v_1 = limit - cursor;
     if (!go_out_grouping_b(g_vowel, 97, 305)) {
@@ -319,18 +315,14 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
         break lab0;
       }
       cursor = limit - v_1;
+      lab2:
       {
-        int v_3 = limit - cursor;
-        lab2:
-        {
-          if (!(eq_s_b("n"))) {
-            break lab2;
-          }
-          return false;
+        if (!(eq_s_b("n"))) {
+          break lab2;
         }
-        cursor = limit - v_3;
+        return false;
       }
-      int v_4 = limit - cursor;
+      int v_3 = limit - cursor;
       if (cursor <= limit_backward) {
         return false;
       }
@@ -338,48 +330,7 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
       if (!(in_grouping_b(g_vowel, 97, 305))) {
         return false;
       }
-      cursor = limit - v_4;
-    }
-    return true;
-  }
-
-  private boolean r_mark_suffix_with_optional_s_consonant() {
-    lab0:
-    {
-      int v_1 = limit - cursor;
-      lab1:
-      {
-        if (!(eq_s_b("s"))) {
-          break lab1;
-        }
-        int v_2 = limit - cursor;
-        if (!(in_grouping_b(g_vowel, 97, 305))) {
-          break lab1;
-        }
-        cursor = limit - v_2;
-        break lab0;
-      }
-      cursor = limit - v_1;
-      {
-        int v_3 = limit - cursor;
-        lab2:
-        {
-          if (!(eq_s_b("s"))) {
-            break lab2;
-          }
-          return false;
-        }
-        cursor = limit - v_3;
-      }
-      int v_4 = limit - cursor;
-      if (cursor <= limit_backward) {
-        return false;
-      }
-      cursor--;
-      if (!(in_grouping_b(g_vowel, 97, 305))) {
-        return false;
-      }
-      cursor = limit - v_4;
+      cursor = limit - v_3;
     }
     return true;
   }
@@ -401,18 +352,14 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
         break lab0;
       }
       cursor = limit - v_1;
+      lab2:
       {
-        int v_3 = limit - cursor;
-        lab2:
-        {
-          if (!(eq_s_b("y"))) {
-            break lab2;
-          }
-          return false;
+        if (!(eq_s_b("y"))) {
+          break lab2;
         }
-        cursor = limit - v_3;
+        return false;
       }
-      int v_4 = limit - cursor;
+      int v_3 = limit - cursor;
       if (cursor <= limit_backward) {
         return false;
       }
@@ -420,12 +367,15 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
       if (!(in_grouping_b(g_vowel, 97, 305))) {
         return false;
       }
-      cursor = limit - v_4;
+      cursor = limit - v_3;
     }
     return true;
   }
 
-  private boolean r_mark_suffix_with_optional_U_vowel() {
+  private boolean r_mark_possessives() {
+    if (find_among_b(a_0) == 0) {
+      return false;
+    }
     lab0:
     {
       int v_1 = limit - cursor;
@@ -442,18 +392,14 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
         break lab0;
       }
       cursor = limit - v_1;
+      lab2:
       {
-        int v_3 = limit - cursor;
-        lab2:
-        {
-          if (!(in_grouping_b(g_U, 105, 305))) {
-            break lab2;
-          }
-          return false;
+        if (!(in_grouping_b(g_U, 105, 305))) {
+          break lab2;
         }
-        cursor = limit - v_3;
+        return false;
       }
-      int v_4 = limit - cursor;
+      int v_3 = limit - cursor;
       if (cursor <= limit_backward) {
         return false;
       }
@@ -461,16 +407,9 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
       if (!(out_grouping_b(g_vowel, 97, 305))) {
         return false;
       }
-      cursor = limit - v_4;
+      cursor = limit - v_3;
     }
     return true;
-  }
-
-  private boolean r_mark_possessives() {
-    if (find_among_b(a_0) == 0) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_U_vowel();
   }
 
   private boolean r_mark_sU() {
@@ -480,28 +419,44 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
     if (!(in_grouping_b(g_U, 105, 305))) {
       return false;
     }
-    return r_mark_suffix_with_optional_s_consonant();
+    lab0:
+    {
+      int v_1 = limit - cursor;
+      lab1:
+      {
+        if (!(eq_s_b("s"))) {
+          break lab1;
+        }
+        int v_2 = limit - cursor;
+        if (!(in_grouping_b(g_vowel, 97, 305))) {
+          break lab1;
+        }
+        cursor = limit - v_2;
+        break lab0;
+      }
+      cursor = limit - v_1;
+      lab2:
+      {
+        if (!(eq_s_b("s"))) {
+          break lab2;
+        }
+        return false;
+      }
+      int v_3 = limit - cursor;
+      if (cursor <= limit_backward) {
+        return false;
+      }
+      cursor--;
+      if (!(in_grouping_b(g_vowel, 97, 305))) {
+        return false;
+      }
+      cursor = limit - v_3;
+    }
+    return true;
   }
 
   private boolean r_mark_lArI() {
     return find_among_b(a_1) != 0;
-  }
-
-  private boolean r_mark_yU() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    if (!(in_grouping_b(g_U, 105, 305))) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_y_consonant();
-  }
-
-  private boolean r_mark_nU() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    return find_among_b(a_2) != 0;
   }
 
   private boolean r_mark_nUn() {
@@ -512,23 +467,6 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
       return false;
     }
     return r_mark_suffix_with_optional_n_consonant();
-  }
-
-  private boolean r_mark_yA() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    if (find_among_b(a_4) == 0) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_y_consonant();
-  }
-
-  private boolean r_mark_nA() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    return find_among_b(a_5) != 0;
   }
 
   private boolean r_mark_DA() {
@@ -543,44 +481,6 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
       return false;
     }
     return find_among_b(a_7) != 0;
-  }
-
-  private boolean r_mark_DAn() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    return find_among_b(a_8) != 0;
-  }
-
-  private boolean r_mark_ndAn() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    return find_among_b(a_9) != 0;
-  }
-
-  private boolean r_mark_ylA() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    if (find_among_b(a_10) == 0) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_y_consonant();
-  }
-
-  private boolean r_mark_ki() {
-    return eq_s_b("ki");
-  }
-
-  private boolean r_mark_ncA() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    if (find_among_b(a_11) == 0) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_n_consonant();
   }
 
   private boolean r_mark_yUm() {
@@ -621,22 +521,11 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
     return find_among_b(a_16) != 0;
   }
 
-  private boolean r_mark_nUz() {
-    if (!r_check_vowel_harmony()) {
-      return false;
-    }
-    return find_among_b(a_17) != 0;
-  }
-
   private boolean r_mark_DUr() {
     if (!r_check_vowel_harmony()) {
       return false;
     }
     return find_among_b(a_18) != 0;
-  }
-
-  private boolean r_mark_cAsInA() {
-    return find_among_b(a_19) != 0;
   }
 
   private boolean r_mark_yDU() {
@@ -666,295 +555,9 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
     return r_mark_suffix_with_optional_y_consonant();
   }
 
-  private boolean r_mark_yken() {
-    if (!(eq_s_b("ken"))) {
-      return false;
-    }
-    return r_mark_suffix_with_optional_y_consonant();
-  }
-
-  private boolean r_stem_nominal_verb_suffixes() {
-    ket = cursor;
-    B_continue_stemming_noun_suffixes = true;
-    lab0:
-    {
-      int v_1 = limit - cursor;
-      lab1:
-      {
-        lab2:
-        {
-          int v_2 = limit - cursor;
-          lab3:
-          {
-            if (!r_mark_ymUs_()) {
-              break lab3;
-            }
-            break lab2;
-          }
-          cursor = limit - v_2;
-          lab4:
-          {
-            if (!r_mark_yDU()) {
-              break lab4;
-            }
-            break lab2;
-          }
-          cursor = limit - v_2;
-          lab5:
-          {
-            if (!r_mark_ysA()) {
-              break lab5;
-            }
-            break lab2;
-          }
-          cursor = limit - v_2;
-          if (!r_mark_yken()) {
-            break lab1;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab6:
-      {
-        if (!r_mark_cAsInA()) {
-          break lab6;
-        }
-        lab7:
-        {
-          int v_3 = limit - cursor;
-          lab8:
-          {
-            if (!r_mark_sUnUz()) {
-              break lab8;
-            }
-            break lab7;
-          }
-          cursor = limit - v_3;
-          lab9:
-          {
-            if (!r_mark_lAr()) {
-              break lab9;
-            }
-            break lab7;
-          }
-          cursor = limit - v_3;
-          lab10:
-          {
-            if (!r_mark_yUm()) {
-              break lab10;
-            }
-            break lab7;
-          }
-          cursor = limit - v_3;
-          lab11:
-          {
-            if (!r_mark_sUn()) {
-              break lab11;
-            }
-            break lab7;
-          }
-          cursor = limit - v_3;
-          lab12:
-          {
-            if (!r_mark_yUz()) {
-              break lab12;
-            }
-            break lab7;
-          }
-          cursor = limit - v_3;
-        }
-        if (!r_mark_ymUs_()) {
-          break lab6;
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab13:
-      {
-        if (!r_mark_lAr()) {
-          break lab13;
-        }
-        bra = cursor;
-        slice_del();
-        int v_4 = limit - cursor;
-        lab14:
-        {
-          ket = cursor;
-          lab15:
-          {
-            int v_5 = limit - cursor;
-            lab16:
-            {
-              if (!r_mark_DUr()) {
-                break lab16;
-              }
-              break lab15;
-            }
-            cursor = limit - v_5;
-            lab17:
-            {
-              if (!r_mark_yDU()) {
-                break lab17;
-              }
-              break lab15;
-            }
-            cursor = limit - v_5;
-            lab18:
-            {
-              if (!r_mark_ysA()) {
-                break lab18;
-              }
-              break lab15;
-            }
-            cursor = limit - v_5;
-            if (!r_mark_ymUs_()) {
-              cursor = limit - v_4;
-              break lab14;
-            }
-          }
-        }
-        B_continue_stemming_noun_suffixes = false;
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab19:
-      {
-        if (!r_mark_nUz()) {
-          break lab19;
-        }
-        lab20:
-        {
-          int v_6 = limit - cursor;
-          lab21:
-          {
-            if (!r_mark_yDU()) {
-              break lab21;
-            }
-            break lab20;
-          }
-          cursor = limit - v_6;
-          if (!r_mark_ysA()) {
-            break lab19;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab22:
-      {
-        lab23:
-        {
-          int v_7 = limit - cursor;
-          lab24:
-          {
-            if (!r_mark_sUnUz()) {
-              break lab24;
-            }
-            break lab23;
-          }
-          cursor = limit - v_7;
-          lab25:
-          {
-            if (!r_mark_yUz()) {
-              break lab25;
-            }
-            break lab23;
-          }
-          cursor = limit - v_7;
-          lab26:
-          {
-            if (!r_mark_sUn()) {
-              break lab26;
-            }
-            break lab23;
-          }
-          cursor = limit - v_7;
-          if (!r_mark_yUm()) {
-            break lab22;
-          }
-        }
-        bra = cursor;
-        slice_del();
-        int v_8 = limit - cursor;
-        lab27:
-        {
-          ket = cursor;
-          if (!r_mark_ymUs_()) {
-            cursor = limit - v_8;
-            break lab27;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      if (!r_mark_DUr()) {
-        return false;
-      }
-      bra = cursor;
-      slice_del();
-      int v_9 = limit - cursor;
-      lab28:
-      {
-        ket = cursor;
-        lab29:
-        {
-          int v_10 = limit - cursor;
-          lab30:
-          {
-            if (!r_mark_sUnUz()) {
-              break lab30;
-            }
-            break lab29;
-          }
-          cursor = limit - v_10;
-          lab31:
-          {
-            if (!r_mark_lAr()) {
-              break lab31;
-            }
-            break lab29;
-          }
-          cursor = limit - v_10;
-          lab32:
-          {
-            if (!r_mark_yUm()) {
-              break lab32;
-            }
-            break lab29;
-          }
-          cursor = limit - v_10;
-          lab33:
-          {
-            if (!r_mark_sUn()) {
-              break lab33;
-            }
-            break lab29;
-          }
-          cursor = limit - v_10;
-          lab34:
-          {
-            if (!r_mark_yUz()) {
-              break lab34;
-            }
-            break lab29;
-          }
-          cursor = limit - v_10;
-        }
-        if (!r_mark_ymUs_()) {
-          cursor = limit - v_9;
-          break lab28;
-        }
-      }
-    }
-    bra = cursor;
-    slice_del();
-    return true;
-  }
-
   private boolean r_stem_suffix_chain_before_ki() {
     ket = cursor;
-    if (!r_mark_ki()) {
+    if (!(eq_s_b("ki"))) {
       return false;
     }
     lab0:
@@ -1138,779 +741,1059 @@ public class TurkishStemmer extends org.tartarus.snowball.SnowballStemmer {
     return true;
   }
 
-  private boolean r_stem_noun_suffixes() {
-    lab0:
-    {
-      int v_1 = limit - cursor;
-      lab1:
-      {
-        ket = cursor;
-        if (!r_mark_lAr()) {
-          break lab1;
-        }
-        bra = cursor;
-        slice_del();
-        int v_2 = limit - cursor;
-        lab2:
-        {
-          if (!r_stem_suffix_chain_before_ki()) {
-            cursor = limit - v_2;
-            break lab2;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab3:
-      {
-        ket = cursor;
-        if (!r_mark_ncA()) {
-          break lab3;
-        }
-        bra = cursor;
-        slice_del();
-        int v_3 = limit - cursor;
-        lab4:
-        {
-          lab5:
-          {
-            int v_4 = limit - cursor;
-            lab6:
-            {
-              ket = cursor;
-              if (!r_mark_lArI()) {
-                break lab6;
-              }
-              bra = cursor;
-              slice_del();
-              break lab5;
-            }
-            cursor = limit - v_4;
-            lab7:
-            {
-              ket = cursor;
-              lab8:
-              {
-                int v_5 = limit - cursor;
-                lab9:
-                {
-                  if (!r_mark_possessives()) {
-                    break lab9;
-                  }
-                  break lab8;
-                }
-                cursor = limit - v_5;
-                if (!r_mark_sU()) {
-                  break lab7;
-                }
-              }
-              bra = cursor;
-              slice_del();
-              int v_6 = limit - cursor;
-              lab10:
-              {
-                ket = cursor;
-                if (!r_mark_lAr()) {
-                  cursor = limit - v_6;
-                  break lab10;
-                }
-                bra = cursor;
-                slice_del();
-                if (!r_stem_suffix_chain_before_ki()) {
-                  cursor = limit - v_6;
-                  break lab10;
-                }
-              }
-              break lab5;
-            }
-            cursor = limit - v_4;
-            ket = cursor;
-            if (!r_mark_lAr()) {
-              cursor = limit - v_3;
-              break lab4;
-            }
-            bra = cursor;
-            slice_del();
-            if (!r_stem_suffix_chain_before_ki()) {
-              cursor = limit - v_3;
-              break lab4;
-            }
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab11:
-      {
-        ket = cursor;
-        lab12:
-        {
-          int v_7 = limit - cursor;
-          lab13:
-          {
-            if (!r_mark_ndA()) {
-              break lab13;
-            }
-            break lab12;
-          }
-          cursor = limit - v_7;
-          if (!r_mark_nA()) {
-            break lab11;
-          }
-        }
-        lab14:
-        {
-          int v_8 = limit - cursor;
-          lab15:
-          {
-            if (!r_mark_lArI()) {
-              break lab15;
-            }
-            bra = cursor;
-            slice_del();
-            break lab14;
-          }
-          cursor = limit - v_8;
-          lab16:
-          {
-            if (!r_mark_sU()) {
-              break lab16;
-            }
-            bra = cursor;
-            slice_del();
-            int v_9 = limit - cursor;
-            lab17:
-            {
-              ket = cursor;
-              if (!r_mark_lAr()) {
-                cursor = limit - v_9;
-                break lab17;
-              }
-              bra = cursor;
-              slice_del();
-              if (!r_stem_suffix_chain_before_ki()) {
-                cursor = limit - v_9;
-                break lab17;
-              }
-            }
-            break lab14;
-          }
-          cursor = limit - v_8;
-          if (!r_stem_suffix_chain_before_ki()) {
-            break lab11;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab18:
-      {
-        ket = cursor;
-        lab19:
-        {
-          int v_10 = limit - cursor;
-          lab20:
-          {
-            if (!r_mark_ndAn()) {
-              break lab20;
-            }
-            break lab19;
-          }
-          cursor = limit - v_10;
-          if (!r_mark_nU()) {
-            break lab18;
-          }
-        }
-        lab21:
-        {
-          int v_11 = limit - cursor;
-          lab22:
-          {
-            if (!r_mark_sU()) {
-              break lab22;
-            }
-            bra = cursor;
-            slice_del();
-            int v_12 = limit - cursor;
-            lab23:
-            {
-              ket = cursor;
-              if (!r_mark_lAr()) {
-                cursor = limit - v_12;
-                break lab23;
-              }
-              bra = cursor;
-              slice_del();
-              if (!r_stem_suffix_chain_before_ki()) {
-                cursor = limit - v_12;
-                break lab23;
-              }
-            }
-            break lab21;
-          }
-          cursor = limit - v_11;
-          if (!r_mark_lArI()) {
-            break lab18;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab24:
-      {
-        ket = cursor;
-        if (!r_mark_DAn()) {
-          break lab24;
-        }
-        bra = cursor;
-        slice_del();
-        int v_13 = limit - cursor;
-        lab25:
-        {
-          ket = cursor;
-          lab26:
-          {
-            int v_14 = limit - cursor;
-            lab27:
-            {
-              if (!r_mark_possessives()) {
-                break lab27;
-              }
-              bra = cursor;
-              slice_del();
-              int v_15 = limit - cursor;
-              lab28:
-              {
-                ket = cursor;
-                if (!r_mark_lAr()) {
-                  cursor = limit - v_15;
-                  break lab28;
-                }
-                bra = cursor;
-                slice_del();
-                if (!r_stem_suffix_chain_before_ki()) {
-                  cursor = limit - v_15;
-                  break lab28;
-                }
-              }
-              break lab26;
-            }
-            cursor = limit - v_14;
-            lab29:
-            {
-              if (!r_mark_lAr()) {
-                break lab29;
-              }
-              bra = cursor;
-              slice_del();
-              int v_16 = limit - cursor;
-              lab30:
-              {
-                if (!r_stem_suffix_chain_before_ki()) {
-                  cursor = limit - v_16;
-                  break lab30;
-                }
-              }
-              break lab26;
-            }
-            cursor = limit - v_14;
-            if (!r_stem_suffix_chain_before_ki()) {
-              cursor = limit - v_13;
-              break lab25;
-            }
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab31:
-      {
-        ket = cursor;
-        lab32:
-        {
-          int v_17 = limit - cursor;
-          lab33:
-          {
-            if (!r_mark_nUn()) {
-              break lab33;
-            }
-            break lab32;
-          }
-          cursor = limit - v_17;
-          if (!r_mark_ylA()) {
-            break lab31;
-          }
-        }
-        bra = cursor;
-        slice_del();
-        int v_18 = limit - cursor;
-        lab34:
-        {
-          lab35:
-          {
-            int v_19 = limit - cursor;
-            lab36:
-            {
-              ket = cursor;
-              if (!r_mark_lAr()) {
-                break lab36;
-              }
-              bra = cursor;
-              slice_del();
-              if (!r_stem_suffix_chain_before_ki()) {
-                break lab36;
-              }
-              break lab35;
-            }
-            cursor = limit - v_19;
-            lab37:
-            {
-              ket = cursor;
-              lab38:
-              {
-                int v_20 = limit - cursor;
-                lab39:
-                {
-                  if (!r_mark_possessives()) {
-                    break lab39;
-                  }
-                  break lab38;
-                }
-                cursor = limit - v_20;
-                if (!r_mark_sU()) {
-                  break lab37;
-                }
-              }
-              bra = cursor;
-              slice_del();
-              int v_21 = limit - cursor;
-              lab40:
-              {
-                ket = cursor;
-                if (!r_mark_lAr()) {
-                  cursor = limit - v_21;
-                  break lab40;
-                }
-                bra = cursor;
-                slice_del();
-                if (!r_stem_suffix_chain_before_ki()) {
-                  cursor = limit - v_21;
-                  break lab40;
-                }
-              }
-              break lab35;
-            }
-            cursor = limit - v_19;
-            if (!r_stem_suffix_chain_before_ki()) {
-              cursor = limit - v_18;
-              break lab34;
-            }
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab41:
-      {
-        ket = cursor;
-        if (!r_mark_lArI()) {
-          break lab41;
-        }
-        bra = cursor;
-        slice_del();
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab42:
-      {
-        if (!r_stem_suffix_chain_before_ki()) {
-          break lab42;
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      lab43:
-      {
-        ket = cursor;
-        lab44:
-        {
-          int v_22 = limit - cursor;
-          lab45:
-          {
-            if (!r_mark_DA()) {
-              break lab45;
-            }
-            break lab44;
-          }
-          cursor = limit - v_22;
-          lab46:
-          {
-            if (!r_mark_yU()) {
-              break lab46;
-            }
-            break lab44;
-          }
-          cursor = limit - v_22;
-          if (!r_mark_yA()) {
-            break lab43;
-          }
-        }
-        bra = cursor;
-        slice_del();
-        int v_23 = limit - cursor;
-        lab47:
-        {
-          ket = cursor;
-          lab48:
-          {
-            int v_24 = limit - cursor;
-            lab49:
-            {
-              if (!r_mark_possessives()) {
-                break lab49;
-              }
-              bra = cursor;
-              slice_del();
-              int v_25 = limit - cursor;
-              lab50:
-              {
-                ket = cursor;
-                if (!r_mark_lAr()) {
-                  cursor = limit - v_25;
-                  break lab50;
-                }
-              }
-              break lab48;
-            }
-            cursor = limit - v_24;
-            if (!r_mark_lAr()) {
-              cursor = limit - v_23;
-              break lab47;
-            }
-          }
-          bra = cursor;
-          slice_del();
-          ket = cursor;
-          if (!r_stem_suffix_chain_before_ki()) {
-            cursor = limit - v_23;
-            break lab47;
-          }
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      ket = cursor;
-      lab51:
-      {
-        int v_26 = limit - cursor;
-        lab52:
-        {
-          if (!r_mark_possessives()) {
-            break lab52;
-          }
-          break lab51;
-        }
-        cursor = limit - v_26;
-        if (!r_mark_sU()) {
-          return false;
-        }
-      }
-      bra = cursor;
-      slice_del();
-      int v_27 = limit - cursor;
-      lab53:
-      {
-        ket = cursor;
-        if (!r_mark_lAr()) {
-          cursor = limit - v_27;
-          break lab53;
-        }
-        bra = cursor;
-        slice_del();
-        if (!r_stem_suffix_chain_before_ki()) {
-          cursor = limit - v_27;
-          break lab53;
-        }
-      }
-    }
-    return true;
-  }
-
-  private boolean r_post_process_last_consonants() {
+  @Override
+  public boolean stem() {
     int among_var;
-    ket = cursor;
-    among_var = find_among_b(a_23);
-    if (among_var == 0) {
-      return false;
-    }
-    bra = cursor;
-    switch (among_var) {
-      case 1:
-        slice_from("p");
-        break;
-      case 2:
-        slice_from("\u00E7");
-        break;
-      case 3:
-        slice_from("t");
-        break;
-      case 4:
-        slice_from("k");
-        break;
-    }
-    return true;
-  }
-
-  private boolean r_append_U_to_stems_ending_with_d_or_g() {
-    ket = cursor;
-    bra = cursor;
+    boolean B_continue_stemming_noun_suffixes;
     lab0:
     {
-      int v_1 = limit - cursor;
+      int v_1 = cursor;
       lab1:
       {
-        if (!(eq_s_b("d"))) {
-          break lab1;
-        }
-        break lab0;
-      }
-      cursor = limit - v_1;
-      if (!(eq_s_b("g"))) {
-        return false;
-      }
-    }
-    if (!go_out_grouping_b(g_vowel, 97, 305)) {
-      return false;
-    }
-    lab2:
-    {
-      int v_2 = limit - cursor;
-      lab3:
-      {
-        lab4:
-        {
-          int v_3 = limit - cursor;
-          lab5:
+        bra = cursor;
+        golab2:
+        while (true) {
+          int v_2 = cursor;
+          lab3:
           {
-            if (!(eq_s_b("a"))) {
-              break lab5;
-            }
-            break lab4;
-          }
-          cursor = limit - v_3;
-          if (!(eq_s_b("\u0131"))) {
-            break lab3;
-          }
-        }
-        slice_from("\u0131");
-        break lab2;
-      }
-      cursor = limit - v_2;
-      lab6:
-      {
-        lab7:
-        {
-          int v_4 = limit - cursor;
-          lab8:
-          {
-            if (!(eq_s_b("e"))) {
-              break lab8;
-            }
-            break lab7;
-          }
-          cursor = limit - v_4;
-          if (!(eq_s_b("i"))) {
-            break lab6;
-          }
-        }
-        slice_from("i");
-        break lab2;
-      }
-      cursor = limit - v_2;
-      lab9:
-      {
-        lab10:
-        {
-          int v_5 = limit - cursor;
-          lab11:
-          {
-            if (!(eq_s_b("o"))) {
-              break lab11;
-            }
-            break lab10;
-          }
-          cursor = limit - v_5;
-          if (!(eq_s_b("u"))) {
-            break lab9;
-          }
-        }
-        slice_from("u");
-        break lab2;
-      }
-      cursor = limit - v_2;
-      lab12:
-      {
-        int v_6 = limit - cursor;
-        lab13:
-        {
-          if (!(eq_s_b("\u00F6"))) {
-            break lab13;
-          }
-          break lab12;
-        }
-        cursor = limit - v_6;
-        if (!(eq_s_b("\u00FC"))) {
-          return false;
-        }
-      }
-      slice_from("\u00FC");
-    }
-    return true;
-  }
-
-  private boolean r_is_reserved_word() {
-    if (!(eq_s_b("ad"))) {
-      return false;
-    }
-    int v_1 = limit - cursor;
-    lab0:
-    {
-      if (!(eq_s_b("soy"))) {
-        cursor = limit - v_1;
-        break lab0;
-      }
-    }
-    if (cursor > limit_backward) {
-      return false;
-    }
-    return true;
-  }
-
-  private boolean r_remove_proper_noun_suffix() {
-    int v_1 = cursor;
-    lab0:
-    {
-      bra = cursor;
-      golab1:
-      while (true) {
-        int v_2 = cursor;
-        lab2:
-        {
-          {
-            int v_3 = cursor;
-            lab3:
+            lab4:
             {
               if (!(eq_s("'"))) {
-                break lab3;
+                break lab4;
               }
-              break lab2;
+              break lab3;
             }
-            cursor = v_3;
+            cursor = v_2;
+            break golab2;
           }
           cursor = v_2;
-          break golab1;
-        }
-        cursor = v_2;
-        if (cursor >= limit) {
-          break lab0;
-        }
-        cursor++;
-      }
-      ket = cursor;
-      slice_del();
-    }
-    cursor = v_1;
-    int v_4 = cursor;
-    lab4:
-    {
-      {
-        int c = cursor + 2;
-        if (c > limit) {
-          break lab4;
-        }
-        cursor = c;
-      }
-      golab5:
-      while (true) {
-        int v_5 = cursor;
-        lab6:
-        {
-          if (!(eq_s("'"))) {
-            break lab6;
+          if (cursor >= limit) {
+            break lab1;
           }
-          cursor = v_5;
-          break golab5;
+          cursor++;
         }
-        cursor = v_5;
-        if (cursor >= limit) {
-          break lab4;
-        }
-        cursor++;
+        ket = cursor;
+        slice_del();
       }
-      bra = cursor;
-      cursor = limit;
-      ket = cursor;
-      slice_del();
+      cursor = v_1;
+      int v_3 = cursor;
+      lab5:
+      {
+        {
+          int c = cursor + 2;
+          if (c > limit) {
+            break lab5;
+          }
+          cursor = c;
+        }
+        golab6:
+        while (true) {
+          int v_4 = cursor;
+          lab7:
+          {
+            if (!(eq_s("'"))) {
+              break lab7;
+            }
+            cursor = v_4;
+            break golab6;
+          }
+          cursor = v_4;
+          if (cursor >= limit) {
+            break lab5;
+          }
+          cursor++;
+        }
+        bra = cursor;
+        cursor = limit;
+        ket = cursor;
+        slice_del();
+      }
+      cursor = v_3;
     }
-    cursor = v_4;
-    return true;
-  }
-
-  private boolean r_more_than_one_syllable_word() {
-    int v_1 = cursor;
-    for (int v_2 = 2; v_2 > 0; v_2--) {
+    int v_5 = cursor;
+    for (int v_6 = 2; v_6 > 0; v_6--) {
       if (!go_out_grouping(g_vowel, 97, 305)) {
         return false;
       }
       cursor++;
     }
-    cursor = v_1;
-    return true;
-  }
-
-  private boolean r_postlude() {
+    cursor = v_5;
     limit_backward = cursor;
     cursor = limit;
+    int v_7 = limit - cursor;
+    lab8:
     {
-      int v_1 = limit - cursor;
-      lab0:
+      ket = cursor;
+      B_continue_stemming_noun_suffixes = true;
+      lab9:
       {
-        if (!r_is_reserved_word()) {
-          break lab0;
+        int v_8 = limit - cursor;
+        lab10:
+        {
+          lab11:
+          {
+            int v_9 = limit - cursor;
+            lab12:
+            {
+              if (!r_mark_ymUs_()) {
+                break lab12;
+              }
+              break lab11;
+            }
+            cursor = limit - v_9;
+            lab13:
+            {
+              if (!r_mark_yDU()) {
+                break lab13;
+              }
+              break lab11;
+            }
+            cursor = limit - v_9;
+            lab14:
+            {
+              if (!r_mark_ysA()) {
+                break lab14;
+              }
+              break lab11;
+            }
+            cursor = limit - v_9;
+            if (!(eq_s_b("ken"))) {
+              break lab10;
+            }
+            if (!r_mark_suffix_with_optional_y_consonant()) {
+              break lab10;
+            }
+          }
+          break lab9;
         }
-        return false;
+        cursor = limit - v_8;
+        lab15:
+        {
+          if (find_among_b(a_19) == 0) {
+            break lab15;
+          }
+          lab16:
+          {
+            int v_10 = limit - cursor;
+            lab17:
+            {
+              if (!r_mark_sUnUz()) {
+                break lab17;
+              }
+              break lab16;
+            }
+            cursor = limit - v_10;
+            lab18:
+            {
+              if (!r_mark_lAr()) {
+                break lab18;
+              }
+              break lab16;
+            }
+            cursor = limit - v_10;
+            lab19:
+            {
+              if (!r_mark_yUm()) {
+                break lab19;
+              }
+              break lab16;
+            }
+            cursor = limit - v_10;
+            lab20:
+            {
+              if (!r_mark_sUn()) {
+                break lab20;
+              }
+              break lab16;
+            }
+            cursor = limit - v_10;
+            lab21:
+            {
+              if (!r_mark_yUz()) {
+                break lab21;
+              }
+              break lab16;
+            }
+            cursor = limit - v_10;
+          }
+          if (!r_mark_ymUs_()) {
+            break lab15;
+          }
+          break lab9;
+        }
+        cursor = limit - v_8;
+        lab22:
+        {
+          if (!r_mark_lAr()) {
+            break lab22;
+          }
+          bra = cursor;
+          slice_del();
+          int v_11 = limit - cursor;
+          lab23:
+          {
+            ket = cursor;
+            lab24:
+            {
+              int v_12 = limit - cursor;
+              lab25:
+              {
+                if (!r_mark_DUr()) {
+                  break lab25;
+                }
+                break lab24;
+              }
+              cursor = limit - v_12;
+              lab26:
+              {
+                if (!r_mark_yDU()) {
+                  break lab26;
+                }
+                break lab24;
+              }
+              cursor = limit - v_12;
+              lab27:
+              {
+                if (!r_mark_ysA()) {
+                  break lab27;
+                }
+                break lab24;
+              }
+              cursor = limit - v_12;
+              if (!r_mark_ymUs_()) {
+                cursor = limit - v_11;
+                break lab23;
+              }
+            }
+          }
+          B_continue_stemming_noun_suffixes = false;
+          break lab9;
+        }
+        cursor = limit - v_8;
+        lab28:
+        {
+          if (!r_check_vowel_harmony()) {
+            break lab28;
+          }
+          if (find_among_b(a_17) == 0) {
+            break lab28;
+          }
+          lab29:
+          {
+            int v_13 = limit - cursor;
+            lab30:
+            {
+              if (!r_mark_yDU()) {
+                break lab30;
+              }
+              break lab29;
+            }
+            cursor = limit - v_13;
+            if (!r_mark_ysA()) {
+              break lab28;
+            }
+          }
+          break lab9;
+        }
+        cursor = limit - v_8;
+        lab31:
+        {
+          lab32:
+          {
+            int v_14 = limit - cursor;
+            lab33:
+            {
+              if (!r_mark_sUnUz()) {
+                break lab33;
+              }
+              break lab32;
+            }
+            cursor = limit - v_14;
+            lab34:
+            {
+              if (!r_mark_yUz()) {
+                break lab34;
+              }
+              break lab32;
+            }
+            cursor = limit - v_14;
+            lab35:
+            {
+              if (!r_mark_sUn()) {
+                break lab35;
+              }
+              break lab32;
+            }
+            cursor = limit - v_14;
+            if (!r_mark_yUm()) {
+              break lab31;
+            }
+          }
+          bra = cursor;
+          slice_del();
+          int v_15 = limit - cursor;
+          lab36:
+          {
+            ket = cursor;
+            if (!r_mark_ymUs_()) {
+              cursor = limit - v_15;
+              break lab36;
+            }
+          }
+          break lab9;
+        }
+        cursor = limit - v_8;
+        if (!r_mark_DUr()) {
+          break lab8;
+        }
+        bra = cursor;
+        slice_del();
+        int v_16 = limit - cursor;
+        lab37:
+        {
+          ket = cursor;
+          lab38:
+          {
+            int v_17 = limit - cursor;
+            lab39:
+            {
+              if (!r_mark_sUnUz()) {
+                break lab39;
+              }
+              break lab38;
+            }
+            cursor = limit - v_17;
+            lab40:
+            {
+              if (!r_mark_lAr()) {
+                break lab40;
+              }
+              break lab38;
+            }
+            cursor = limit - v_17;
+            lab41:
+            {
+              if (!r_mark_yUm()) {
+                break lab41;
+              }
+              break lab38;
+            }
+            cursor = limit - v_17;
+            lab42:
+            {
+              if (!r_mark_sUn()) {
+                break lab42;
+              }
+              break lab38;
+            }
+            cursor = limit - v_17;
+            lab43:
+            {
+              if (!r_mark_yUz()) {
+                break lab43;
+              }
+              break lab38;
+            }
+            cursor = limit - v_17;
+          }
+          if (!r_mark_ymUs_()) {
+            cursor = limit - v_16;
+            break lab37;
+          }
+        }
       }
-      cursor = limit - v_1;
+      bra = cursor;
+      slice_del();
     }
-    int v_2 = limit - cursor;
-    r_append_U_to_stems_ending_with_d_or_g();
-    cursor = limit - v_2;
-    int v_3 = limit - cursor;
-    r_post_process_last_consonants();
-    cursor = limit - v_3;
-    cursor = limit_backward;
-    return true;
-  }
-
-  @Override
-  public boolean stem() {
-    r_remove_proper_noun_suffix();
-    if (!r_more_than_one_syllable_word()) {
-      return false;
-    }
-    limit_backward = cursor;
-    cursor = limit;
-    int v_1 = limit - cursor;
-    r_stem_nominal_verb_suffixes();
-    cursor = limit - v_1;
+    cursor = limit - v_7;
     if (!B_continue_stemming_noun_suffixes) {
       return false;
     }
-    int v_2 = limit - cursor;
-    r_stem_noun_suffixes();
-    cursor = limit - v_2;
+    int v_18 = limit - cursor;
+    lab44:
+    {
+      lab45:
+      {
+        int v_19 = limit - cursor;
+        lab46:
+        {
+          ket = cursor;
+          if (!r_mark_lAr()) {
+            break lab46;
+          }
+          bra = cursor;
+          slice_del();
+          int v_20 = limit - cursor;
+          lab47:
+          {
+            if (!r_stem_suffix_chain_before_ki()) {
+              cursor = limit - v_20;
+              break lab47;
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab48:
+        {
+          ket = cursor;
+          if (!r_check_vowel_harmony()) {
+            break lab48;
+          }
+          if (find_among_b(a_11) == 0) {
+            break lab48;
+          }
+          if (!r_mark_suffix_with_optional_n_consonant()) {
+            break lab48;
+          }
+          bra = cursor;
+          slice_del();
+          int v_21 = limit - cursor;
+          lab49:
+          {
+            lab50:
+            {
+              int v_22 = limit - cursor;
+              lab51:
+              {
+                ket = cursor;
+                if (!r_mark_lArI()) {
+                  break lab51;
+                }
+                bra = cursor;
+                slice_del();
+                break lab50;
+              }
+              cursor = limit - v_22;
+              lab52:
+              {
+                ket = cursor;
+                lab53:
+                {
+                  int v_23 = limit - cursor;
+                  lab54:
+                  {
+                    if (!r_mark_possessives()) {
+                      break lab54;
+                    }
+                    break lab53;
+                  }
+                  cursor = limit - v_23;
+                  if (!r_mark_sU()) {
+                    break lab52;
+                  }
+                }
+                bra = cursor;
+                slice_del();
+                int v_24 = limit - cursor;
+                lab55:
+                {
+                  ket = cursor;
+                  if (!r_mark_lAr()) {
+                    cursor = limit - v_24;
+                    break lab55;
+                  }
+                  bra = cursor;
+                  slice_del();
+                  if (!r_stem_suffix_chain_before_ki()) {
+                    cursor = limit - v_24;
+                    break lab55;
+                  }
+                }
+                break lab50;
+              }
+              cursor = limit - v_22;
+              ket = cursor;
+              if (!r_mark_lAr()) {
+                cursor = limit - v_21;
+                break lab49;
+              }
+              bra = cursor;
+              slice_del();
+              if (!r_stem_suffix_chain_before_ki()) {
+                cursor = limit - v_21;
+                break lab49;
+              }
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab56:
+        {
+          ket = cursor;
+          lab57:
+          {
+            int v_25 = limit - cursor;
+            lab58:
+            {
+              if (!r_mark_ndA()) {
+                break lab58;
+              }
+              break lab57;
+            }
+            cursor = limit - v_25;
+            if (!r_check_vowel_harmony()) {
+              break lab56;
+            }
+            if (find_among_b(a_5) == 0) {
+              break lab56;
+            }
+          }
+          lab59:
+          {
+            int v_26 = limit - cursor;
+            lab60:
+            {
+              if (!r_mark_lArI()) {
+                break lab60;
+              }
+              bra = cursor;
+              slice_del();
+              break lab59;
+            }
+            cursor = limit - v_26;
+            lab61:
+            {
+              if (!r_mark_sU()) {
+                break lab61;
+              }
+              bra = cursor;
+              slice_del();
+              int v_27 = limit - cursor;
+              lab62:
+              {
+                ket = cursor;
+                if (!r_mark_lAr()) {
+                  cursor = limit - v_27;
+                  break lab62;
+                }
+                bra = cursor;
+                slice_del();
+                if (!r_stem_suffix_chain_before_ki()) {
+                  cursor = limit - v_27;
+                  break lab62;
+                }
+              }
+              break lab59;
+            }
+            cursor = limit - v_26;
+            if (!r_stem_suffix_chain_before_ki()) {
+              break lab56;
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab63:
+        {
+          ket = cursor;
+          lab64:
+          {
+            int v_28 = limit - cursor;
+            lab65:
+            {
+              if (!r_check_vowel_harmony()) {
+                break lab65;
+              }
+              if (find_among_b(a_9) == 0) {
+                break lab65;
+              }
+              break lab64;
+            }
+            cursor = limit - v_28;
+            if (!r_check_vowel_harmony()) {
+              break lab63;
+            }
+            if (find_among_b(a_2) == 0) {
+              break lab63;
+            }
+          }
+          lab66:
+          {
+            int v_29 = limit - cursor;
+            lab67:
+            {
+              if (!r_mark_sU()) {
+                break lab67;
+              }
+              bra = cursor;
+              slice_del();
+              int v_30 = limit - cursor;
+              lab68:
+              {
+                ket = cursor;
+                if (!r_mark_lAr()) {
+                  cursor = limit - v_30;
+                  break lab68;
+                }
+                bra = cursor;
+                slice_del();
+                if (!r_stem_suffix_chain_before_ki()) {
+                  cursor = limit - v_30;
+                  break lab68;
+                }
+              }
+              break lab66;
+            }
+            cursor = limit - v_29;
+            if (!r_mark_lArI()) {
+              break lab63;
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab69:
+        {
+          ket = cursor;
+          if (!r_check_vowel_harmony()) {
+            break lab69;
+          }
+          if (find_among_b(a_8) == 0) {
+            break lab69;
+          }
+          bra = cursor;
+          slice_del();
+          int v_31 = limit - cursor;
+          lab70:
+          {
+            ket = cursor;
+            lab71:
+            {
+              int v_32 = limit - cursor;
+              lab72:
+              {
+                if (!r_mark_possessives()) {
+                  break lab72;
+                }
+                bra = cursor;
+                slice_del();
+                int v_33 = limit - cursor;
+                lab73:
+                {
+                  ket = cursor;
+                  if (!r_mark_lAr()) {
+                    cursor = limit - v_33;
+                    break lab73;
+                  }
+                  bra = cursor;
+                  slice_del();
+                  if (!r_stem_suffix_chain_before_ki()) {
+                    cursor = limit - v_33;
+                    break lab73;
+                  }
+                }
+                break lab71;
+              }
+              cursor = limit - v_32;
+              lab74:
+              {
+                if (!r_mark_lAr()) {
+                  break lab74;
+                }
+                bra = cursor;
+                slice_del();
+                int v_34 = limit - cursor;
+                lab75:
+                {
+                  if (!r_stem_suffix_chain_before_ki()) {
+                    cursor = limit - v_34;
+                    break lab75;
+                  }
+                }
+                break lab71;
+              }
+              cursor = limit - v_32;
+              if (!r_stem_suffix_chain_before_ki()) {
+                cursor = limit - v_31;
+                break lab70;
+              }
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab76:
+        {
+          ket = cursor;
+          lab77:
+          {
+            int v_35 = limit - cursor;
+            lab78:
+            {
+              if (!r_mark_nUn()) {
+                break lab78;
+              }
+              break lab77;
+            }
+            cursor = limit - v_35;
+            if (!r_check_vowel_harmony()) {
+              break lab76;
+            }
+            if (find_among_b(a_10) == 0) {
+              break lab76;
+            }
+            if (!r_mark_suffix_with_optional_y_consonant()) {
+              break lab76;
+            }
+          }
+          bra = cursor;
+          slice_del();
+          int v_36 = limit - cursor;
+          lab79:
+          {
+            lab80:
+            {
+              int v_37 = limit - cursor;
+              lab81:
+              {
+                ket = cursor;
+                if (!r_mark_lAr()) {
+                  break lab81;
+                }
+                bra = cursor;
+                slice_del();
+                if (!r_stem_suffix_chain_before_ki()) {
+                  break lab81;
+                }
+                break lab80;
+              }
+              cursor = limit - v_37;
+              lab82:
+              {
+                ket = cursor;
+                lab83:
+                {
+                  int v_38 = limit - cursor;
+                  lab84:
+                  {
+                    if (!r_mark_possessives()) {
+                      break lab84;
+                    }
+                    break lab83;
+                  }
+                  cursor = limit - v_38;
+                  if (!r_mark_sU()) {
+                    break lab82;
+                  }
+                }
+                bra = cursor;
+                slice_del();
+                int v_39 = limit - cursor;
+                lab85:
+                {
+                  ket = cursor;
+                  if (!r_mark_lAr()) {
+                    cursor = limit - v_39;
+                    break lab85;
+                  }
+                  bra = cursor;
+                  slice_del();
+                  if (!r_stem_suffix_chain_before_ki()) {
+                    cursor = limit - v_39;
+                    break lab85;
+                  }
+                }
+                break lab80;
+              }
+              cursor = limit - v_37;
+              if (!r_stem_suffix_chain_before_ki()) {
+                cursor = limit - v_36;
+                break lab79;
+              }
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab86:
+        {
+          ket = cursor;
+          if (!r_mark_lArI()) {
+            break lab86;
+          }
+          bra = cursor;
+          slice_del();
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab87:
+        {
+          if (!r_stem_suffix_chain_before_ki()) {
+            break lab87;
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        lab88:
+        {
+          ket = cursor;
+          lab89:
+          {
+            int v_40 = limit - cursor;
+            lab90:
+            {
+              if (!r_mark_DA()) {
+                break lab90;
+              }
+              break lab89;
+            }
+            cursor = limit - v_40;
+            lab91:
+            {
+              if (!r_check_vowel_harmony()) {
+                break lab91;
+              }
+              if (!(in_grouping_b(g_U, 105, 305))) {
+                break lab91;
+              }
+              if (!r_mark_suffix_with_optional_y_consonant()) {
+                break lab91;
+              }
+              break lab89;
+            }
+            cursor = limit - v_40;
+            if (!r_check_vowel_harmony()) {
+              break lab88;
+            }
+            if (find_among_b(a_4) == 0) {
+              break lab88;
+            }
+            if (!r_mark_suffix_with_optional_y_consonant()) {
+              break lab88;
+            }
+          }
+          bra = cursor;
+          slice_del();
+          int v_41 = limit - cursor;
+          lab92:
+          {
+            ket = cursor;
+            lab93:
+            {
+              int v_42 = limit - cursor;
+              lab94:
+              {
+                if (!r_mark_possessives()) {
+                  break lab94;
+                }
+                bra = cursor;
+                slice_del();
+                int v_43 = limit - cursor;
+                lab95:
+                {
+                  ket = cursor;
+                  if (!r_mark_lAr()) {
+                    cursor = limit - v_43;
+                    break lab95;
+                  }
+                }
+                break lab93;
+              }
+              cursor = limit - v_42;
+              if (!r_mark_lAr()) {
+                cursor = limit - v_41;
+                break lab92;
+              }
+            }
+            bra = cursor;
+            slice_del();
+            ket = cursor;
+            if (!r_stem_suffix_chain_before_ki()) {
+              cursor = limit - v_41;
+              break lab92;
+            }
+          }
+          break lab45;
+        }
+        cursor = limit - v_19;
+        ket = cursor;
+        lab96:
+        {
+          int v_44 = limit - cursor;
+          lab97:
+          {
+            if (!r_mark_possessives()) {
+              break lab97;
+            }
+            break lab96;
+          }
+          cursor = limit - v_44;
+          if (!r_mark_sU()) {
+            break lab44;
+          }
+        }
+        bra = cursor;
+        slice_del();
+        int v_45 = limit - cursor;
+        lab98:
+        {
+          ket = cursor;
+          if (!r_mark_lAr()) {
+            cursor = limit - v_45;
+            break lab98;
+          }
+          bra = cursor;
+          slice_del();
+          if (!r_stem_suffix_chain_before_ki()) {
+            cursor = limit - v_45;
+            break lab98;
+          }
+        }
+      }
+    }
+    cursor = limit - v_18;
     cursor = limit_backward;
-    return r_postlude();
+    limit_backward = cursor;
+    cursor = limit;
+    {
+      int v_46 = limit - cursor;
+      lab99:
+      {
+        if (!(eq_s_b("ad"))) {
+          break lab99;
+        }
+        int v_47 = limit - cursor;
+        lab100:
+        {
+          if (!(eq_s_b("soy"))) {
+            cursor = limit - v_47;
+            break lab100;
+          }
+        }
+        if (cursor > limit_backward) {
+          break lab99;
+        }
+        return false;
+      }
+      cursor = limit - v_46;
+    }
+    int v_48 = limit - cursor;
+    lab101:
+    {
+      ket = cursor;
+      bra = cursor;
+      lab102:
+      {
+        lab103:
+        {
+          if (!(eq_s_b("d"))) {
+            break lab103;
+          }
+          break lab102;
+        }
+        if (!(eq_s_b("g"))) {
+          break lab101;
+        }
+      }
+      if (!go_out_grouping_b(g_vowel, 97, 305)) {
+        break lab101;
+      }
+      lab104:
+      {
+        int v_49 = limit - cursor;
+        lab105:
+        {
+          lab106:
+          {
+            lab107:
+            {
+              if (!(eq_s_b("a"))) {
+                break lab107;
+              }
+              break lab106;
+            }
+            if (!(eq_s_b("\u0131"))) {
+              break lab105;
+            }
+          }
+          slice_from("\u0131");
+          break lab104;
+        }
+        cursor = limit - v_49;
+        lab108:
+        {
+          lab109:
+          {
+            lab110:
+            {
+              if (!(eq_s_b("e"))) {
+                break lab110;
+              }
+              break lab109;
+            }
+            if (!(eq_s_b("i"))) {
+              break lab108;
+            }
+          }
+          slice_from("i");
+          break lab104;
+        }
+        cursor = limit - v_49;
+        lab111:
+        {
+          lab112:
+          {
+            lab113:
+            {
+              if (!(eq_s_b("o"))) {
+                break lab113;
+              }
+              break lab112;
+            }
+            if (!(eq_s_b("u"))) {
+              break lab111;
+            }
+          }
+          slice_from("u");
+          break lab104;
+        }
+        cursor = limit - v_49;
+        lab114:
+        {
+          lab115:
+          {
+            if (!(eq_s_b("\u00F6"))) {
+              break lab115;
+            }
+            break lab114;
+          }
+          if (!(eq_s_b("\u00FC"))) {
+            break lab101;
+          }
+        }
+        slice_from("\u00FC");
+      }
+    }
+    cursor = limit - v_48;
+    int v_50 = limit - cursor;
+    lab116:
+    {
+      ket = cursor;
+      among_var = find_among_b(a_23);
+      if (among_var == 0) {
+        break lab116;
+      }
+      bra = cursor;
+      switch (among_var) {
+        case 1:
+          slice_from("p");
+          break;
+        case 2:
+          slice_from("\u00E7");
+          break;
+        case 3:
+          slice_from("t");
+          break;
+        case 4:
+          slice_from("k");
+          break;
+      }
+    }
+    cursor = limit - v_50;
+    cursor = limit_backward;
+    return true;
   }
 
   @Override
