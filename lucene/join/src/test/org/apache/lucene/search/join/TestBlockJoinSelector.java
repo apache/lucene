@@ -173,10 +173,11 @@ public class TestBlockJoinSelector extends LuceneTestCase {
             parents,
             toIter(children),
             false);
+    // docs in a block that do not match the child filter are not children with missing values
     assertEquals(5, nextDoc(withMissingValues, 5));
-    assertEquals(-1, withMissingValues.ordValue());
+    assertEquals(3, withMissingValues.ordValue());
     assertEquals(15, nextDoc(withMissingValues, 15));
-    assertEquals(-1, withMissingValues.ordValue());
+    assertEquals(10, withMissingValues.ordValue());
     assertEquals(18, nextDoc(withMissingValues, 18));
     assertEquals(9, withMissingValues.ordValue());
     assertNoMoreDoc(withMissingValues, 20);
@@ -219,9 +220,9 @@ public class TestBlockJoinSelector extends LuceneTestCase {
             toIter(children),
             true);
     assertEquals(5, nextDoc(withMissingValues, 5));
-    assertEquals(Integer.MAX_VALUE, withMissingValues.ordValue());
+    assertEquals(7, withMissingValues.ordValue());
     assertEquals(15, nextDoc(withMissingValues, 15));
-    assertEquals(Integer.MAX_VALUE, withMissingValues.ordValue());
+    assertEquals(10, withMissingValues.ordValue());
     assertEquals(18, nextDoc(withMissingValues, 18));
     assertEquals(10, withMissingValues.ordValue());
     assertNoMoreDoc(withMissingValues, 20);
@@ -259,12 +260,9 @@ public class TestBlockJoinSelector extends LuceneTestCase {
             parents,
             toIter(children),
             false);
-    assertEquals(3, naturalOrder.nextDoc());
-    assertEquals(-1, naturalOrder.ordValue());
+    // parents whose selected value is a missing child value have no value
     assertEquals(5, naturalOrder.nextDoc());
     assertEquals(7, naturalOrder.ordValue());
-    assertEquals(10, naturalOrder.nextDoc());
-    assertEquals(-1, naturalOrder.ordValue());
     assertEquals(NO_MORE_DOCS, naturalOrder.nextDoc());
 
     final SortedDocValues reverseOrder =
@@ -274,13 +272,22 @@ public class TestBlockJoinSelector extends LuceneTestCase {
             parents,
             toIter(children),
             true);
-    assertEquals(3, reverseOrder.nextDoc());
-    assertEquals(Integer.MAX_VALUE, reverseOrder.ordValue());
     assertEquals(5, reverseOrder.nextDoc());
     assertEquals(7, reverseOrder.ordValue());
-    assertEquals(10, reverseOrder.nextDoc());
-    assertEquals(Integer.MAX_VALUE, reverseOrder.ordValue());
     assertEquals(NO_MORE_DOCS, reverseOrder.nextDoc());
+
+    final SortedDocValues missingNotSelected =
+        BlockJoinSelector.wrap(
+            DocValues.singleton(new CannedSortedDocValues(ords)),
+            BlockJoinSelector.Type.MIN,
+            parents,
+            toIter(children),
+            true);
+    assertFalse(missingNotSelected.advanceExact(0));
+    assertTrue(missingNotSelected.advanceExact(3));
+    assertEquals(5, missingNotSelected.ordValue());
+    assertTrue(missingNotSelected.advanceExact(10));
+    assertEquals(10, missingNotSelected.ordValue());
   }
 
   private static class CannedSortedDocValues extends SortedDocValues {

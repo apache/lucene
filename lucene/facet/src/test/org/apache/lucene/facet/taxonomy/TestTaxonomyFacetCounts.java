@@ -922,8 +922,8 @@ public class TestTaxonomyFacetCounts extends FacetTestCase {
     Directory indexDir = newDirectory();
     Directory taxoDir = newDirectory();
 
-    IndexWriterConfig iwc = newIndexWriterConfig(new MockAnalyzer(random()));
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE); // prevent merges
+    IndexWriterConfig iwc =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE); // prevent merges
     IndexWriter indexWriter = new IndexWriter(indexDir, iwc);
 
     TaxonomyWriter taxoWriter = new DirectoryTaxonomyWriter(taxoDir);
@@ -1089,23 +1089,22 @@ public class TestTaxonomyFacetCounts extends FacetTestCase {
       Collections.sort(facetLabels);
     }
 
-    allFacetLabels.sort(
-        (o1, o2) -> {
-          int diff = o1.size() - o2.size();
-          if (diff != 0) {
-            return diff;
-          }
+    allFacetLabels.sort((o1, o2) -> {
+      int diff = o1.size() - o2.size();
+      if (diff != 0) {
+        return diff;
+      }
 
-          // the lists are equal in size and sorted
-          for (int i = 0; i < o1.size(); i++) {
-            int comp = o1.get(i).compareTo(o2.get(i));
-            if (comp != 0) {
-              return comp;
-            }
-          }
-          // all elements are equal
-          return 0;
-        });
+      // the lists are equal in size and sorted
+      for (int i = 0; i < o1.size(); i++) {
+        int comp = o1.get(i).compareTo(o2.get(i));
+        if (comp != 0) {
+          return comp;
+        }
+      }
+      // all elements are equal
+      return 0;
+    });
 
     return allFacetLabels;
   }

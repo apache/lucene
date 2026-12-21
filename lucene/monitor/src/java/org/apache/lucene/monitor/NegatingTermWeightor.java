@@ -14,33 +14,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.apache.lucene.util;
 
-import java.util.Comparator;
+package org.apache.lucene.monitor;
 
-/**
- * An {@link InPlaceMergeSorter} for object arrays.
- *
- * @lucene.internal
- */
-final class ArrayInPlaceMergeSorter<T> extends InPlaceMergeSorter {
+import java.util.function.DoubleUnaryOperator;
+import org.apache.lucene.index.Term;
 
-  private final T[] arr;
-  private final Comparator<? super T> comparator;
+/** A TermWeightor with its own weighting of the absence of terms */
+record NegatingTermWeightor(TermWeightor weightor, DoubleUnaryOperator negation)
+    implements TermWeightor {
 
-  /** Create a new {@link ArrayInPlaceMergeSorter}. */
-  public ArrayInPlaceMergeSorter(T[] arr, Comparator<? super T> comparator) {
-    this.arr = arr;
-    this.comparator = comparator;
+  @Override
+  public double applyAsDouble(Term term) {
+    return weightor.applyAsDouble(term);
   }
 
   @Override
-  protected int compare(int i, int j) {
-    return comparator.compare(arr[i], arr[j]);
-  }
-
-  @Override
-  protected void swap(int i, int j) {
-    ArrayUtil.swap(arr, i, j);
+  public double negate(double weight) {
+    return negation.applyAsDouble(weight);
   }
 }

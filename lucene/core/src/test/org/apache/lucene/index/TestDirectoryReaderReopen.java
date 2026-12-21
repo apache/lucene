@@ -1091,8 +1091,7 @@ public class TestDirectoryReaderReopen extends LuceneTestCase {
 
   public void testReuseUnchangedLeafReaderOnDVUpdate() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig indexWriterConfig = newIndexWriterConfig();
-    indexWriterConfig.setMergePolicy(NoMergePolicy.INSTANCE);
+    IndexWriterConfig indexWriterConfig = newIndexWriterConfig(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir, indexWriterConfig);
 
     Document doc = new Document();
@@ -1964,8 +1963,7 @@ public class TestDirectoryReaderReopen extends LuceneTestCase {
     final ExecutorService executorService =
         Executors.newFixedThreadPool(4, new NamedThreadFactory("TestDirectoryReaderReopen"));
     try {
-      IndexWriterConfig indexWriterConfig = newIndexWriterConfig();
-      indexWriterConfig.setMergePolicy(NoMergePolicy.INSTANCE);
+      IndexWriterConfig indexWriterConfig = newIndexWriterConfig(NoMergePolicy.INSTANCE);
       IndexWriter writer = new IndexWriter(dir, indexWriterConfig);
 
       Document doc = new Document();

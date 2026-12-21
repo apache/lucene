@@ -301,6 +301,18 @@ public class TestDictionary extends LuceneTestCase {
     assertEquals("ghghghde", sb.toString());
   }
 
+  public void testIconvKeyStartingWithCommonLetterDoesNotFlagCleanWords() throws Exception {
+    Dictionary dictionary =
+        new Dictionary(
+            new ByteBuffersDirectory(),
+            "",
+            new ByteArrayInputStream("SET UTF-8\nICONV 1\nICONV а́ а\n".getBytes(UTF_8)),
+            new ByteArrayInputStream("1\nмама".getBytes(UTF_8)));
+    assertFalse(dictionary.needsInputCleaning("мама"));
+    assertTrue(dictionary.needsInputCleaning("ма́ма"));
+    assertEquals("мама", dictionary.cleanInput("ма́ма", new StringBuilder()).toString());
+  }
+
   public void testSetWithCrazyWhitespaceAndBOMs() throws Exception {
     assertEquals("UTF-8", getDictionaryEncoding("SET\tUTF-8\n"));
     assertEquals("UTF-8", getDictionaryEncoding("SET\t UTF-8\n"));

@@ -1,3 +1,5 @@
+# English stopwords for mixed CJK and English text.
+# English tokens remain whole when CJK tokens are combined into bigrams.
 a
 and
 are

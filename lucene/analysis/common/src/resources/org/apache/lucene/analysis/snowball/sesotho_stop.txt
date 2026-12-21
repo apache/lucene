@@ -1,0 +1,62 @@
+| From https://snowballstem.org/algorithms/sesotho/stop.txt
+| This file is distributed under the BSD License.
+| See https://snowballstem.org/license.html
+| Also see https://opensource.org/licenses/bsd-license.html
+|  - Encoding was converted to UTF-8.
+|  - This notice was added.
+|
+| NOTE: To use this file with StopFilterFactory, you must specify format="snowball"
+le
+ka
+ho
+ba
+ke
+sa
+a
+e
+o
+ha
+ya
+wa
+na
+se
+mo
+re
+la
+li
+bo
+me
+ma
+be
+ne
+ke
+ea
+oa
+tsa
+ena
+eona
+bona
+rona
+lona
+yona
+teng
+hape
+empa
+kapa
+esita
+feela
+jwale
+kahoo
+hobane
+haeba
+hore
+mme
+ntle
+kamora
+pele
+hona
+tseo
+seo
+eo
+yeo
+bao

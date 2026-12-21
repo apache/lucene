@@ -44,7 +44,7 @@ public final class ByteBuffersDataOutput extends DataOutput implements Accountab
 
   /** A singleton instance of "no-reuse" buffer strategy. */
   public static final Consumer<ByteBuffer> NO_REUSE =
-      (_) -> {
+      _ -> {
         throw new RuntimeException("reset() is not allowed on this buffer.");
       };
 
@@ -311,23 +311,22 @@ public final class ByteBuffersDataOutput extends DataOutput implements Accountab
   @Override
   public void copyBytes(DataInput input, long numBytes) throws IOException {
     assert numBytes >= 0 : "numBytes=" + numBytes;
-    int length = (int) numBytes;
-    while (length > 0) {
+    while (numBytes > 0) {
       if (!currentBlock.hasRemaining()) {
         appendBlock();
       }
       if (!currentBlock.hasArray()) {
         break;
       }
-      int chunk = Math.min(currentBlock.remaining(), length);
+      int chunk = (int) Math.min(currentBlock.remaining(), numBytes);
       final int pos = currentBlock.position();
       input.readBytes(currentBlock.array(), Math.addExact(currentBlock.arrayOffset(), pos), chunk);
-      length -= chunk;
+      numBytes -= chunk;
       currentBlock.position(pos + chunk);
     }
     // if current block is Direct, we fall back to super.copyBytes for remaining bytes
-    if (length > 0) {
-      super.copyBytes(input, length);
+    if (numBytes > 0) {
+      super.copyBytes(input, numBytes);
     }
   }
 

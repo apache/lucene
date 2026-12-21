@@ -89,7 +89,10 @@ public abstract class LuceneBuildGlobalsExtension {
   /** Return the root randomization seed as a {@code long} value. */
   public abstract Property<Long> getRootSeedAsLong();
 
-  /** Minimum Java version required for this version of Lucene. */
+  /**
+   * Minimum Java version required for this version of Lucene. This is the compilation JVM's version
+   * if preview features are enabled via the {@code javac.args} build option.
+   */
   public abstract Property<JavaVersion> getMinJavaVersion();
 
   /** If set, returns certain flags helpful for configuring the build for the intellij idea IDE. */
@@ -136,17 +139,16 @@ public abstract class LuceneBuildGlobalsExtension {
           }) {
         result =
             getExecOps()
-                .exec(
-                    spec -> {
-                      configureAction.execute(spec);
+                .exec(spec -> {
+                  configureAction.execute(spec);
 
-                      spec.setStandardInput(InputStream.nullInputStream());
-                      spec.setStandardOutput(os);
-                      spec.setErrorOutput(os);
-                      spec.setIgnoreExitValue(true);
+                  spec.setStandardInput(InputStream.nullInputStream());
+                  spec.setStandardOutput(os);
+                  spec.setErrorOutput(os);
+                  spec.setIgnoreExitValue(true);
 
-                      executable.set(spec.getExecutable());
-                    });
+                  executable.set(spec.getExecutable());
+                });
       }
       QuietExec.processResult(result, outputFile, executable.get(), owner.getLogger());
     } catch (IOException e) {
