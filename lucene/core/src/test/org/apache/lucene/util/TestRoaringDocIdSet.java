@@ -64,7 +64,7 @@ public class TestRoaringDocIdSet extends BaseDocIdSetTestCase<RoaringDocIdSet> {
     @Override
     public int count(int upTo) throws IOException {
       int[] count = new int[1];
-      forEach(upTo, doc -> count[0]++);
+      forEach(upTo, _ -> count[0]++);
       return count[0];
     }
 
