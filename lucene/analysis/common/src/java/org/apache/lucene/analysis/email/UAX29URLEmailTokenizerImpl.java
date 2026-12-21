@@ -54,7 +54,7 @@ public final class UAX29URLEmailTokenizerImpl {
   /** Initial size of the lookahead buffer. */
   private int ZZ_BUFFERSIZE = 255;
 
-  // Lexical states.
+  /** Lexical states. */
   public static final int YYINITIAL = 0;
   public static final int AVOID_BAD_URL = 2;
 

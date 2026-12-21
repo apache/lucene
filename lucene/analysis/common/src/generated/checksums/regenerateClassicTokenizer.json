@@ -1,5 +1,5 @@
 {
-    "gradle/regenerate/jflex/skeleton.default.txt": "50bf84825c6519237db2a40095f0c21b8a02bae3",
-    "lucene/analysis/common/src/java/org/apache/lucene/analysis/classic/ClassicTokenizerImpl.java": "db141e85c81a43d11511e899d4ce8fd08346d0f7",
+    "gradle/regenerate/jflex/skeleton.default.txt": "dc9dbd5ca82ecf4bf1c435344c54e59146e41a90",
+    "lucene/analysis/common/src/java/org/apache/lucene/analysis/classic/ClassicTokenizerImpl.java": "591d3045cac22ceabed0cc358b5604d758e742c4",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/classic/ClassicTokenizerImpl.jflex": "db33fb08d340110cfa1d71299898b8082a0091d8"
 }

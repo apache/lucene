@@ -44,7 +44,7 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
   /** Initial size of the lookahead buffer. */
   private static final int ZZ_BUFFERSIZE = 4096;
 
-  // Lexical states.
+  /** Lexical states. */
   private static final int YYINITIAL = 0;
   private static final int AMPERSAND = 2;
   private static final int NUMERIC_CHARACTER = 4;

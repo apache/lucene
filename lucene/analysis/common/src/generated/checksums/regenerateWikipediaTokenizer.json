@@ -1,5 +1,5 @@
 {
-    "gradle/regenerate/jflex/skeleton.default.txt": "50bf84825c6519237db2a40095f0c21b8a02bae3",
-    "lucene/analysis/common/src/java/org/apache/lucene/analysis/wikipedia/WikipediaTokenizerImpl.java": "51c4e8fae4a83dd0c860bf2df76734970451c622",
+    "gradle/regenerate/jflex/skeleton.default.txt": "dc9dbd5ca82ecf4bf1c435344c54e59146e41a90",
+    "lucene/analysis/common/src/java/org/apache/lucene/analysis/wikipedia/WikipediaTokenizerImpl.java": "21d9a811f669a527fcc63dfff43204846fa6a03c",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/wikipedia/WikipediaTokenizerImpl.jflex": "0b8c7774b98e8237702013e82c352d4711509bd0"
 }

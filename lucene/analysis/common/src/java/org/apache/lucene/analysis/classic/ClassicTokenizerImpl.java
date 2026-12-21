@@ -33,7 +33,7 @@ class ClassicTokenizerImpl {
   /** Initial size of the lookahead buffer. */
   private static final int ZZ_BUFFERSIZE = 4096;
 
-  // Lexical states.
+  /** Lexical states. */
   public static final int YYINITIAL = 0;
 
   /**

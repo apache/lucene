@@ -1,6 +1,6 @@
 {
-    "gradle/regenerate/jflex/skeleton.disable.buffer.expansion.txt": "c1c66b67b3257245b03bb1110f823bf9b96fc40e",
+    "gradle/regenerate/jflex/skeleton.disable.buffer.expansion.txt": "9f98c89cc61941db1c4026f0c27513504a1108b5",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/email/ASCIITLD.jflex": "0fb14889412bdcbba0faba007391074f808b170b",
-    "lucene/analysis/common/src/java/org/apache/lucene/analysis/email/UAX29URLEmailTokenizerImpl.java": "af3d4e38c575dec125e45056316b4f54c0c16b7f",
+    "lucene/analysis/common/src/java/org/apache/lucene/analysis/email/UAX29URLEmailTokenizerImpl.java": "a02ddaad1ca6fb0aa31f014708eecdea8aa09372",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/email/UAX29URLEmailTokenizerImpl.jflex": "a15828655aac5db248eb50a4144ade0c0736c39e"
 }

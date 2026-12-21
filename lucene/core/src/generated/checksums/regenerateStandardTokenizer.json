@@ -1,5 +1,5 @@
 {
-    "gradle/regenerate/jflex/skeleton.disable.buffer.expansion.txt": "c1c66b67b3257245b03bb1110f823bf9b96fc40e",
-    "lucene/core/src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.java": "bcee48d168716c1a34cddf237a6b65e3b869fa84",
+    "gradle/regenerate/jflex/skeleton.disable.buffer.expansion.txt": "9f98c89cc61941db1c4026f0c27513504a1108b5",
+    "lucene/core/src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.java": "457174ccb4b21a57d0eaf94e97187ff70e3bbf68",
     "lucene/core/src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.jflex": "6dd5ea9741b13281378be5680fdcc2bc2aef3aec"
 }

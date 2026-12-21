@@ -5,7 +5,7 @@
   /** Initial size of the lookahead buffer. */
 --- private static final int ZZ_BUFFERSIZE = ...;
 
-  // Lexical states.
+  /** Lexical states. */
 ---  lexical states, charmap
 
   /** Error code for "Unknown internal scanner error". */

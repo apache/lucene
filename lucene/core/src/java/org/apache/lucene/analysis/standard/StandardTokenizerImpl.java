@@ -50,7 +50,7 @@ public final class StandardTokenizerImpl {
   /** Initial size of the lookahead buffer. */
   private int ZZ_BUFFERSIZE = 255;
 
-  // Lexical states.
+  /** Lexical states. */
   public static final int YYINITIAL = 0;
 
   /**

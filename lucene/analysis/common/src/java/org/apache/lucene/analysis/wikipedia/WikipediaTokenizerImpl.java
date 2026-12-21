@@ -33,8 +33,9 @@ class WikipediaTokenizerImpl {
   /** Initial size of the lookahead buffer. */
   private static final int ZZ_BUFFERSIZE = 4096;
 
-  // Lexical states.
+  /** Lexical states. */
   public static final int YYINITIAL = 0;
+
   public static final int CATEGORY_STATE = 2;
   public static final int INTERNAL_LINK_STATE = 4;
   public static final int EXTERNAL_LINK_STATE = 6;
