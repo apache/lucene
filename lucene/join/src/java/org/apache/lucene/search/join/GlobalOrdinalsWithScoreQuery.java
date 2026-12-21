@@ -40,7 +40,7 @@ final class GlobalOrdinalsWithScoreQuery extends Query implements Accountable {
   private static final long BASE_RAM_BYTES =
       RamUsageEstimator.shallowSizeOfInstance(GlobalOrdinalsWithScoreQuery.class);
 
-  private final GlobalOrdinalsWithScoreCollectorManager collectorManager;
+  final GlobalOrdinalsWithScoreCollectorManager collectorManager; // pkg-private for testing
   private final String joinField;
   private final OrdinalMap globalOrds;
   // Is also an approximation of the docs that will match. Can be all docs that have toField or
@@ -85,7 +85,11 @@ final class GlobalOrdinalsWithScoreQuery extends Query implements Accountable {
             + RamUsageEstimator.sizeOfObject(this.globalOrds)
             + RamUsageEstimator.sizeOfObject(this.joinField)
             + RamUsageEstimator.sizeOfObject(
-                this.toQuery, RamUsageEstimator.QUERY_DEFAULT_RAM_BYTES_USED);
+                this.toQuery, RamUsageEstimator.QUERY_DEFAULT_RAM_BYTES_USED)
+            // the collector: one bit per join value, plus the score and occurrence blocks in use
+            + RamUsageEstimator.sizeOfObject(collectorManager.collectedOrds)
+            + RamUsageEstimator.sizeOfObject(collectorManager.scores)
+            + RamUsageEstimator.sizeOfObject(collectorManager.occurrences);
   }
 
   @Override
@@ -237,9 +241,8 @@ final class GlobalOrdinalsWithScoreQuery extends Query implements Accountable {
 
     @Override
     public boolean isCacheable(LeafReaderContext ctx) {
-      // disable caching because this query relies on a top reader context
-      // and holds a bitset of matching ordinals that cannot be accounted in
-      // the memory used by the cache
+      // disable caching: equal instances only exist for one top-level reader, so cached entries
+      // are never reused after a refresh
       return false;
     }
 
