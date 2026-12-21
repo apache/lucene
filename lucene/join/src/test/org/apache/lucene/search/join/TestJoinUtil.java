@@ -99,12 +99,14 @@ import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.FixedBitSetCollector;
 import org.apache.lucene.tests.search.QueryUtils;
 import org.apache.lucene.tests.util.LuceneTestCase;
+import org.apache.lucene.tests.util.RamUsageTester;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BitSet;
 import org.apache.lucene.util.BitSetIterator;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.NamedThreadFactory;
+import org.apache.lucene.util.RamUsageEstimator;
 import org.apache.lucene.util.packed.PackedInts;
 
 public class TestJoinUtil extends LuceneTestCase {
@@ -887,6 +889,69 @@ public class TestJoinUtil extends LuceneTestCase {
 
     reader.close();
     dir.close();
+  }
+
+  /**
+   * ramBytesUsed() of the global ordinals join with scores includes its collector's bit set, and
+   * only the score and occurrence blocks it allocated.
+   */
+  public void testGlobalOrdinalsWithScoreRamBytesUsed() throws Exception {
+    final int blockSize = GlobalOrdinalsWithScoreCollectorManager.arraySize;
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    for (int i = 0; i < 3 * blockSize; i++) {
+      // Zero padded, so value i has ordinal i, and each "block" term reaches one of three blocks.
+      w.addDocument(
+          List.of(
+              new StringField("block", Integer.toString(i / blockSize), Field.Store.NO),
+              new SortedDocValuesField(
+                  "join", new BytesRef(String.format(Locale.ROOT, "%05d", i)))));
+    }
+    w.forceMerge(1);
+    IndexReader reader = w.getReader();
+    w.close();
+    IndexSearcher searcher = newSearcher(reader);
+    Query from = new TermQuery(new Term("block", Integer.toString(random().nextInt(3))));
+    Query to = MatchAllDocsQuery.INSTANCE;
+    for (ScoreMode scoreMode : ScoreMode.values()) {
+      // Covers scores and occurrences (Avg), scores only (Total, Min, Max) and occurrences only
+      // (None, which gives this query only with a min or max).
+      int max = scoreMode == ScoreMode.None ? 1 : Integer.MAX_VALUE;
+      GlobalOrdinalsWithScoreQuery join =
+          (GlobalOrdinalsWithScoreQuery)
+              JoinUtil.createJoinQuery("join", from, to, searcher, scoreMode, null, 0, max);
+      // The same query around a collector that holds nothing.
+      GlobalOrdinalsWithScoreQuery empty =
+          new GlobalOrdinalsWithScoreQuery(
+              new GlobalOrdinalsWithScoreCollectorManager("join", null, 0, scoreMode, 0, max),
+              scoreMode,
+              "join",
+              null,
+              to,
+              from,
+              0,
+              max,
+              null);
+      assertEquals(
+          scoreMode.toString(),
+          collectorRamUsed(join.collectorManager) - collectorRamUsed(empty.collectorManager),
+          join.ramBytesUsed() - empty.ramBytesUsed());
+      // Each part's estimate is its real size, fixed overheads included.
+      GlobalOrdinalsWithScoreCollectorManager collector = join.collectorManager;
+      for (Object part :
+          new Object[] {collector.collectedOrds, collector.scores, collector.occurrences}) {
+        assertEquals(RamUsageTester.ramUsed(part), RamUsageEstimator.sizeOfObject(part));
+      }
+    }
+    reader.close();
+    dir.close();
+  }
+
+  /** The real size of the collected ordinals, scores and occurrences, by walking the objects. */
+  private static long collectorRamUsed(GlobalOrdinalsWithScoreCollectorManager collector) {
+    return RamUsageTester.ramUsed(collector.collectedOrds)
+        + RamUsageTester.ramUsed(collector.scores)
+        + RamUsageTester.ramUsed(collector.occurrences);
   }
 
   private static void addJoinDoc(IndexWriter w, String joinValue, String type) throws IOException {

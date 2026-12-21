@@ -29,8 +29,10 @@ import org.apache.lucene.search.Collector;
 import org.apache.lucene.search.CollectorManager;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.Scorable;
+import org.apache.lucene.util.Accountable;
 import org.apache.lucene.util.LongBitSet;
 import org.apache.lucene.util.LongValues;
+import org.apache.lucene.util.RamUsageEstimator;
 
 class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collector, Void> {
   // pick a number that reduces contention without creating too many locks
@@ -276,7 +278,12 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
   // assert arraySize % Long.SIZE != 0: "arraySize (number of locks) must be a multiple of 64";
   static final int arraySize = 4096;
 
-  static final class Scores {
+  // Scores and Occurrences only allocate the blocks that collection touches, so their size is
+  // computed by walking the blocks once. Call ramBytesUsed() only after collection is done.
+
+  static final class Scores implements Accountable {
+    private static final long BASE_RAM_BYTES =
+        RamUsageEstimator.shallowSizeOfInstance(Scores.class);
 
     // Accumulated in double precision because float addition isn't associative, so summing the
     // same per-document scores in a different order may round to a different float.
@@ -310,9 +317,22 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
         return unset;
       }
     }
+
+    @Override
+    public long ramBytesUsed() {
+      long ramBytesUsed = BASE_RAM_BYTES + RamUsageEstimator.shallowSizeOf(blocks);
+      for (double[] block : blocks) {
+        if (block != null) {
+          ramBytesUsed += RamUsageEstimator.sizeOf(block);
+        }
+      }
+      return ramBytesUsed;
+    }
   }
 
-  static final class Occurrences {
+  static final class Occurrences implements Accountable {
+    private static final long BASE_RAM_BYTES =
+        RamUsageEstimator.shallowSizeOfInstance(Occurrences.class);
 
     final int[][] blocks;
 
@@ -335,6 +355,17 @@ class GlobalOrdinalsWithScoreCollectorManager implements CollectorManager<Collec
       int offset = globalOrdinal % arraySize;
       int[] occurrences = blocks[block];
       return occurrences[offset];
+    }
+
+    @Override
+    public long ramBytesUsed() {
+      long ramBytesUsed = BASE_RAM_BYTES + RamUsageEstimator.shallowSizeOf(blocks);
+      for (int[] block : blocks) {
+        if (block != null) {
+          ramBytesUsed += RamUsageEstimator.sizeOf(block);
+        }
+      }
+      return ramBytesUsed;
     }
   }
 

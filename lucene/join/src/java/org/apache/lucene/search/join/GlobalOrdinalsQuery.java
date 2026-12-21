@@ -198,9 +198,8 @@ final class GlobalOrdinalsQuery extends Query implements Accountable {
 
     @Override
     public boolean isCacheable(LeafReaderContext ctx) {
-      // disable caching because this query relies on a top reader context
-      // and holds a bitset of matching ordinals that cannot be accounted in
-      // the memory used by the cache
+      // disable caching: equal instances only exist for one top-level reader, so cached entries
+      // are never reused after a refresh
       return false;
     }
   }
