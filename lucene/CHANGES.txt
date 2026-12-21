@@ -582,7 +582,7 @@ Bug Fixes
 
 * GITHUB#17174: LogMergePolicy#findForcedDeletesMerges now respects maxMergeSize and maxMergeDocs
   when grouping adjacent segments with deletes, emitting oversized segments with deletes as
-  singleton merges instead of merging them together.
+  singleton merges instead of merging them together. (Costin Leau)
 
 Changes in Runtime Behavior
 ---------------------
