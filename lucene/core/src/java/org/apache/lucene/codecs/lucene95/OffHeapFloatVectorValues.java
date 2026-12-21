@@ -18,6 +18,7 @@
 package org.apache.lucene.codecs.lucene95;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.lucene90.IndexedDISI;
 import org.apache.lucene.index.FloatVectorValues;
@@ -202,8 +203,7 @@ public abstract class OffHeapFloatVectorValues extends FloatVectorValues impleme
 
   private static class SparseOffHeapVectorValues extends OffHeapFloatVectorValues {
     private final DirectMonotonicReader ordToDoc;
-    private final IndexedDISI disi;
-    // dataIn was used to init a new IndexedDIS for #randomAccess()
+    // used to create a new IndexedDISI for each #iterator()
     private final IndexInput dataIn;
     private final OrdToDocDISIReaderConfiguration configuration;
 
@@ -223,14 +223,6 @@ public abstract class OffHeapFloatVectorValues extends FloatVectorValues impleme
           dataIn.randomAccessSlice(configuration.addressesOffset, configuration.addressesLength);
       this.dataIn = dataIn;
       this.ordToDoc = DirectMonotonicReader.getInstance(configuration.meta, addressesData);
-      this.disi =
-          new IndexedDISI(
-              dataIn,
-              configuration.docsWithFieldOffset,
-              configuration.docsWithFieldLength,
-              configuration.jumpTableEntryCount,
-              configuration.denseRankPower,
-              configuration.size);
     }
 
     @Override
@@ -270,7 +262,18 @@ public abstract class OffHeapFloatVectorValues extends FloatVectorValues impleme
 
     @Override
     public DocIndexIterator iterator() {
-      return IndexedDISI.asDocIndexIterator(disi);
+      try {
+        return IndexedDISI.asDocIndexIterator(
+            new IndexedDISI(
+                dataIn,
+                configuration.docsWithFieldOffset,
+                configuration.docsWithFieldLength,
+                configuration.jumpTableEntryCount,
+                configuration.denseRankPower,
+                configuration.size));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
 
     @Override
