@@ -147,16 +147,15 @@ public class TestNRTReaderDuringCommit extends LuceneTestCase {
     /** Counts down {@code done} once the commit completed or failed. */
     BackgroundCommit(IndexWriter writer, CountDownLatch done) {
       thread =
-          new Thread(
-              () -> {
-                try {
-                  writer.commit();
-                } catch (Throwable t) {
-                  failure.set(t);
-                } finally {
-                  done.countDown();
-                }
-              });
+          new Thread(() -> {
+            try {
+              writer.commit();
+            } catch (Throwable t) {
+              failure.set(t);
+            } finally {
+              done.countDown();
+            }
+          });
       thread.start();
     }
 

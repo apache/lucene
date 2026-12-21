@@ -908,28 +908,26 @@ public class TestIndexVersionInvariants extends LuceneTestCase {
     List<Thread> workerThreads = new ArrayList<>();
     for (Task worker : workers) {
       workerThreads.add(
-          new Thread(
-              () -> {
-                try {
-                  worker.run();
-                } catch (Throwable t) {
-                  failure.compareAndSet(null, t);
-                }
-              }));
+          new Thread(() -> {
+            try {
+              worker.run();
+            } catch (Throwable t) {
+              failure.compareAndSet(null, t);
+            }
+          }));
     }
     List<Thread> loopThreads = new ArrayList<>();
     for (Task loop : loops) {
       loopThreads.add(
-          new Thread(
-              () -> {
-                try {
-                  while (stop.get() == false && failure.get() == null) {
-                    loop.run();
-                  }
-                } catch (Throwable t) {
-                  failure.compareAndSet(null, t);
-                }
-              }));
+          new Thread(() -> {
+            try {
+              while (stop.get() == false && failure.get() == null) {
+                loop.run();
+              }
+            } catch (Throwable t) {
+              failure.compareAndSet(null, t);
+            }
+          }));
     }
     for (Thread thread : workerThreads) {
       thread.start();
