@@ -29,13 +29,6 @@ Optimizations
 * GITHUB#16806: HNSW searches track the visited nodes of a large graph in a hash set instead of a
   bit set sized to the graph, which makes merges into large segments faster. (Ankur Goel)
 
-* GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
-  and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
-  merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
-  it is the same for any number of workers. With more than one merge worker, merges read the vectors
-  of the merged segments through KnnVectorValues#copy(), so readers that wrap vector values must
-  support it. (Ankur Goel)
-
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
 
@@ -269,6 +262,14 @@ API Changes
 
 New Features
 ---------------------
+* GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
+  and stop word list, with Turkish lower-casing of dotted and dotless i. (Ismat Samadov)
+
+* GITHUB#17179: Upgrade snowball to ae7477951f047df0b5aac0526ec46891f7acf4ec. New stemmers: AzerbaijaniStemmer,
+  CzechStemmer, EarlymodernenglishStemmer, PersianStemmer, SesothoStemmer and UkrainianStemmer, and stop word
+  lists for Sesotho and Ukrainian. Some existing stemmers now give different stems, mostly for words with an
+  apostrophe (Danish, Estonian, Finnish, German, Italian, Lithuanian, Norwegian, Polish). (Ismat Samadov)
+
 * GITHUB#16957: Add Albanian analyzer (org.apache.lucene.analysis.sq): a normalizer that folds ë/ç and
   in-word apostrophes, a light suffix-stripping stemmer covering standard and Gheg inflection,
   and a stop word list. (Visar Uruqi)
@@ -364,6 +365,13 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
+  and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
+  merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
+  it is the same for any number of workers. With more than one merge worker, merges read the vectors
+  of the merged segments through KnnVectorValues#copy(), so readers that wrap vector values must
+  support it. (Ankur Goel)
+
 * GITHUB#17084: Unordered, ordered and maxgaps intervals over a disjunction no longer expand
   alternatives that always match the same fixed width (such as single terms, wildcards and
   phrases of equal length) into a cross product of separate sources. (Alan Woodward)
@@ -456,6 +464,9 @@ Optimizations
 
 * GITHUB#16757: Speed up building cached bit sets in LRUQueryCache. (Ke Wei)
 
+* GITHUB#17057: HTMLStripCharFilter starts with a 4,096-char scanner buffer instead of 16,384
+  chars, so each instance allocates about 24 KB less; the buffer still grows for long tokens. (Asharam)
+
 * GITHUB#17059: Building overlapping numeric range facets skips tree branches outside each requested
   range, reducing setup time for large numbers of overlapping ranges. (Asharam)
 
@@ -472,6 +483,9 @@ Optimizations
   instead. (Ignacio Vera)
 
 * GITHUB#16835: Speed up rangeIntoBitSet for table-encoded numeric and sorted numeric DocValues. (Ke Wei)
+
+* GITHUB#16306: Reduce lock contention in UsageTrackingQueryCachingPolicy by splitting its usage
+  history into small per-lock ring buffers with lock-free reads. (prudhvigodithi)
 
 Bug Fixes
 ---------------------
@@ -607,6 +621,10 @@ Bug Fixes
 
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
+
+* GITHUB#17174: LogMergePolicy#findForcedDeletesMerges now respects maxMergeSize and maxMergeDocs
+  when grouping adjacent segments with deletes, emitting oversized segments with deletes as
+  singleton merges instead of merging them together. (Costin Leau)
 
 * GITHUB#17188: Account for collector memory in GlobalOrdinalsWithScoreQuery#ramBytesUsed.
   (Eugene Rizhkov)
