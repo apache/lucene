@@ -447,6 +447,9 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17186: Fix wrong values and sort results for multi-valued SORTED_NUMERIC fields that were
+  updated in place with doc-values overlays enabled. (Eugene Rizhkov)
+
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
   alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
   interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
