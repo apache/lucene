@@ -24,9 +24,11 @@ import org.apache.lucene.search.DocIdSetIterator;
  * their docs and tracks which layer supplies the current value: the newest layer positioned on the
  * current doc. Backed by a binary min-heap keyed by (docID, layer index), so advancing only
  * re-positions the layers sitting on the current doc (the rest keep their place) instead of
- * scanning every layer per doc. Shared by {@link OverlayNumericDocValues} and {@link
- * OverlayBinaryDocValues}; layers are advanced with {@code advance} only (never {@code
- * advanceExact}) so iteration and random access can be interleaved on the same instance.
+ * scanning every layer per doc. Shared by {@link OverlayNumericDocValues}, {@link
+ * OverlayBinaryDocValues} and {@link OverlaySortedNumericDocValues}; layers are advanced with
+ * {@code advance} only (never {@code advanceExact}) so iteration and random access can be
+ * interleaved on the same instance; {@link OverlaySortedNumericDocValues} additionally calls {@code
+ * advanceExact} on a layer's current doc, which does not move it.
  */
 final class DocValuesOverlayMerger {
 

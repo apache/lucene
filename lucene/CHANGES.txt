@@ -7,6 +7,9 @@ http://s.apache.org/luceneversions
 
 Bug Fixes
 ---------------------
+* GITHUB#17186: Fix wrong values and sort results for multi-valued SORTED_NUMERIC fields that were
+  updated in place with doc-values overlays enabled. (Eugene Rizhkov)
+
 * GITHUB#17130: Fix ByteBuffersDataOutput.copyBytes() silently copying fewer bytes than requested
   when the length does not fit in an int (2GB or more). (Frank Triolo)
 

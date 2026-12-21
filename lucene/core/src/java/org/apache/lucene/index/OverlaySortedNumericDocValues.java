@@ -50,7 +50,13 @@ final class OverlaySortedNumericDocValues extends SortedNumericDocValues {
 
   @Override
   public boolean advanceExact(int target) throws IOException {
-    return merger.advanceExact(target);
+    if (merger.advanceExact(target) == false) {
+      return false;
+    }
+    // On a repeated call for the current doc the merger moves no layer, so the winning layer's
+    // value cursor stays where the previous reads left it. Positioning the layer on the doc
+    // restarts it.
+    return layers[merger.valueLayer()].advanceExact(target);
   }
 
   @Override
