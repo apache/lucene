@@ -19,6 +19,7 @@ package org.apache.lucene.search;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * A {@link Scorer} which wraps another scorer and caches the score of the current document.
@@ -67,6 +68,22 @@ public final class ScoreCachingWrappingScorer extends Scorable {
         scorer.scoreIsCached = false;
       }
       super.collect(doc);
+    }
+
+    @Override
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      if (scorer != null) {
+        scorer.scoreIsCached = false;
+      }
+      in.collect(bitSet, docIdBase);
+    }
+
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      if (scorer != null) {
+        scorer.scoreIsCached = false;
+      }
+      in.collectRange(min, max);
     }
 
     @Override

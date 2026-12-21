@@ -17,6 +17,7 @@
 package org.apache.lucene.search;
 
 import java.io.IOException;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * {@link LeafCollector} delegator.
@@ -24,7 +25,7 @@ import java.io.IOException;
  * <p>This collector inherits the default batch collection behavior from {@link LeafCollector},
  * which decomposes batches through {@link #collect(int)}. This preserves per-document behavior for
  * subclasses that override {@link #collect(int)}. Subclasses that only delegate and want to
- * preserve bulk-collection optimizations may override {@link #collect(DocIdStream)} and {@link
+ * preserve bulk-collection optimizations may override {@link #collect(FixedBitSet, int)} and {@link
  * #collectRange(int, int)} to forward directly to the wrapped collector.
  *
  * @lucene.experimental

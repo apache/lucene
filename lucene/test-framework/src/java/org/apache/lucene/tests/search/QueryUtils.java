@@ -46,7 +46,6 @@ import org.apache.lucene.index.Terms;
 import org.apache.lucene.search.AcceptDocs;
 import org.apache.lucene.search.BulkScorer;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.KnnCollector;
 import org.apache.lucene.search.LeafCollector;
@@ -59,6 +58,7 @@ import org.apache.lucene.search.ScorerSupplier;
 import org.apache.lucene.search.Weight;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.Version;
 
 /** Utility class for sanity-checking queries. */
@@ -674,69 +674,60 @@ public class QueryUtils {
   }
 
   /**
-   * Check that counting hits through {@link DocIdStream#count()} yield the same result as counting
-   * naively.
+   * Check that counting hits through the bulk collection methods ({@link
+   * LeafCollector#collect(FixedBitSet, int)} via {@link FixedBitSet#cardinality()} and {@link
+   * LeafCollector#collectRange(int, int)} via {@code max - min}) yields the same result as
+   * iterating the query's {@link Scorer} and skipping deleted docs.
    */
   public static void checkCount(Query query, final IndexSearcher searcher) throws IOException {
     query = searcher.rewrite(query);
     Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE_NO_SCORES, 1);
     for (LeafReaderContext context : searcher.getIndexReader().leaves()) {
-      BulkScorer scorer = weight.bulkScorer(context);
-      if (scorer == null) {
+      final Bits liveDocs = context.reader().getLiveDocs();
+
+      int expectedCount = 0;
+      final Scorer scorer = weight.scorer(context);
+      if (scorer != null) {
+        final DocIdSetIterator iterator = scorer.iterator();
+        for (int doc = iterator.nextDoc();
+            doc != DocIdSetIterator.NO_MORE_DOCS;
+            doc = iterator.nextDoc()) {
+          if (liveDocs == null || liveDocs.get(doc)) {
+            expectedCount++;
+          }
+        }
+      }
+
+      final BulkScorer bulkScorer = weight.bulkScorer(context);
+      if (bulkScorer == null) {
+        assertEquals(0, expectedCount);
         continue;
       }
-      int[] expectedCount = {0};
-      boolean[] docIdStream = {false};
-      scorer.score(
+      final int[] actualCount = {0};
+      bulkScorer.score(
           new LeafCollector() {
             @Override
-            public void collect(DocIdStream stream) throws IOException {
-              // Don't use DocIdStream#count, we want to count the slow way here.
-              docIdStream[0] = true;
-              LeafCollector.super.collect(stream);
+            public void collect(FixedBitSet bitSet, int docIdBase) {
+              actualCount[0] += bitSet.cardinality();
             }
 
             @Override
-            public void collect(int doc) throws IOException {
-              expectedCount[0]++;
+            public void collectRange(int min, int max) {
+              actualCount[0] += max - min;
             }
 
             @Override
-            public void setScorer(Scorable scorer) throws IOException {}
-          },
-          context.reader().getLiveDocs(),
-          0,
-          DocIdSetIterator.NO_MORE_DOCS);
-      if (docIdStream[0] == false) {
-        // Don't spend cycles running the query one more time, it doesn't use the DocIdStream
-        // optimization.
-        continue;
-      }
-      scorer = weight.bulkScorer(context);
-      if (scorer == null) {
-        assertEquals(0, expectedCount[0]);
-        continue;
-      }
-      int[] actualCount = {0};
-      scorer.score(
-          new LeafCollector() {
-            @Override
-            public void collect(DocIdStream stream) throws IOException {
-              actualCount[0] += stream.count();
-            }
-
-            @Override
-            public void collect(int doc) throws IOException {
+            public void collect(int doc) {
               actualCount[0]++;
             }
 
             @Override
-            public void setScorer(Scorable scorer) throws IOException {}
+            public void setScorer(Scorable scorer) {}
           },
-          context.reader().getLiveDocs(),
+          liveDocs,
           0,
           DocIdSetIterator.NO_MORE_DOCS);
-      assertEquals(expectedCount[0], actualCount[0]);
+      assertEquals(expectedCount, actualCount[0]);
     }
   }
 }

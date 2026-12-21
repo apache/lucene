@@ -35,7 +35,6 @@ import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.CollectionTerminatedException;
 import org.apache.lucene.search.Collector;
 import org.apache.lucene.search.ConstantScoreQuery;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.IndexOrDocValuesQuery;
 import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.PointRangeQuery;
@@ -43,6 +42,7 @@ import org.apache.lucene.search.Query;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.Weight;
+import org.apache.lucene.util.FixedBitSet;
 
 final class HistogramCollector implements Collector {
 
@@ -197,25 +197,46 @@ final class HistogramCollector implements Collector {
     public void setScorer(Scorable scorer) throws IOException {}
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
       // Optimize bulk retrieval of doc values
-      for (int count = stream.intoArray(docBuffer);
-          count != 0;
-          count = stream.intoArray(docBuffer)) {
-        int firstDoc = docBuffer[0];
-        int lastDoc = docBuffer[count - 1];
+      final int length = bitSet.length();
+      int from = 0;
+      while (from < length) {
+        final int count = bitSet.intoArray(from, length, docIdBase, docBuffer);
+        if (count == 0) {
+          break;
+        }
+        from = docBuffer[count - 1] + 1 - docIdBase;
+        collectBuffer(count);
+      }
+    }
 
-        if (values.advanceExact(firstDoc) && values.docIDRunEnd() > lastDoc) {
-          // This guarantees that all docs in docBuffer have a value.
-          values.longValues(count, docBuffer, valueBuffer, 0L);
-          for (int i = 0; i < count; ++i) {
-            collectValue(valueBuffer[i]);
-          }
-        } else {
-          // Delegate to #collect to handle docs with missing values
-          for (int i = 0; i < count; ++i) {
-            collect(docBuffer[i]);
-          }
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      for (int doc = min; doc < max; ) {
+        final int count = Math.min(docBuffer.length, max - doc);
+        for (int i = 0; i < count; ++i) {
+          docBuffer[i] = doc + i;
+        }
+        collectBuffer(count);
+        doc += count;
+      }
+    }
+
+    private void collectBuffer(int count) throws IOException {
+      int firstDoc = docBuffer[0];
+      int lastDoc = docBuffer[count - 1];
+
+      if (values.advanceExact(firstDoc) && values.docIDRunEnd() > lastDoc) {
+        // This guarantees that all docs in docBuffer have a value.
+        values.longValues(count, docBuffer, valueBuffer, 0L);
+        for (int i = 0; i < count; ++i) {
+          collectValue(valueBuffer[i]);
+        }
+      } else {
+        // Delegate to #collect to handle docs with missing values
+        for (int i = 0; i < count; ++i) {
+          collect(docBuffer[i]);
         }
       }
     }
@@ -325,24 +346,44 @@ final class HistogramCollector implements Collector {
     }
 
     @Override
-    public void collect(DocIdStream stream) throws IOException {
-      for (; ; ) {
+    public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+      final int length = bitSet.length();
+      int from = 0;
+      while (from < length) {
         int upToExclusive = upToInclusive + 1;
         if (upToExclusive < 0) { // overflow
           upToExclusive = Integer.MAX_VALUE;
         }
 
+        final int to = (int) Math.max(from, Math.min(length, (long) upToExclusive - docIdBase));
         if (upToSameBucket) {
-          counts[upToBucketIndex] += stream.count(upToExclusive);
+          counts[upToBucketIndex] += bitSet.cardinality(from, to);
         } else {
-          stream.forEach(upToExclusive, this::collect);
+          bitSet.forEach(from, to, docIdBase, this::collect);
         }
+        from = to;
 
-        if (stream.mayHaveRemaining()) {
+        if (from < length) {
           advanceSkipper(upToExclusive);
-        } else {
-          break;
         }
+      }
+    }
+
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      for (int doc = min; doc < max; ) {
+        if (doc > upToInclusive) {
+          advanceSkipper(doc);
+        }
+        final int end = upToInclusive < max - 1 ? upToInclusive + 1 : max;
+        if (upToSameBucket) {
+          counts[upToBucketIndex] += end - doc;
+        } else {
+          for (int d = doc; d < end; ++d) {
+            collect(d);
+          }
+        }
+        doc = end;
       }
     }
 

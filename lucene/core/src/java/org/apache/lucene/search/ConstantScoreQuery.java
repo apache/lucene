@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.util.Objects;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 
 /**
  * A query that wraps another query and simply returns a constant score equal to 1 for every
@@ -114,8 +115,8 @@ public final class ConstantScoreQuery extends Query {
         }
 
         @Override
-        public void collect(DocIdStream stream) throws IOException {
-          in.collect(stream);
+        public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
+          in.collect(bitSet, docIdBase);
         }
 
         @Override

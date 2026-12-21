@@ -20,7 +20,6 @@ import static org.apache.lucene.tests.util.LuceneTestCase.rarely;
 
 import java.io.IOException;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.search.FilterDocIdSetIterator;
 import org.apache.lucene.search.FilterLeafCollector;
 import org.apache.lucene.search.FilterScorer;
@@ -28,7 +27,6 @@ import org.apache.lucene.search.LeafCollector;
 import org.apache.lucene.search.Scorable;
 import org.apache.lucene.search.Scorer;
 import org.apache.lucene.util.FixedBitSet;
-import org.apache.lucene.util.IOIntConsumer;
 
 /** Wraps another Collector and checks that order is respected. */
 class AssertingLeafCollector extends FilterLeafCollector {
@@ -39,9 +37,7 @@ class AssertingLeafCollector extends FilterLeafCollector {
   private int lastCollected = -1;
   private boolean finishCalled;
 
-  private int[] docBuffer;
   private int batchCollectionDepth;
-  private int streamGeneration;
 
   AssertingLeafCollector(LeafCollector collector, int min, int max) {
     super(collector);
@@ -58,7 +54,7 @@ class AssertingLeafCollector extends FilterLeafCollector {
             @Override
             public float score() throws IOException {
               assert batchCollectionDepth == 0
-                  : "Scorable.score() must not be called inside collect(DocIdStream) or "
+                  : "Scorable.score() must not be called inside collect(FixedBitSet, int) or "
                       + "collectRange() since the scorer is not positioned on individual "
                       + "documents during batch collection";
               return super.score();
@@ -87,27 +83,26 @@ class AssertingLeafCollector extends FilterLeafCollector {
   }
 
   @Override
-  public void collect(DocIdStream stream) throws IOException {
+  public void collect(FixedBitSet bitSet, int docIdBase) throws IOException {
     if (rarely()) {
-      if (docBuffer == null) {
-        docBuffer = new int[32];
-      }
-      for (int count = stream.intoArray(docBuffer);
-          count != 0;
-          count = stream.intoArray(docBuffer)) {
-        for (int i = 0; i < count; ++i) {
-          collect(docBuffer[i]);
-        }
-      }
+      bitSet.forEach(0, bitSet.length(), docIdBase, this::collect);
     } else {
+      final int first = bitSet.length() == 0 ? DocIdSetIterator.NO_MORE_DOCS : bitSet.nextSetBit(0);
+      if (first == DocIdSetIterator.NO_MORE_DOCS) {
+        return;
+      }
+      final int last = bitSet.prevSetBit(bitSet.length() - 1);
+      assert docIdBase + first > lastCollected
+          : "Out of order : " + lastCollected + " " + (docIdBase + first);
+      assert docIdBase + first >= min : "Out of range: " + (docIdBase + first) + " < " + min;
+      assert docIdBase + last < max : "Out of range: " + (docIdBase + last) + " >= " + max;
       batchCollectionDepth++;
       try {
-        in.collect(new AssertingDocIdStream(stream, -1, lastCollected));
+        in.collect(bitSet, docIdBase);
       } finally {
         batchCollectionDepth--;
-        // The stream and its forks are no longer valid
-        streamGeneration++;
       }
+      lastCollected = docIdBase + last;
     }
   }
 
@@ -182,157 +177,5 @@ class AssertingLeafCollector extends FilterLeafCollector {
     assert finishCalled == false;
     finishCalled = true;
     super.finish();
-  }
-
-  private class AssertingDocIdStream extends DocIdStream {
-
-    private final DocIdStream stream;
-    private final int generation;
-    private int lastUpTo;
-    // Last doc returned by this stream. Tracked per stream rather than via lastCollected, since
-    // forks return the same doc IDs as the stream they were forked from.
-    private int lastDoc;
-
-    AssertingDocIdStream(DocIdStream stream, int lastUpTo, int lastDoc) {
-      this.stream = stream;
-      this.generation = streamGeneration;
-      this.lastUpTo = lastUpTo;
-      this.lastDoc = lastDoc;
-    }
-
-    private void assertValid() {
-      assert generation == streamGeneration
-          : "DocIdStream used after the call to collect(DocIdStream) returned";
-    }
-
-    private void onDoc(int doc) {
-      assert doc > lastDoc : "Out of order : " + lastDoc + " " + doc;
-      assert doc >= min : "Out of range: " + doc + " < " + min;
-      assert doc < max : "Out of range: " + doc + " >= " + max;
-      lastDoc = doc;
-      lastCollected = Math.max(lastCollected, doc);
-    }
-
-    @Override
-    public DocIdStream fork() {
-      assertValid();
-      if (rarely()) {
-        // Forking is optional, exercise callers' fallback path.
-        return null;
-      }
-      DocIdStream fork = stream.fork();
-      if (fork == null) {
-        return null;
-      }
-      return new AssertingDocIdStream(fork, lastUpTo, lastDoc);
-    }
-
-    @Override
-    public void forEach(IOIntConsumer consumer) throws IOException {
-      assertValid();
-      assert lastUpTo != DocIdSetIterator.NO_MORE_DOCS : "exhausted";
-      stream.forEach(doc -> {
-        onDoc(doc);
-        consumer.accept(doc);
-      });
-      lastUpTo = DocIdSetIterator.NO_MORE_DOCS;
-      assert stream.mayHaveRemaining() == false;
-    }
-
-    @Override
-    public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
-      assertValid();
-      assert lastUpTo < upTo : "upTo=" + upTo + " but previous upTo=" + lastUpTo;
-      stream.forEach(
-          upTo,
-          doc -> {
-            assert doc < upTo : "Out of range: " + doc + " >= upTo=" + upTo;
-            onDoc(doc);
-            consumer.accept(doc);
-          });
-      lastUpTo = upTo;
-      if (upTo == DocIdSetIterator.NO_MORE_DOCS) {
-        assert stream.mayHaveRemaining() == false;
-      }
-    }
-
-    @Override
-    public int count() throws IOException {
-      assertValid();
-      assert lastUpTo != DocIdSetIterator.NO_MORE_DOCS : "exhausted";
-      int count = stream.count();
-      lastUpTo = DocIdSetIterator.NO_MORE_DOCS;
-      assert stream.mayHaveRemaining() == false;
-      return count;
-    }
-
-    @Override
-    public int count(int upTo) throws IOException {
-      assertValid();
-      assert lastUpTo < upTo : "upTo=" + upTo + " but previous upTo=" + lastUpTo;
-      int count = stream.count(upTo);
-      lastUpTo = upTo;
-      if (upTo == DocIdSetIterator.NO_MORE_DOCS) {
-        assert stream.mayHaveRemaining() == false;
-      }
-      return count;
-    }
-
-    @Override
-    public int intoArray(int[] array) {
-      assertValid();
-      assert array.length > 0;
-      int count = stream.intoArray(array);
-      assert lastUpTo != DocIdSetIterator.NO_MORE_DOCS || count == 0;
-      for (int i = 0; i < count; ++i) {
-        onDoc(array[i]);
-      }
-      if (count < array.length) {
-        lastUpTo = DocIdSetIterator.NO_MORE_DOCS;
-        assert stream.mayHaveRemaining() == false;
-      } else {
-        lastUpTo = array[array.length - 1] + 1;
-      }
-      return count;
-    }
-
-    @Override
-    public int intoArray(int upTo, int[] array) {
-      assertValid();
-      assert array.length > 0;
-      assert lastUpTo <= upTo : "upTo=" + upTo + " but previous upTo=" + lastUpTo;
-      int count = stream.intoArray(upTo, array);
-
-      assert lastUpTo != upTo || count == 0;
-
-      if (count != 0) {
-        assert array[count - 1] < upTo;
-      }
-      for (int i = 0; i < count; ++i) {
-        onDoc(array[i]);
-      }
-
-      if (count < array.length) {
-        lastUpTo = upTo;
-      } else {
-        lastUpTo = array[array.length - 1] + 1;
-      }
-
-      if (upTo == DocIdSetIterator.NO_MORE_DOCS && count < array.length) {
-        assert stream.mayHaveRemaining() == false;
-      }
-
-      return count;
-    }
-
-    @Override
-    public boolean mayHaveRemaining() {
-      assertValid();
-      boolean mayHaveRemaining = stream.mayHaveRemaining();
-      if (lastUpTo == DocIdSetIterator.NO_MORE_DOCS) {
-        assert mayHaveRemaining == false;
-      }
-      return mayHaveRemaining;
-    }
   }
 }

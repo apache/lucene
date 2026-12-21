@@ -49,6 +49,31 @@ public final class DocIdSetBuilder {
     void add(DocIdSetIterator iterator) throws IOException;
 
     void add(IntsRef docs, int docLowerBoundInclusive);
+
+    /**
+     * Bulk add all docs whose bit is set in `bits`
+     *
+     * <p>This method is logically equivalent to calling {@link #add(int)} in a loop, but may be
+     * better optimized for dense runs of docIDs. Note: The underlying DocIdSetBuilder must have
+     * first been grown by {@code bits.cardinality()}.
+     *
+     * @param bits a collection of docIds to be added to this builder.
+     * @param docIdBase The docId that bits[0] corresponds to. More generally, the i-th bit of
+     *     {@code bits} is interpreted as corresponding to the docID {@code i + docIdBase}.
+     */
+    void add(FixedBitSet bits, int docIdBase) throws IOException;
+
+    /**
+     * Adds a contiguous range of doc IDs from {@code min} to {@code max}.
+     *
+     * <p>This method is logically equivalent to calling {@link #add(int)} in a loop, but may be
+     * better optimized for contiguous runs of docIDs. Note: the builder must have been {@link
+     * DocIdSetBuilder#grow grown} by at least {@code max - min}.
+     *
+     * @param min the smallest docID of the range to add (inclusive)
+     * @param max the upper bound of the docID range to add (exclusive)
+     */
+    void addRange(int min, int max);
   }
 
   private record FixedBitSetAdder(FixedBitSet bitSet) implements BulkAdder {
@@ -79,6 +104,20 @@ public final class DocIdSetBuilder {
           bitSet.set(doc);
         }
       }
+    }
+
+    @Override
+    public void add(FixedBitSet bits, int docIdBase) {
+      // bits' window may extend past maxDoc, although no bit will be set
+      int length = (int) Math.min(bits.length(), (long) bitSet.length() - docIdBase);
+      if (length > 0) {
+        FixedBitSet.orRange(bits, 0, bitSet, docIdBase, length);
+      }
+    }
+
+    @Override
+    public void addRange(int minInclusive, int maxExclusive) {
+      bitSet.set(minInclusive, maxExclusive);
     }
   }
 
@@ -128,6 +167,21 @@ public final class DocIdSetBuilder {
         }
       }
       buffer.length = index;
+    }
+
+    @Override
+    public void add(FixedBitSet bits, int docIdBase) throws IOException {
+      bits.forEach(0, bits.length(), docIdBase, this::add);
+    }
+
+    @Override
+    public void addRange(int minInclusive, int maxExclusive) {
+      final int[] array = buffer.array;
+      int length = buffer.length;
+      for (int doc = minInclusive; doc < maxExclusive; ++doc) {
+        array[length++] = doc;
+      }
+      buffer.length = length;
     }
   }
 
