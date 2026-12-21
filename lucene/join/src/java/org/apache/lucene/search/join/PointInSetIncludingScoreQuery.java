@@ -143,7 +143,8 @@ abstract class PointInSetIncludingScoreQuery extends Query implements Accountabl
             + RamUsageEstimator.sizeOfObject(this.field)
             + RamUsageEstimator.sizeOfObject(
                 this.originalQuery, RamUsageEstimator.QUERY_DEFAULT_RAM_BYTES_USED)
-            + RamUsageEstimator.sizeOfObject(this.sortedPackedPoints);
+            + RamUsageEstimator.sizeOfObject(this.sortedPackedPoints)
+            + RamUsageEstimator.sizeOfObject(this.aggregatedJoinScores);
   }
 
   @Override

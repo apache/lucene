@@ -99,12 +99,14 @@ import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.FixedBitSetCollector;
 import org.apache.lucene.tests.search.QueryUtils;
 import org.apache.lucene.tests.util.LuceneTestCase;
+import org.apache.lucene.tests.util.RamUsageTester;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BitSet;
 import org.apache.lucene.util.BitSetIterator;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.NamedThreadFactory;
+import org.apache.lucene.util.RamUsageEstimator;
 import org.apache.lucene.util.packed.PackedInts;
 
 public class TestJoinUtil extends LuceneTestCase {
@@ -1600,6 +1602,50 @@ public class TestJoinUtil extends LuceneTestCase {
         }
       }
     }
+  }
+
+  /** ramBytesUsed() of the point join with scores includes its scores, one per joined value. */
+  public void testPointInSetIncludingScoreRamBytesUsed() throws Exception {
+    Directory dir = newDirectory();
+    RandomIndexWriter w = new RandomIndexWriter(random(), dir);
+    int numValues = atLeast(1000);
+    for (int i = 0; i < numValues; i++) {
+      w.addDocument(
+          List.of(
+              new StringField("group", i == 0 ? "a" : "b", Field.Store.NO),
+              new IntPoint("value", i),
+              new NumericDocValuesField("value", i)));
+    }
+    IndexReader reader = w.getReader();
+    w.close();
+    IndexSearcher searcher = newSearcher(reader);
+    ScoreMode scoreMode =
+        RandomPicks.randomFrom(
+            random(), List.of(ScoreMode.Avg, ScoreMode.Max, ScoreMode.Min, ScoreMode.Total));
+    // The from queries have the same size, but reach one value and all the others.
+    PointInSetIncludingScoreQuery one = pointJoin(searcher, "a", scoreMode);
+    PointInSetIncludingScoreQuery others = pointJoin(searcher, "b", scoreMode);
+    assertEquals(
+        RamUsageEstimator.sizeOfObject(others.sortedPackedPoints)
+            - RamUsageEstimator.sizeOfObject(one.sortedPackedPoints)
+            + RamUsageTester.ramUsed(others.aggregatedJoinScores.buffer)
+            - RamUsageTester.ramUsed(one.aggregatedJoinScores.buffer),
+        others.ramBytesUsed() - one.ramBytesUsed());
+    reader.close();
+    dir.close();
+  }
+
+  private static PointInSetIncludingScoreQuery pointJoin(
+      IndexSearcher searcher, String group, ScoreMode scoreMode) throws IOException {
+    return (PointInSetIncludingScoreQuery)
+        JoinUtil.createJoinQuery(
+            "value",
+            false,
+            "value",
+            Integer.class,
+            new TermQuery(new Term("group", group)),
+            searcher,
+            scoreMode);
   }
 
   public void testSingleValueRandomJoin() throws Exception {
