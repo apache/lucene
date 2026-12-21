@@ -634,6 +634,9 @@ Bug Fixes
   when grouping adjacent segments with deletes, emitting oversized segments with deletes as
   singleton merges instead of merging them together. (Costin Leau)
 
+* GITHUB#17189: Account for join scores in PointInSetIncludingScoreQuery#ramBytesUsed.
+  (Eugene Rizhkov)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
