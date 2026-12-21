@@ -2657,7 +2657,7 @@ public abstract sealed class LuceneTestCaseParent extends Assert
         ret = random.nextBoolean() ? new IndexSearcher(r) : new IndexSearcher(r.getContext());
       }
       if (random.nextBoolean()) {
-        ret.setQueryCache(new LRUQueryCache(100, 1024 * 1024, _ -> true, 1f));
+        ret.setQueryCache(newTestQueryCache());
         ret.setQueryCachingPolicy(MAYBE_CACHE_POLICY);
       }
       ret.setSimilarity(getTestFrameworkInfra().getClassEnv().similarity);
@@ -2708,7 +2708,7 @@ public abstract sealed class LuceneTestCaseParent extends Assert
       ret.setSimilarity(getTestFrameworkInfra().getClassEnv().similarity);
 
       if (random.nextBoolean()) {
-        ret.setQueryCache(new LRUQueryCache(100, 1024 * 1024, _ -> true, 1f));
+        ret.setQueryCache(newTestQueryCache());
         ret.setQueryCachingPolicy(MAYBE_CACHE_POLICY);
       }
       if (random().nextBoolean()) {
@@ -2716,6 +2716,14 @@ public abstract sealed class LuceneTestCaseParent extends Assert
       }
       return ret;
     }
+  }
+
+  private static LRUQueryCache newTestQueryCache() {
+    return new LRUQueryCache(
+        LRUQueryCache.Config.builder(100, 1024 * 1024)
+            .leavesToCache(_ -> true)
+            .skipCacheFactor(1f)
+            .build());
   }
 
   /**

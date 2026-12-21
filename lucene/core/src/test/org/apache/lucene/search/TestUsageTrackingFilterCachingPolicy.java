@@ -79,7 +79,12 @@ public class TestUsageTrackingFilterCachingPolicy extends LuceneTestCase {
     // land in q1's stripe, depending on its class hash, and push q1's earlier uses out of it.
     UsageTrackingQueryCachingPolicy policy = new UsageTrackingQueryCachingPolicy(31);
     LRUQueryCache cache =
-        new LRUQueryCache(10, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY, 1, null);
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(10, Long.MAX_VALUE)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(Float.POSITIVE_INFINITY)
+                .numberOfPartitions(1)
+                .build());
     searcher.setQueryCache(cache);
     searcher.setQueryCachingPolicy(policy);
 

@@ -18,7 +18,8 @@ package org.apache.lucene.benchmark.jmh;
 
 import java.io.IOException;
 import java.util.UUID;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -74,9 +75,9 @@ public class LRUQueryCacheBenchmark {
   private AtomicBoolean[] invalidated;
   private final AtomicLong lastInvalidateNs = new AtomicLong(0);
   private static final long INVALIDATE_INTERVAL_NS = TimeUnit.MILLISECONDS.toNanos(2000);
-  // CacheCleanUpParameters expects milliseconds; keep this small so background cleanup actually
-  // runs during a benchmark iteration.
+  // Keep this small so background cleanup actually runs during a benchmark iteration.
   private static final long CACHE_BACKGROUND_CLEANUP_INTERVAL_MS = 100;
+  private ScheduledExecutorService cleanUpScheduler;
 
   @Setup
   public void setup() {
@@ -94,22 +95,28 @@ public class LRUQueryCacheBenchmark {
     for (int i = 0; i < MAX_SIZE; i++) {
       invalidated[i] = new AtomicBoolean(false);
     }
-    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
-        new LRUQueryCache.CacheCleanUpParameters(
-            CACHE_BACKGROUND_CLEANUP_INTERVAL_MS,
-            new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory()));
     queryCache =
         new LRUQueryCache(
-            MAX_SIZE * SEGMENTS * 16,
-            MAX_SIZE_IN_BYTES * 16,
-            _ -> true,
-            100000,
-            numberOfPartitions,
-            cacheCleanUpParameters);
+            LRUQueryCache.Config.builder(MAX_SIZE * SEGMENTS * 16, MAX_SIZE_IN_BYTES * 16)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(100000)
+                .numberOfPartitions(numberOfPartitions)
+                .build());
+    cleanUpScheduler =
+        Executors.newSingleThreadScheduledExecutor(new DefaultCleanUpThreadFactory());
+    cleanUpScheduler.scheduleWithFixedDelay(
+        queryCache::cleanUp,
+        CACHE_BACKGROUND_CLEANUP_INTERVAL_MS,
+        CACHE_BACKGROUND_CLEANUP_INTERVAL_MS,
+        TimeUnit.MILLISECONDS);
 
     evictingCache =
         new LRUQueryCache(
-            MAX_SIZE, EVICTING_MAX_RAM_BYTES, _ -> true, 100000, numberOfPartitions, null);
+            LRUQueryCache.Config.builder(MAX_SIZE, EVICTING_MAX_RAM_BYTES)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(100000)
+                .numberOfPartitions(numberOfPartitions)
+                .build());
 
     this.queries = new Query[MAX_SIZE];
     for (int i = 0; i < MAX_SIZE; i++) {
@@ -153,6 +160,11 @@ public class LRUQueryCacheBenchmark {
     queryCache.clear();
     assert queryCache.getCacheSize() == 0;
     assert queryCache.ramBytesUsed() == 0;
+  }
+
+  @TearDown(Level.Trial)
+  public void shutDownCleanUpScheduler() {
+    cleanUpScheduler.shutdownNow();
   }
 
   @Benchmark
