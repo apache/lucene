@@ -637,7 +637,7 @@ Bug Fixes
 * GITHUB#17049: KnnVectorValues#iterator() now returns an independent iterator on each call for
   sparse vector fields, as it already did for dense ones. (Chang Yong Lik)
 
-* GITHUB#TBD: Make SynonymQuery skip non-competitive documents again in segments that contain only
+* GITHUB#17193: Make SynonymQuery skip non-competitive documents again in segments that contain only
   one of its terms. Since 9.8.0 these segments were scored without impacts, which slowed down the
   computation of top-k hits. (David Zane)
 
