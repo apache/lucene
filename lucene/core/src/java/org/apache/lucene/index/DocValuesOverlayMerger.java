@@ -33,6 +33,7 @@ import org.apache.lucene.search.DocIdSetIterator;
 final class DocValuesOverlayMerger {
 
   private final DocValuesIterator[] layers; // newest first
+  private final int[] layerDocs; // layerDocs[i] == layers[i].docID(), kept here to save calls
   private final int[] heap; // 1-based; holds layer indices, ordered by (docID, index)
   private final int size;
   private int docID = -1;
@@ -41,9 +42,11 @@ final class DocValuesOverlayMerger {
   DocValuesOverlayMerger(DocValuesIterator[] layers) {
     this.layers = layers;
     this.size = layers.length;
+    this.layerDocs = new int[size];
     this.heap = new int[size + 1];
     // all layers start at docID -1, so indices in natural order are already a valid min-heap
     for (int i = 0; i < size; i++) {
+      layerDocs[i] = -1;
       heap[i + 1] = i;
     }
   }
@@ -62,22 +65,26 @@ final class DocValuesOverlayMerger {
   }
 
   int advance(int target) throws IOException {
-    while (layers[heap[1]].docID() < target) {
-      layers[heap[1]].advance(target);
+    int top = heap[1];
+    while (layerDocs[top] < target) {
+      layerDocs[top] = layers[top].advance(target);
       siftDown();
+      top = heap[1];
     }
-    docID = layers[heap[1]].docID();
-    winner = docID == DocIdSetIterator.NO_MORE_DOCS ? -1 : heap[1];
+    docID = layerDocs[top];
+    winner = docID == DocIdSetIterator.NO_MORE_DOCS ? -1 : top;
     return docID;
   }
 
   boolean advanceExact(int target) throws IOException {
-    while (layers[heap[1]].docID() < target) {
-      layers[heap[1]].advance(target);
+    int top = heap[1];
+    while (layerDocs[top] < target) {
+      layerDocs[top] = layers[top].advance(target);
       siftDown();
+      top = heap[1];
     }
     docID = target;
-    winner = layers[heap[1]].docID() == target ? heap[1] : -1;
+    winner = layerDocs[top] == target ? top : -1;
     return winner != -1;
   }
 
@@ -112,8 +119,8 @@ final class DocValuesOverlayMerger {
   }
 
   private boolean less(int a, int b) {
-    int da = layers[a].docID();
-    int db = layers[b].docID();
+    int da = layerDocs[a];
+    int db = layerDocs[b];
     if (da != db) {
       return da < db;
     }
