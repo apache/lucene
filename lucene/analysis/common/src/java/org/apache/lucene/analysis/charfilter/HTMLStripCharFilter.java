@@ -44,7 +44,7 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
   /** Initial size of the lookahead buffer. */
   private static final int ZZ_BUFFERSIZE = 4096;
 
-  /** Lexical states. */
+  // Lexical states.
   private static final int YYINITIAL = 0;
   private static final int AMPERSAND = 2;
   private static final int NUMERIC_CHARACTER = 4;
@@ -5474,7 +5474,7 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
    * Error messages for {@link #ZZ_UNKNOWN_ERROR}, {@link #ZZ_NO_MATCH}, and
    * {@link #ZZ_PUSHBACK_2BIG} respectively.
    */
-  private static final String ZZ_ERROR_MSG[] = {
+  private static final String[] ZZ_ERROR_MSG = {
     "Unknown internal scanner error",
     "Error: could not match input",
     "Error: pushback value was too large"
@@ -5603,7 +5603,7 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
    * This buffer contains the current text to be matched and is the source of the {@link #yytext()}
    * string.
    */
-  private char zzBuffer[] = new char[ZZ_BUFFERSIZE];
+  private char[] zzBuffer = new char[Math.min(ZZ_BUFFERSIZE, zzMaxBufferLen())];
 
   /** Text position at the last accepting state. */
   private int zzMarkedPos;
@@ -5626,8 +5626,9 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
   /**
    * The number of occupied positions in {@link #zzBuffer} beyond {@link #zzEndRead}.
    *
-   * <p>When a lead/high surrogate has been read from the input stream into the final
-   * {@link #zzBuffer} position, this will have a value of 1; otherwise, it will have a value of 0.
+   * <p>When the last char read from the input is a lead/high surrogate, {@link #zzRefill} will hold
+   * it back at {@code zzBuffer[zzEndRead]} until the next refill, and {@code zzFinalHighSurrogate}
+   * will be 1. Otherwise, it will be 0.
    */
   private int zzFinalHighSurrogate = 0;
 
@@ -5908,10 +5909,13 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
    */
   private boolean zzRefill() throws java.io.IOException {
 
+    /* a high surrogate held back by the previous refill is part of the input again */
+    boolean heldBack = zzFinalHighSurrogate > 0;
+    zzEndRead += zzFinalHighSurrogate;
+    zzFinalHighSurrogate = 0;
+
     /* first: make room (if you can) */
     if (zzStartRead > 0) {
-      zzEndRead += zzFinalHighSurrogate;
-      zzFinalHighSurrogate = 0;
       System.arraycopy(zzBuffer, zzStartRead,
                        zzBuffer, 0,
                        zzEndRead - zzStartRead);
@@ -5924,13 +5928,11 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
     }
 
     /* is the buffer big enough? */
-    if (zzCurrentPos >= zzBuffer.length - zzFinalHighSurrogate) {
-      /* if not: blow it up */
-      char newBuffer[] = new char[zzBuffer.length * 2];
+    if (zzEndRead >= zzBuffer.length && zzCanGrow()) {
+      /* if not, and it can grow: blow it up */
+      char[] newBuffer = new char[Math.min(zzBuffer.length * 2, zzMaxBufferLen())];
       System.arraycopy(zzBuffer, 0, newBuffer, 0, zzBuffer.length);
       zzBuffer = newBuffer;
-      zzEndRead += zzFinalHighSurrogate;
-      zzFinalHighSurrogate = 0;
     }
 
     /* fill the buffer with new input */
@@ -5939,30 +5941,32 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
 
     /* not supposed to occur according to specification of java.io.Reader */
     if (numRead == 0) {
-      throw new java.io.IOException(
-          "Reader returned 0 characters. See JFlex examples/zero-reader for a workaround.");
+      if (requested == 0) {
+        throw new java.io.EOFException("Scan buffer limit reached ["+zzBuffer.length+"]");
+      }
+      else {
+        throw new java.io.IOException(
+            "Reader returned 0 characters. See JFlex examples/zero-reader for a workaround.");
+      }
     }
     if (numRead > 0) {
       zzEndRead += numRead;
       if (Character.isHighSurrogate(zzBuffer[zzEndRead - 1])) {
-        if (numRead == requested) { // We requested too few chars to encode a full Unicode character
-          --zzEndRead;
-          zzFinalHighSurrogate = 1;
-        } else {                    // There is room in the buffer for at least one more char
-          int c = zzReader.read();  // Expecting to read a paired low surrogate char
-          if (c == -1) {
-            return true;
-          } else {
-            zzBuffer[zzEndRead++] = (char)c;
-          }
+        /* might be half of a character. Hold it back until the next refill has read more */
+        --zzEndRead;
+        zzFinalHighSurrogate = 1;
+        if (numRead == 1 && !heldBack) {
+          /* Get more input. The recursion can only be one level deep, because of !heldBack. */
+          return zzRefill();
         }
       }
       /* potentially more input available */
       return false;
     }
 
-    /* numRead < 0 ==> end of stream */
-    return true;
+    /* When we get here, numRead is < 0 and the reader is at the end of the stream. If the previous
+       refill held back a high surrogate, that high surrogate is now a single last new input. */
+    return !heldBack;
   }
 
 
@@ -5998,8 +6002,9 @@ public final class HTMLStripCharFilter extends BaseCharFilter {
     zzEOFDone = false;
     yyResetPosition();
     zzLexicalState = YYINITIAL;
-    if (zzBuffer.length > ZZ_BUFFERSIZE) {
-      zzBuffer = new char[ZZ_BUFFERSIZE];
+    int initBufferSize = Math.min(ZZ_BUFFERSIZE, zzMaxBufferLen());
+    if (zzBuffer.length > initBufferSize) {
+      zzBuffer = new char[initBufferSize];
     }
   }
 

@@ -755,6 +755,12 @@ Bug Fixes
   missing child value is selected, and a null STRING child missing value now skips children without
   a value, as documented. (Houston Putman, Nick Shanin)
 
+* GITHUB#XXXXX: Fix the JFlex-generated scanners (StandardTokenizer, UAX29URLEmailTokenizer,
+  ClassicTokenizer, WikipediaTokenizer, HTMLStripCharFilter) dropping the end of the input when it
+  ends with an unpaired high surrogate, and HTMLStripCharFilter, ClassicTokenizer and
+  WikipediaTokenizer throwing IndexOutOfBoundsException when a short read left room for just a
+  high surrogate in the scanner buffer. (Dawid Weiss)
+
 Optimizations
 ---------------------
 * GITHUB#17090: Hunspell: faster dictionary loading. The ICONV check of Dictionary#needsInputCleaning
