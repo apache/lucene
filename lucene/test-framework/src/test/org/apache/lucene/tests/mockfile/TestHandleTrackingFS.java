@@ -16,6 +16,7 @@
  */
 package org.apache.lucene.tests.mockfile;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,6 +24,7 @@ import java.nio.channels.SeekableByteChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Basic tests for HandleTrackingFS */
 public class TestHandleTrackingFS extends MockFileSystemTestCase {
@@ -90,5 +92,68 @@ public class TestHandleTrackingFS extends MockFileSystemTestCase {
     expectThrows(IOException.class, () -> Files.newInputStream(dir.resolve("somefile")));
 
     expectThrows(IOException.class, () -> Files.newDirectoryStream(dir));
+  }
+
+  /** onClose must never fire for a stream whose onOpen failed */
+  public void testOnOpenFailureSkipsOnClose() throws IOException {
+    Path path = wrap(createTempDir());
+    AtomicInteger onCloseCount = new AtomicInteger();
+    HandleTrackingFS provider =
+        new HandleTrackingFS("test://", path.getFileSystem()) {
+          @Override
+          protected void onClose(Path path, Object stream) {
+            onCloseCount.incrementAndGet();
+          }
+
+          @Override
+          protected void onOpen(Path path, Object stream) throws IOException {
+            throw new IOException("boom");
+          }
+        };
+    Path dir = provider.wrapPath(path);
+
+    expectThrows(IOException.class, () -> Files.newOutputStream(dir.resolve("somefile")));
+
+    expectThrows(IOException.class, () -> Files.newByteChannel(dir.resolve("somefile")));
+
+    expectThrows(IOException.class, () -> Files.newInputStream(dir.resolve("somefile")));
+
+    expectThrows(IOException.class, () -> Files.newDirectoryStream(dir));
+
+    assertEquals("onClose must not fire when onOpen failed", 0, onCloseCount.get());
+  }
+
+  /**
+   * A failure while force-closing the stream after a failed onOpen must be attached as a suppressed
+   */
+  public void testOnOpenFailurePreservedWhenCleanupCloseAlsoFails() throws IOException {
+    Path path = wrap(createTempDir());
+    IOException openFailure = new IOException("simulated onOpen failure");
+    // AssertionError because IOUtils.closeWhileHandlingException only ever re-throws an Error
+    AssertionError closeFailure = new AssertionError("simulated cleanup-close failure");
+    HandleTrackingFS flaky =
+        new HandleTrackingFS("test://", path.getFileSystem()) {
+          @Override
+          protected void onClose(Path path, Object stream) {}
+
+          @Override
+          protected void onOpen(Path path, Object stream) throws IOException {
+            throw openFailure;
+          }
+        };
+    HandleTrackingFS.CloseHook hook = new HandleTrackingFS.CloseHook();
+    Closeable stream =
+        () -> {
+          throw closeFailure;
+        };
+
+    IOException thrown =
+        expectThrows(IOException.class, () -> flaky.callOpenHook(path, stream, hook));
+    assertSame(
+        "the original onOpen failure must be thrown, not masked by the cleanup-close failure",
+        openFailure,
+        thrown);
+    assertEquals(1, thrown.getSuppressed().length);
+    assertSame(closeFailure, thrown.getSuppressed()[0]);
   }
 }
