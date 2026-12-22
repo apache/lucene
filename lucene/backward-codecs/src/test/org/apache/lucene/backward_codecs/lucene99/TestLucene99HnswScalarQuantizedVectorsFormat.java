@@ -21,6 +21,8 @@ import static org.apache.lucene.index.VectorSimilarityFunction.DOT_PRODUCT;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,6 +33,7 @@ import org.apache.lucene.document.KnnFloatVectorField;
 import org.apache.lucene.index.CodecReader;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.FloatVectorValues;
+import org.apache.lucene.index.IndexFileNames;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
@@ -44,6 +47,7 @@ import org.apache.lucene.store.FilterIndexInput;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.MMapDirectory;
+import org.apache.lucene.store.NoReuseHint;
 import org.apache.lucene.tests.index.BaseKnnVectorsFormatTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 
@@ -94,6 +98,7 @@ public class TestLucene99HnswScalarQuantizedVectorsFormat extends BaseKnnVectors
    * for sequential reads and closes them with the reader.
    */
   public void testMergeInstanceOpensTheRawVectors() throws IOException {
+    Map<String, Boolean> searchNoReuseHints = new ConcurrentHashMap<>();
     List<AtomicBoolean> mergeOpens = new CopyOnWriteArrayList<>();
     AtomicInteger mergeSlices = new AtomicInteger();
     try (Directory dir =
@@ -101,6 +106,11 @@ public class TestLucene99HnswScalarQuantizedVectorsFormat extends BaseKnnVectors
           @Override
           public IndexInput openInput(String name, IOContext context) throws IOException {
             IndexInput in = super.openInput(name, context);
+            String extension = IndexFileNames.getExtension(name);
+            if (context.hints().contains(DataAccessHint.RANDOM)
+                && ("vec".equals(extension) || "veq".equals(extension))) {
+              searchNoReuseHints.put(extension, context.hints().contains(NoReuseHint.INSTANCE));
+            }
             if (name.endsWith(".vec") == false) {
               return in;
             }
@@ -147,9 +157,11 @@ public class TestLucene99HnswScalarQuantizedVectorsFormat extends BaseKnnVectors
         }
         w.commit();
       }
+      searchNoReuseHints.clear();
       try (DirectoryReader reader = DirectoryReader.open(dir)) {
         KnnVectorsReader vectors =
             ((CodecReader) getOnlyLeafReader(reader)).getVectorReader().unwrapReaderForField("f");
+        assertEquals(Map.of("vec", true, "veq", false), searchNoReuseHints);
         assertEquals(List.of(), mergeOpens);
         KnnVectorsReader merging = vectors.getMergeInstance();
         assertEquals("the raw vectors were not opened for the merge", 1, mergeOpens.size());
