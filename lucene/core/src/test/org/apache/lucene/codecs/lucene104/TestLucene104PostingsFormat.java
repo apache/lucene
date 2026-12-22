@@ -146,8 +146,6 @@ public class TestLucene104PostingsFormat extends BasePostingsFormatTestCase {
           assertEquals(doc, noFreqs.nextDoc());
           assertEquals(doc, withFreqs.nextDoc());
           assertEquals(freqs[t][doc], withFreqs.freq());
-          // enums that do not need frequencies share a read-only buffer of ones
-          assertEquals(1, noFreqs.freq());
         }
         assertEquals(PostingsEnum.NO_MORE_DOCS, noFreqs.nextDoc());
         assertEquals(PostingsEnum.NO_MORE_DOCS, withFreqs.nextDoc());

@@ -76,6 +76,15 @@ public final class Lucene104PostingsReader extends PostingsReaderBase {
     Arrays.fill(ALL_ONES_FREQS, 1);
   }
 
+  private static boolean allOnes(int[] buffer) {
+    for (int v : buffer) {
+      if (v != 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private final IndexInput docIn;
   private final IndexInput posIn;
   private final IndexInput payIn;
@@ -511,6 +520,8 @@ public final class Lucene104PostingsReader extends PostingsReaderBase {
     }
 
     public BlockPostingsEnum reset(IntBlockTermState termState, int flags) throws IOException {
+      assert needsFreq || (freqBuffer == ALL_ONES_FREQS && allOnes(freqBuffer))
+          : "shared read-only freq buffer was modified";
       docFreq = termState.docFreq;
       singletonDocID = termState.singletonDocID;
       if (docFreq > 1) {
