@@ -1140,8 +1140,10 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
     VectorSimilarityFunction similarity = randomSimilarity();
     int numDocs = atLeast(20);
     List<Integer> docsWithVector = new ArrayList<>();
+    // the test relies on docids following indexing order
     try (Directory dir = newDirectory();
-        IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+        IndexWriter w =
+            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(newLogMergePolicy()))) {
       for (int i = 0; i < numDocs; i++) {
         Document doc = new Document();
         if (sparse == false || i % 2 == 0) {
