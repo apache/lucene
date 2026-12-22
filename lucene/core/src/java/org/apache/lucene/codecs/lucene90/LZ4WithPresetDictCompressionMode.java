@@ -130,6 +130,8 @@ public final class LZ4WithPresetDictCompressionMode extends CompressionMode {
         offsetInBytesRef -= dictLength;
 
         // Skip unneeded blocks
+        // NOTE: For stored fields, this skips only data blocks that belong entirely to earlier
+        // documents.
         int numBytesToSkip = 0;
         for (int i = 0; i < numBlocks && offsetInBlock + blockLength < offset; ++i) {
           int compressedBlockLength = compressedLengths[i + 1];
@@ -218,6 +220,9 @@ public final class LZ4WithPresetDictCompressionMode extends CompressionMode {
       if (offset >= dictLength) {
         offsetInBytesRef -= dictLength;
 
+        // Skip unneeded blocks
+        // NOTE: For stored fields, this skips only data blocks that belong entirely to earlier
+        // documents.
         int numBytesToSkip = 0;
         for (int i = 0; i < numBlocks && offsetInBlock + blockLength < offset; ++i) {
           numBytesToSkip += compressedLengths[i + 1];

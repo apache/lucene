@@ -30,6 +30,9 @@ public abstract class Lucene90DecompressingDataInput extends DataInput {
   /**
    * Skip up to {@code numBytes} decompressed bytes.
    *
+   * <p>A stored fields reader can use this method to skip bytes of an unneeded field within a
+   * document. Implementations may skip whole compressed blocks without decompressing them.
+   *
    * @return the number of bytes that were actually skipped
    */
   public abstract long skipBytesUpTo(long numBytes) throws IOException;
