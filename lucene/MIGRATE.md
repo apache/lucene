@@ -916,6 +916,12 @@ org.apache.lucene.backward_codecs.store.GroupVIntUtil.readGroupVInts(in, longDst
 The `-fast` and `-slow` CLI flags have been removed. Use `-level` (`1`-`3`;
 default `1`). Old `-fast` is the default (`1`); old `-slow` is `-level 3`.
 
+### BinaryDocValues#binaryValues has been removed (GITHUB#16286)
+
+`BinaryDocValues#binaryValues`, added in 10.6.0 and deprecated in 10.6.2, has been removed. Read
+values one by one with `advanceExact(doc)` and `binaryValue()` instead, and copy a value with
+`BytesRef.deepCopyOf` if it must outlive the next call.
+
 ## Migration from Lucene 10.5 to Lucene 10.6
 
 ### Thai analysis: output of `ThaiAnalyzer`, its default stopwords and `ThaiTokenizer` changed
