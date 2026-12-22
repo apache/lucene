@@ -41,6 +41,9 @@ import org.apache.lucene.util.IgnoreRandomChains;
  * for indexing only: at query time the overlapping unigrams and bigrams form a token graph whose
  * number of paths grows exponentially with the length of the text.
  *
+ * <p>A typo in a short query can break all of its bigrams. To still find those, index the text in a
+ * second field with only unigrams (<code>outputBigrams=false</code>), and search both fields.
+ *
  * <p>Tokens that contain anything other than Khmer letters and signs are passed through unmodified.
  */
 @IgnoreRandomChains(reason = "doesn't handle graph inputs")
@@ -55,10 +58,14 @@ public final class KhmerBigramFilter extends TokenFilter {
   private final PositionLengthAttribute posLengthAtt = addAttribute(PositionLengthAttribute.class);
 
   private final boolean outputUnigrams;
+  private final boolean outputBigrams;
   private final KhmerNormalizer normalizer = new KhmerNormalizer();
 
   /** Clusters of the current run. The last one can still grow until {@link #runClosed}. */
   private final ArrayDeque<Cluster> clusters = new ArrayDeque<>();
+
+  /** Clusters that were already output, kept for reuse. */
+  private final ArrayDeque<Cluster> free = new ArrayDeque<>();
 
   private boolean runClosed;
   private int lastEndOffset;
@@ -89,8 +96,23 @@ public final class KhmerBigramFilter extends TokenFilter {
    *     Use this for indexing only.
    */
   public KhmerBigramFilter(TokenStream in, boolean outputUnigrams) {
+    this(in, outputUnigrams, true);
+  }
+
+  /**
+   * Creates a new KhmerBigramFilter.
+   *
+   * @param outputUnigrams true if single clusters should always be output
+   * @param outputBigrams true if pairs of neighbouring clusters should be output. At least one of
+   *     the two must be true.
+   */
+  public KhmerBigramFilter(TokenStream in, boolean outputUnigrams, boolean outputBigrams) {
     super(in);
+    if (outputUnigrams == false && outputBigrams == false) {
+      throw new IllegalArgumentException("outputUnigrams and outputBigrams cannot both be false");
+    }
     this.outputUnigrams = outputUnigrams;
+    this.outputBigrams = outputBigrams;
   }
 
   @Override
@@ -98,6 +120,12 @@ public final class KhmerBigramFilter extends TokenFilter {
     while (true) {
       // the last cluster is only complete once the run is closed
       int complete = runClosed ? clusters.size() : clusters.size() - 1;
+      if (outputBigrams == false && complete >= 1) {
+        Cluster cluster = clusters.pollFirst();
+        outputUnigram(cluster);
+        release(cluster);
+        return true;
+      }
       if (complete >= 2) {
         if (outputUnigrams && bigramNext == false) {
           outputUnigram(clusters.peekFirst());
@@ -105,6 +133,7 @@ public final class KhmerBigramFilter extends TokenFilter {
         } else {
           Cluster first = clusters.pollFirst();
           outputBigram(first, clusters.peekFirst());
+          release(first);
           bigramNext = false;
           firstOfRun = false;
         }
@@ -114,8 +143,10 @@ public final class KhmerBigramFilter extends TokenFilter {
         Cluster last = clusters.pollFirst();
         if (outputUnigrams || firstOfRun) {
           outputUnigram(last);
+          release(last);
           return true;
         }
+        release(last);
       }
       if (runClosed) {
         runClosed = false;
@@ -180,6 +211,8 @@ public final class KhmerBigramFilter extends TokenFilter {
     // if a char filter changed the length, only the offsets of the whole token are known
     boolean exact = end - start == length;
     int posInc = posIncAtt.getPositionIncrement();
+    // the clusters replace the term, so do not copy it into every token
+    termAtt.setEmpty();
     State state = captureState();
 
     for (int i = 0; i < length; i++) {
@@ -195,7 +228,7 @@ public final class KhmerBigramFilter extends TokenFilter {
       if (current == null
           || current.length == MAX_CLUSTER_LENGTH
           || (KhmerNormalizer.isBase(c) && subscript == false)) {
-        current = new Cluster();
+        current = newCluster();
         current.startOffset = from;
         current.posInc = posInc;
         current.state = state;
@@ -209,6 +242,21 @@ public final class KhmerBigramFilter extends TokenFilter {
       current.chars[current.length++] = KhmerNormalizer.fold(c);
     }
     lastEndOffset = end;
+  }
+
+  private Cluster newCluster() {
+    Cluster cluster = free.pollLast();
+    if (cluster == null) {
+      return new Cluster();
+    }
+    cluster.length = 0;
+    cluster.normalized = false;
+    return cluster;
+  }
+
+  private void release(Cluster cluster) {
+    cluster.state = null;
+    free.addLast(cluster);
   }
 
   private static void appendTo(CharTermAttribute termAtt, Cluster cluster) {
@@ -254,7 +302,9 @@ public final class KhmerBigramFilter extends TokenFilter {
   @Override
   public void reset() throws IOException {
     super.reset();
-    clusters.clear();
+    while (clusters.isEmpty() == false) {
+      release(clusters.pollFirst());
+    }
     runClosed = false;
     lastEndOffset = 0;
     bigramNext = false;

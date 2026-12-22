@@ -46,11 +46,16 @@ public class KhmerBigramFilterFactory extends TokenFilterFactory {
   public static final String NAME = "khmerBigram";
 
   private final boolean outputUnigrams;
+  private final boolean outputBigrams;
 
   /** Creates a new KhmerBigramFilterFactory */
   public KhmerBigramFilterFactory(Map<String, String> args) {
     super(args);
-    outputUnigrams = getBoolean(args, "outputUnigrams", false);
+    outputBigrams = getBoolean(args, "outputBigrams", true);
+    outputUnigrams = getBoolean(args, "outputUnigrams", outputBigrams == false);
+    if (outputUnigrams == false && outputBigrams == false) {
+      throw new IllegalArgumentException("outputUnigrams and outputBigrams cannot both be false");
+    }
     if (!args.isEmpty()) {
       throw new IllegalArgumentException("Unknown parameters: " + args);
     }
@@ -63,6 +68,6 @@ public class KhmerBigramFilterFactory extends TokenFilterFactory {
 
   @Override
   public TokenStream create(TokenStream input) {
-    return new KhmerBigramFilter(input, outputUnigrams);
+    return new KhmerBigramFilter(input, outputUnigrams, outputBigrams);
   }
 }

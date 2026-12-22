@@ -30,11 +30,16 @@ public class TestKhmerBigramFilter extends BaseTokenStreamTestCase {
   private Analyzer unibi;
 
   private static Analyzer analyzer(boolean outputUnigrams) {
+    return analyzer(outputUnigrams, true);
+  }
+
+  private static Analyzer analyzer(boolean outputUnigrams, boolean outputBigrams) {
     return new Analyzer() {
       @Override
       protected TokenStreamComponents createComponents(String fieldName) {
         Tokenizer t = new StandardTokenizer();
-        return new TokenStreamComponents(t, new KhmerBigramFilter(t, outputUnigrams));
+        return new TokenStreamComponents(
+            t, new KhmerBigramFilter(t, outputUnigrams, outputBigrams));
       }
     };
   }
@@ -80,6 +85,27 @@ public class TestKhmerBigramFilter extends BaseTokenStreamTestCase {
         },
         new int[] {1, 0, 1, 0, 1},
         new int[] {1, 2, 1, 2, 1});
+  }
+
+  public void testOnlyUnigrams() throws IOException {
+    try (Analyzer unigrams = analyzer(true, false)) {
+      assertAnalyzesTo(
+          unigrams,
+          "abc ជានិច្ច ស្រី",
+          new String[] {"abc", "ជា", "និ", "ច្ច", "ស្រី"},
+          new int[] {0, 4, 6, 8, 12},
+          new int[] {3, 6, 8, 11, 16},
+          new int[] {1, 1, 1, 1, 1});
+      // one wrong letter in a short word breaks both bigrams, but not the other two clusters
+      assertAnalyzesTo(unigrams, "ជាមិច្ច", new String[] {"ជា", "មិ", "ច្ច"});
+      checkRandomData(random(), unigrams, 100 * RANDOM_MULTIPLIER);
+    }
+  }
+
+  public void testNoOutput() {
+    expectThrows(
+        IllegalArgumentException.class,
+        () -> new KhmerBigramFilter(new KeywordTokenizer(), false, false));
   }
 
   public void testSingleCluster() throws IOException {

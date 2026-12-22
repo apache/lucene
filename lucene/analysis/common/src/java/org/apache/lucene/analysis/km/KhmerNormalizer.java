@@ -104,6 +104,9 @@ final class KhmerNormalizer {
       return len;
     }
     unifyLookalikes(s, len);
+    if (isCanonical(s, len)) {
+      return len;
+    }
     scratch = ArrayUtil.grow(scratch, len);
     scratch[0] = s[0];
     int out = 1;
@@ -126,6 +129,20 @@ final class KhmerNormalizer {
       }
     }
     return composeVowels(s, out);
+  }
+
+  /** Most text is already in order, so check that first. May return false for ordered clusters. */
+  private static boolean isCanonical(char[] s, int len) {
+    int previous = -1;
+    for (int i = 1, unit; i < len; i += unit) {
+      unit = unitLength(s, i, len);
+      int kind = kind(s, i, unit);
+      if (kind <= previous) {
+        return false;
+      }
+      previous = kind;
+    }
+    return true;
   }
 
   /** Replaces characters that cannot be told apart in this cluster once it is rendered. */

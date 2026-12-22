@@ -37,6 +37,13 @@ public class TestKhmerBigramFilterFactory extends BaseTokenStreamFactoryTestCase
     assertTokenStreamContents(stream, new String[] {"ជា", "ជានិ", "និ", "និច្ច", "ច្ច"});
   }
 
+  public void testOnlyUnigrams() throws Exception {
+    Reader reader = new StringReader("ជានិច្ច");
+    TokenStream stream = whitespaceMockTokenizer(reader);
+    stream = tokenFilterFactory("khmerBigram", "outputBigrams", "false").create(stream);
+    assertTokenStreamContents(stream, new String[] {"ជា", "និ", "ច្ច"});
+  }
+
   public void testBogusArguments() throws Exception {
     IllegalArgumentException expected =
         expectThrows(
