@@ -18,6 +18,12 @@ Bug Fixes
 
 ======================= Lucene 10.6.1 =======================
 
+API Changes
+---------------------
+
+* GITHUB#16286: Deprecate BinaryDocValues#binaryValues. Use advanceExact and binaryValue instead.
+  (Martijn van Groningen)
+
 Bug Fixes
 ---------------------
 * GITHUB#16931: Fix MMapDirectory losing shared arena grouping when an old arena closes and removes

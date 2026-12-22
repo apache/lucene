@@ -79,7 +79,10 @@ public abstract class BinaryDocValues extends DocValuesIterator {
    * @param docs the buffer of doc IDs whose values should be looked up
    * @param values the buffer of values to fill; entries are set to {@code null} when a document
    *     doesn't have a value
+   * @deprecated This method will be removed in 11.0. Use {@link #advanceExact(int)} and {@link
+   *     #binaryValue()} instead.
    */
+  @Deprecated
   public void binaryValues(int size, int[] docs, BytesRef[] values) throws IOException {
     binaryValues(size, docs, 0, values, 0);
   }
@@ -95,7 +98,11 @@ public abstract class BinaryDocValues extends DocValuesIterator {
    * @param values the buffer of values to fill; entries are set to {@code null} when a document
    *     doesn't have a value
    * @param valuesOffset first position in {@code values} to write
+   * @deprecated This method will be removed in 11.0. Some implementations can cause large
+   *     allocations and overflows. Use {@link #advanceExact(int)} and {@link #binaryValue()}
+   *     instead.
    */
+  @Deprecated
   public void binaryValues(
       int size, int[] docs, int docsOffset, BytesRef[] values, int valuesOffset)
       throws IOException {
