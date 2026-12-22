@@ -23,7 +23,11 @@ import java.io.OutputStream;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Basic tests for HandleTrackingFS */
@@ -155,5 +159,41 @@ public class TestHandleTrackingFS extends MockFileSystemTestCase {
         thrown);
     assertEquals(1, thrown.getSuppressed().length);
     assertSame(closeFailure, thrown.getSuppressed()[0]);
+  }
+
+  /**
+   * Test that a failed open does not run WindowsFS's close bookkeeping when the directory is
+   * deleted while it is being opened and recreated before the handle is cleaned up
+   */
+  public void testOpenDirectoryDeletedAndRecreatedDuringOpen() throws IOException {
+    final Path raw = Files.createDirectory(FilterPath.unwrap(createTempDir()).resolve("dir"));
+    final AtomicBoolean deleteOnNextReadAttributes = new AtomicBoolean(true);
+    // deletes the directory just before WindowsFS reads its file key on open, recreates it after
+    FilterFileSystemProvider deleteAndRecreate =
+        new FilterFileSystemProvider("deleterecreate://", raw.getFileSystem()) {
+          @Override
+          public <A extends BasicFileAttributes> A readAttributes(
+              Path path, Class<A> type, LinkOption... options) throws IOException {
+            if (deleteOnNextReadAttributes.compareAndSet(true, false)) {
+              Files.delete(raw);
+              try {
+                return super.readAttributes(path, type, options);
+              } finally {
+                Files.createDirectory(raw);
+              }
+            }
+            return super.readAttributes(path, type, options);
+          }
+        };
+    Path path = deleteAndRecreate.wrapPath(raw);
+    WindowsFS provider = new WindowsFS(path.getFileSystem());
+    final Path dir = provider.wrapPath(path);
+    expectThrows(NoSuchFileException.class, () -> Files.newDirectoryStream(dir));
+    assertFalse("hook was not triggered", deleteOnNextReadAttributes.get());
+    assertTrue(Files.isDirectory(dir));
+    assertEquals(
+        "File handle leaked - open failed but still registered",
+        0,
+        ((WindowsFS) dir.getFileSystem().provider()).openFiles.size());
   }
 }
