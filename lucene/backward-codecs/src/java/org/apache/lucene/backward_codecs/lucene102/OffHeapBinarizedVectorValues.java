@@ -19,6 +19,7 @@ package org.apache.lucene.backward_codecs.lucene102;
 import static org.apache.lucene.util.quantization.OptimizedScalarQuantizer.discretize;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.lucene90.IndexedDISI;
@@ -257,8 +258,7 @@ public abstract class OffHeapBinarizedVectorValues extends BinarizedByteVectorVa
   /** Sparse off-heap binarized vector values */
   private static class SparseOffHeapVectorValues extends OffHeapBinarizedVectorValues {
     private final DirectMonotonicReader ordToDoc;
-    private final IndexedDISI disi;
-    // dataIn was used to init a new IndexedDIS for #randomAccess()
+    // used to create a new IndexedDISI for each #iterator()
     private final IndexInput dataIn;
     private final OrdToDocDISIReaderConfiguration configuration;
 
@@ -286,7 +286,6 @@ public abstract class OffHeapBinarizedVectorValues extends BinarizedByteVectorVa
       this.configuration = configuration;
       this.dataIn = dataIn;
       this.ordToDoc = configuration.getDirectMonotonicReader(dataIn);
-      this.disi = configuration.getIndexedDISI(dataIn);
     }
 
     @Override
@@ -329,7 +328,11 @@ public abstract class OffHeapBinarizedVectorValues extends BinarizedByteVectorVa
 
     @Override
     public DocIndexIterator iterator() {
-      return IndexedDISI.asDocIndexIterator(disi);
+      try {
+        return IndexedDISI.asDocIndexIterator(configuration.getIndexedDISI(dataIn));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
 
     @Override

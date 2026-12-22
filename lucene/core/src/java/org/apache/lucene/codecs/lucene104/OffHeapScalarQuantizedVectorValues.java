@@ -17,6 +17,7 @@
 package org.apache.lucene.codecs.lucene104;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.lucene90.IndexedDISI;
@@ -369,8 +370,7 @@ public abstract class OffHeapScalarQuantizedVectorValues extends QuantizedByteVe
   /** Sparse off-heap scalar quantized vector values */
   private static class SparseOffHeapVectorValues extends OffHeapScalarQuantizedVectorValues {
     private final DirectMonotonicReader ordToDoc;
-    private final IndexedDISI disi;
-    // dataIn was used to init a new IndexedDIS for #randomAccess()
+    // used to create a new IndexedDISI for each #iterator()
     private final IndexInput dataIn;
     private final OrdToDocDISIReaderConfiguration configuration;
 
@@ -401,7 +401,6 @@ public abstract class OffHeapScalarQuantizedVectorValues extends QuantizedByteVe
       this.configuration = configuration;
       this.dataIn = dataIn;
       this.ordToDoc = configuration.getDirectMonotonicReader(dataIn);
-      this.disi = configuration.getIndexedDISI(dataIn);
     }
 
     @Override
@@ -446,7 +445,11 @@ public abstract class OffHeapScalarQuantizedVectorValues extends QuantizedByteVe
 
     @Override
     public DocIndexIterator iterator() {
-      return IndexedDISI.asDocIndexIterator(disi);
+      try {
+        return IndexedDISI.asDocIndexIterator(configuration.getIndexedDISI(dataIn));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
 
     @Override
