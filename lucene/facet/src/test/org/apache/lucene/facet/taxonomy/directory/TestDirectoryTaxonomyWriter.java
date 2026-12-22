@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.facet.DrillDownQuery;
@@ -43,6 +44,9 @@ import org.apache.lucene.index.SegmentInfos;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.store.AlreadyClosedException;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
+import org.apache.lucene.store.IOContext;
+import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.IOUtils;
@@ -549,5 +553,43 @@ public class TestDirectoryTaxonomyWriter extends FacetTestCase {
 
     srcTaxoDir.close();
     targetTaxoDir.close();
+  }
+
+  public void testCloseClosesResourcesWhenCommitThrows() throws Exception {
+    Directory dir = newDirectory();
+    AtomicBoolean failOutput = new AtomicBoolean(false);
+    Directory failingDir =
+        new FilterDirectory(dir) {
+          @Override
+          public IndexOutput createOutput(String name, IOContext context) throws IOException {
+            if (failOutput.get()) {
+              throw new IOException("injected failure");
+            }
+            return super.createOutput(name, context);
+          }
+        };
+    AtomicBoolean cacheClosed = new AtomicBoolean(false);
+    TaxonomyWriterCache cache =
+        new LruTaxonomyWriterCache(10) {
+          @Override
+          public synchronized void close() {
+            super.close();
+            cacheClosed.set(true);
+          }
+        };
+
+    DirectoryTaxonomyWriter writer =
+        new DirectoryTaxonomyWriter(failingDir, OpenMode.CREATE_OR_APPEND, cache);
+    writer.addCategory(new FacetLabel("a"));
+    failOutput.set(true);
+
+    expectThrows(IOException.class, writer::close);
+
+    assertTrue("taxonomy cache should be closed when commit fails", cacheClosed.get());
+    failOutput.set(false);
+    // the internal index writer must have released its write lock
+    IndexWriter reopened = new IndexWriter(failingDir, new IndexWriterConfig(null));
+    reopened.close();
+    dir.close();
   }
 }
