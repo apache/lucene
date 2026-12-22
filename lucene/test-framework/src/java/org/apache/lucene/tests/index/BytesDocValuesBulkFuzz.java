@@ -43,7 +43,7 @@ import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.FixedBitSet;
 
 /**
- * Fuzzes the bulk methods of {@link BinaryDocValues}, {@link SortedDocValues} and {@link
+ * Fuzzes {@link BinaryDocValues}, and the bulk methods of {@link SortedDocValues} and {@link
  * SortedSetDocValues}.
  */
 final class BytesDocValuesBulkFuzz extends DocValuesBulkFuzz {
@@ -253,32 +253,11 @@ final class BytesDocValuesBulkFuzz extends DocValuesBulkFuzz {
     @Override
     void checkExtras() throws IOException {
       switch (kind) {
-        case BINARY -> checkBulkValues();
+        case BINARY -> {} // no bulk methods to check
         case SORTED -> checkOrdinalRangeIntoBitSet();
         case SORTED_SET -> checkOrdinalRangeIntoBitSet();
         // $CASES-OMITTED$
         default -> throw new AssertionError(kind);
-      }
-    }
-
-    // reads the values of some docs at once, with offsets in the arrays of docs and values
-    private void checkBulkValues() throws IOException {
-      for (int round = 0; round < 3; round++) {
-        BinaryDocValues binary = reader.getBinaryDocValues(FIELD);
-        if (binary == null) {
-          return;
-        }
-        Batch batch = randomBatch();
-        BytesRef[] actual = new BytesRef[batch.valuesOffset() + batch.size()];
-        binary.binaryValues(
-            batch.size(), batch.docs(), batch.docsOffset(), actual, batch.valuesOffset());
-        for (int i = 0; i < batch.size(); i++) {
-          int doc = batch.docs()[batch.docsOffset() + i];
-          if (isLive(doc)) {
-            BytesRef expected = hasValue(ids[doc]) ? values[ids[doc]][0] : null;
-            assertEquals("bulk value of doc " + doc, expected, actual[batch.valuesOffset() + i]);
-          }
-        }
       }
     }
 
