@@ -28,8 +28,11 @@ import org.apache.lucene.document.Field;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.Term;
 import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.PrefixQuery;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.BaseTokenStreamTestCase;
 import org.apache.lucene.tests.index.RandomIndexWriter;
@@ -42,6 +45,10 @@ public class TestKhmerAnalyzer extends BaseTokenStreamTestCase {
   private static final String TITLE = "នឹកអូនជានិច្ច";
 
   private static int count(Analyzer analyzer, String text, String query) throws IOException {
+    return count(analyzer, text, new QueryBuilder(analyzer).createBooleanQuery("title", query));
+  }
+
+  private static int count(Analyzer analyzer, String text, Query query) throws IOException {
     try (Directory dir = newDirectory()) {
       try (RandomIndexWriter w =
           new RandomIndexWriter(random(), dir, newIndexWriterConfig(analyzer))) {
@@ -50,8 +57,7 @@ public class TestKhmerAnalyzer extends BaseTokenStreamTestCase {
         w.addDocument(doc);
       }
       try (IndexReader reader = DirectoryReader.open(dir)) {
-        Query q = new QueryBuilder(analyzer).createBooleanQuery("title", query);
-        return new IndexSearcher(reader).count(q);
+        return new IndexSearcher(reader).count(query);
       }
     }
   }
@@ -71,6 +77,18 @@ public class TestKhmerAnalyzer extends BaseTokenStreamTestCase {
         assertEquals(query, 0, count(standard, TITLE, query));
       }
       assertEquals(0, count(khmer, TITLE, "ភ្នំពេញ"));
+    }
+  }
+
+  /** The last cluster is incomplete, so its bigram is only a prefix of the one in the title. */
+  public void testFindsUnfinishedWord() throws IOException {
+    try (Analyzer khmer = new KhmerAnalyzer()) {
+      for (String[] c : new String[][] {{TITLE, "និច"}, {TITLE, "អូនជ"}, {"លួចស្រឡាញ់", "ស្រឡ"}}) {
+        List<String> terms = terms(khmer, c[1]);
+        Term last = new Term("title", terms.get(terms.size() - 1));
+        assertEquals(c[1], 0, count(khmer, c[0], new TermQuery(last)));
+        assertEquals(c[1], 1, count(khmer, c[0], new PrefixQuery(last)));
+      }
     }
   }
 

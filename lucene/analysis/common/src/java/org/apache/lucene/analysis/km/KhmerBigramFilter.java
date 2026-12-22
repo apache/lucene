@@ -41,8 +41,12 @@ import org.apache.lucene.util.IgnoreRandomChains;
  * for indexing only: at query time the overlapping unigrams and bigrams form a token graph whose
  * number of paths grows exponentially with the length of the text.
  *
+ * <p>Any part of a sentence shares its bigrams with the whole sentence. To also match a word that
+ * is not typed to the end, search for the last bigram of the query as a prefix.
+ *
  * <p>A typo in a short query can break all of its bigrams. To still find those, index the text in a
  * second field with only unigrams (<code>outputBigrams=false</code>), and search both fields.
+ * Single clusters are common, so require most of them to match, close to each other.
  *
  * <p>Tokens that contain anything other than Khmer letters and signs are passed through unmodified.
  */
