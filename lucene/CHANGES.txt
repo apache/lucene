@@ -262,6 +262,10 @@ API Changes
 
 New Features
 ---------------------
+* GITHUB#17194: Add KhmerBigramFilter and KhmerAnalyzer (org.apache.lucene.analysis.km): splits Khmer
+  text into clusters, folds typing order and look-alike spellings, and indexes pairs of neighboring
+  clusters. (Evan Ly)
+
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
   and stop word list, with Turkish lower-casing of dotted and dotless i. (Ismat Samadov)
 
