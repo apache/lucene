@@ -21,7 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
+import org.apache.lucene.analysis.Tokenizer;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
+import org.apache.lucene.analysis.standard.StandardTokenizer;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
@@ -77,6 +79,30 @@ public class TestKhmerAnalyzer extends BaseTokenStreamTestCase {
         assertEquals(query, 0, count(standard, TITLE, query));
       }
       assertEquals(0, count(khmer, TITLE, "ភ្នំពេញ"));
+    }
+  }
+
+  /** Many common words are one cluster: index unigrams and bigrams, search with bigrams. */
+  public void testFindsWordOfOneCluster() throws IOException {
+    String title = "ចម្រៀងអ្នកលក់ផ្កា"; // "Song of the flower seller"
+    Analyzer unigramsAndBigrams =
+        new Analyzer() {
+          @Override
+          protected TokenStreamComponents createComponents(String fieldName) {
+            Tokenizer source = new StandardTokenizer();
+            return new TokenStreamComponents(source, new KhmerBigramFilter(source, true));
+          }
+        };
+    try (Analyzer index = unigramsAndBigrams;
+        Analyzer search = new KhmerAnalyzer()) {
+      QueryBuilder builder = new QueryBuilder(search);
+      for (String query : new String[] {"ផ្កា", "លក់ផ្កា", "ចម្រៀង", title}) {
+        assertEquals(query, 1, count(index, title, builder.createBooleanQuery("title", query)));
+        assertEquals(query, 1, count(index, title, builder.createPhraseQuery("title", query)));
+      }
+      assertEquals(0, count(index, title, builder.createBooleanQuery("title", "ស្រី")));
+      // without unigrams in the index it is not found
+      assertEquals(0, count(search, title, "ផ្កា"));
     }
   }
 

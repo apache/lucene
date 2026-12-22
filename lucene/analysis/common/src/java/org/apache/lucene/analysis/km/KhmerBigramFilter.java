@@ -36,10 +36,11 @@ import org.apache.lucene.util.IgnoreRandomChains;
  * joins neighbouring clusters into bigrams. It does not use a dictionary, so names, loanwords and
  * misspelled words are handled like any other text.
  *
- * <p>A cluster without neighbours is output as a unigram. Set <code>outputUnigrams</code> to always
- * output unigrams too, so that a query for a single cluster matches inside longer text. Use that
- * for indexing only: at query time the overlapping unigrams and bigrams form a token graph whose
- * number of paths grows exponentially with the length of the text.
+ * <p>A cluster without neighbours is output as a unigram. Many common words are a single cluster.
+ * To find those inside longer text, set <code>outputUnigrams</code> in the analyzer that is used
+ * for indexing, and leave it off in the one that is used for searching. At query time the
+ * overlapping unigrams and bigrams form a token graph whose number of paths grows exponentially
+ * with the length of the text.
  *
  * <p>Any part of a sentence shares its bigrams with the whole sentence. To also match a word that
  * is not typed to the end, search for the last bigram of the query as a prefix.
