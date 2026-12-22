@@ -1125,6 +1125,57 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
     }
   }
 
+  /**
+   * Every call to {@link KnnVectorValues#iterator()} must return an independent iterator that
+   * starts on -1 and visits every document with a vector, on dense and sparse fields.
+   */
+  public void testIteratorsAreIndependent() throws Exception {
+    doTestIteratorsAreIndependent(false);
+    doTestIteratorsAreIndependent(true);
+  }
+
+  private void doTestIteratorsAreIndependent(boolean sparse) throws Exception {
+    VectorEncoding encoding = randomVectorEncoding();
+    int dimension = 2 * TestUtil.nextInt(random(), 1, 10);
+    VectorSimilarityFunction similarity = randomSimilarity();
+    int numDocs = atLeast(20);
+    List<Integer> docsWithVector = new ArrayList<>();
+    // the test relies on docids following indexing order
+    try (Directory dir = newDirectory();
+        IndexWriter w =
+            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(newLogMergePolicy()))) {
+      for (int i = 0; i < numDocs; i++) {
+        Document doc = new Document();
+        if (sparse == false || i % 2 == 0) {
+          addRandomVectorField(doc, "v", encoding, dimension, similarity);
+          docsWithVector.add(i);
+        }
+        w.addDocument(doc);
+      }
+      w.forceMerge(1);
+      try (IndexReader r = DirectoryReader.open(w)) {
+        LeafReader leaf = getOnlyLeafReader(r);
+        KnnVectorValues values =
+            switch (encoding) {
+              case BYTE -> leaf.getByteVectorValues("v");
+              case FLOAT32 -> leaf.getFloatVectorValues("v");
+            };
+        KnnVectorValues.DocIndexIterator first = values.iterator();
+        assertEquals(docsWithVector.get(0).intValue(), first.nextDoc());
+        assertEquals(docsWithVector.get(1).intValue(), first.nextDoc());
+
+        KnnVectorValues.DocIndexIterator second = values.iterator();
+        assertEquals(-1, second.docID());
+        for (int expected : docsWithVector) {
+          assertEquals(expected, second.nextDoc());
+        }
+        assertEquals(NO_MORE_DOCS, second.nextDoc());
+        // advancing the second iterator did not move the first one
+        assertEquals(docsWithVector.get(1).intValue(), first.docID());
+      }
+    }
+  }
+
   public void testFloatVectorScorerIteration() throws Exception {
     IndexWriterConfig iwc = newIndexWriterConfig();
     if (random().nextBoolean()) {
@@ -1405,13 +1456,14 @@ public abstract class BaseKnnVectorsFormatTestCase extends BaseIndexFileFormatTe
         ByteVectorValues vectorValues = leaf.getByteVectorValues(fieldName);
         assertEquals(2, vectorValues.dimension());
         assertEquals(3, vectorValues.size());
-        assertEquals("1", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        KnnVectorValues.DocIndexIterator iterator = vectorValues.iterator();
+        assertEquals("1", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(-1, vectorValues.vectorValue(0)[0], 0);
-        assertEquals("2", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        assertEquals("2", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(1, vectorValues.vectorValue(1)[0], 0);
-        assertEquals("4", storedFields.document(vectorValues.iterator().nextDoc()).get("id"));
+        assertEquals("4", storedFields.document(iterator.nextDoc()).get("id"));
         assertEquals(0, vectorValues.vectorValue(2)[0], 0);
-        assertEquals(NO_MORE_DOCS, vectorValues.iterator().nextDoc());
+        assertEquals(NO_MORE_DOCS, iterator.nextDoc());
       }
     }
   }
