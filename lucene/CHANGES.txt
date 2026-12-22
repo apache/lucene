@@ -637,6 +637,8 @@ Bug Fixes
 * GITHUB#17049: KnnVectorValues#iterator() now returns an independent iterator on each call for
   sparse vector fields, as it already did for dense ones. (Chang Yong Lik)
 
+* GITHUB#XXXXX: Fix ByteBuffersDataOutput.writeLongString splitting a surrogate pair. (neoremind)
+
 Changes in Runtime Behavior
 ---------------------
 * GITHUB#14187: The query cache is now disabled by default. (Adrien Grand)
