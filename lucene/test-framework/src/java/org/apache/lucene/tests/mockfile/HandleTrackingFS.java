@@ -31,7 +31,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileAttribute;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import org.apache.lucene.util.IORunnable;
 import org.apache.lucene.util.IOUtils;
 
 /**
@@ -80,33 +79,15 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
    */
   protected abstract void onClose(Path path, Object stream) throws IOException;
 
-  /** Holds the onClose notification for one handle; installed only if its onOpen call succeeds. */
-  static final class CloseHook {
-    private IORunnable onClose;
-    private boolean fired;
-
-    void install(IORunnable onClose) {
-      this.onClose = onClose;
-    }
-
-    void fire() throws IOException {
-      if (!fired) {
-        fired = true;
-        if (onClose != null) {
-          onClose.run();
-        }
-      }
-    }
-  }
-
   /** Helper method, to deal with onOpen() throwing exception. */
-  final void callOpenHook(Path path, Closeable stream, CloseHook closeHook) throws IOException {
+  final void callOpenHook(Path path, Closeable stream, Closeable delegateStream)
+      throws IOException {
     try {
       onOpen(path, stream);
-      closeHook.install(() -> onClose(path, stream));
     } catch (Throwable openFailure) {
       try {
-        IOUtils.closeWhileHandlingException(stream);
+        // close the delegate, since closing the wrapper would call onClose for a failed onOpen
+        IOUtils.closeWhileHandlingException(delegateStream);
       } catch (Throwable suppressed) {
         openFailure.addSuppressed(suppressed);
       }
@@ -116,14 +97,19 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
 
   @Override
   public InputStream newInputStream(Path path, OpenOption... options) throws IOException {
-    CloseHook closeHook = new CloseHook();
+    InputStream delegateStream = super.newInputStream(path, options);
     InputStream stream =
-        new FilterInputStream2(super.newInputStream(path, options)) {
+        new FilterInputStream2(delegateStream) {
+
+          boolean closed;
 
           @Override
           public void close() throws IOException {
             try {
-              closeHook.fire();
+              if (!closed) {
+                closed = true;
+                onClose(path, this);
+              }
             } finally {
               super.close();
             }
@@ -144,20 +130,25 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(path, stream, closeHook);
+    callOpenHook(path, stream, delegateStream);
     return stream;
   }
 
   @Override
   public OutputStream newOutputStream(final Path path, OpenOption... options) throws IOException {
-    CloseHook closeHook = new CloseHook();
+    OutputStream delegateStream = delegate.newOutputStream(toDelegate(path), options);
     OutputStream stream =
-        new FilterOutputStream2(delegate.newOutputStream(toDelegate(path), options)) {
+        new FilterOutputStream2(delegateStream) {
+
+          boolean closed;
 
           @Override
           public void close() throws IOException {
             try {
-              closeHook.fire();
+              if (!closed) {
+                closed = true;
+                onClose(path, this);
+              }
             } finally {
               super.close();
             }
@@ -178,23 +169,28 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(path, stream, closeHook);
+    callOpenHook(path, stream, delegateStream);
     return stream;
   }
 
   @Override
   public FileChannel newFileChannel(
       Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
-    CloseHook closeHook = new CloseHook();
+    FileChannel delegateChannel = delegate.newFileChannel(toDelegate(path), options, attrs);
     FileChannel channel =
-        new FilterFileChannel(delegate.newFileChannel(toDelegate(path), options, attrs)) {
+        new FilterFileChannel(delegateChannel) {
+
+          boolean closed;
 
           @Override
           protected void implCloseChannel() throws IOException {
-            try {
-              closeHook.fire();
-            } finally {
-              super.implCloseChannel();
+            if (!closed) {
+              closed = true;
+              try {
+                onClose(path, this);
+              } finally {
+                super.implCloseChannel();
+              }
             }
           }
 
@@ -213,7 +209,7 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(path, channel, closeHook);
+    callOpenHook(path, channel, delegateChannel);
     return channel;
   }
 
@@ -224,15 +220,20 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
       ExecutorService executor,
       FileAttribute<?>... attrs)
       throws IOException {
-    CloseHook closeHook = new CloseHook();
+    AsynchronousFileChannel delegateChannel =
+        super.newAsynchronousFileChannel(path, options, executor, attrs);
     AsynchronousFileChannel channel =
-        new FilterAsynchronousFileChannel(
-            super.newAsynchronousFileChannel(path, options, executor, attrs)) {
+        new FilterAsynchronousFileChannel(delegateChannel) {
+
+          boolean closed;
 
           @Override
           public void close() throws IOException {
             try {
-              closeHook.fire();
+              if (!closed) {
+                closed = true;
+                onClose(path, this);
+              }
             } finally {
               super.close();
             }
@@ -253,21 +254,26 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(path, channel, closeHook);
+    callOpenHook(path, channel, delegateChannel);
     return channel;
   }
 
   @Override
   public SeekableByteChannel newByteChannel(
       Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs) throws IOException {
-    CloseHook closeHook = new CloseHook();
+    SeekableByteChannel delegateChannel = super.newByteChannel(path, options, attrs);
     SeekableByteChannel channel =
-        new FilterSeekableByteChannel(super.newByteChannel(path, options, attrs)) {
+        new FilterSeekableByteChannel(delegateChannel) {
+
+          boolean closed;
 
           @Override
           public void close() throws IOException {
             try {
-              closeHook.fire();
+              if (!closed) {
+                closed = true;
+                onClose(path, this);
+              }
             } finally {
               super.close();
             }
@@ -288,7 +294,7 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(path, channel, closeHook);
+    callOpenHook(path, channel, delegateChannel);
     return channel;
   }
 
@@ -302,15 +308,20 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return filter.accept(wrapPath(entry));
           }
         };
-    DirectoryStream<Path> stream = delegate.newDirectoryStream(toDelegate(dir), wrappedFilter);
-    CloseHook closeHook = new CloseHook();
-    stream =
-        new FilterDirectoryStream(stream, fileSystem) {
+    DirectoryStream<Path> delegateStream =
+        delegate.newDirectoryStream(toDelegate(dir), wrappedFilter);
+    DirectoryStream<Path> stream =
+        new FilterDirectoryStream(delegateStream, fileSystem) {
+
+          boolean closed;
 
           @Override
           public void close() throws IOException {
             try {
-              closeHook.fire();
+              if (!closed) {
+                closed = true;
+                onClose(dir, this);
+              }
             } finally {
               super.close();
             }
@@ -331,7 +342,7 @@ public abstract class HandleTrackingFS extends FilterFileSystemProvider {
             return this == obj;
           }
         };
-    callOpenHook(dir, stream, closeHook);
+    callOpenHook(dir, stream, delegateStream);
     return stream;
   }
 }

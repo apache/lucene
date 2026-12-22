@@ -141,14 +141,14 @@ public class TestHandleTrackingFS extends MockFileSystemTestCase {
             throw openFailure;
           }
         };
-    HandleTrackingFS.CloseHook hook = new HandleTrackingFS.CloseHook();
-    Closeable stream =
+    Closeable stream = () -> fail("stream must not be closed directly");
+    Closeable delegateStream =
         () -> {
           throw closeFailure;
         };
 
     IOException thrown =
-        expectThrows(IOException.class, () -> flaky.callOpenHook(path, stream, hook));
+        expectThrows(IOException.class, () -> flaky.callOpenHook(path, stream, delegateStream));
     assertSame(
         "the original onOpen failure must be thrown, not masked by the cleanup-close failure",
         openFailure,
