@@ -3,6 +3,14 @@ Lucene Change Log
 For more information on past and future Lucene versions, please see:
 http://s.apache.org/luceneversions
 
+======================= Lucene 10.6.2 =======================
+
+API Changes
+---------------------
+
+* GITHUB#16286: Deprecate BinaryDocValues#binaryValues. Use advanceExact and binaryValue instead.
+  (Martijn van Groningen)
+
 ======================= Lucene 10.6.0 =======================
 
 API Changes
