@@ -220,6 +220,9 @@ API Changes
   MultiCollector now uses it to pass DocIdStreams to all its collectors instead of collecting doc
   IDs one by one. (Ankit Jain)
 
+* GITHUB#16286: Deprecate BinaryDocValues#binaryValues. Use advanceExact and binaryValue instead.
+  (Martijn van Groningen)
+
 New Features
 ---------------------
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
