@@ -26,14 +26,14 @@ The constructor `HnswGraphSearcher(NeighborQueue, BitSet)` is now
 `VisitedSet`. This interface has the `set`, `getAndSet` and `clear` methods of `BitSet`; create one
 with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
+## Migration from Lucene 10.x to Lucene 11.0
+
 ### Merges with several merge workers read vectors through copy() (GITHUB#16871)
 
 With `numMergeWorkers > 1`, `Lucene104HnswScalarQuantizedVectorsFormat` now also computes the
 centroid and quantizes the merged vectors on its merge workers. Each worker reads the vectors of
 the merged segments through `KnnVectorValues#copy()`, so a reader that wraps vector values, such as
 a `FilterCodecReader`, must implement `copy()`. Merges with one worker, the default, do not call it.
-
-## Migration from Lucene 10.x to Lucene 11.0
 
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
 
@@ -923,6 +923,12 @@ default `1`). Old `-fast` is the default (`1`); old `-slow` is `-level 3`.
 ### `IndexSearcher.search()` requires a `CollectorManager` (GITHUB#16085)
 
 The search methods that accepted `Collector` have been removed. Collectors must be rewritten to be thread safe and provided by a wrapping `CollectorManager.newCollector()`. The manager will generally need to merge results from multiple Collectors in its `reduce()` method.
+
+### BinaryDocValues#binaryValues has been removed (GITHUB#16286)
+
+`BinaryDocValues#binaryValues`, added in 10.6.0 and deprecated in 10.6.2, has been removed. Read
+values one by one with `advanceExact(doc)` and `binaryValue()` instead, and copy a value with
+`BytesRef.deepCopyOf` if it must outlive the next call.
 
 ## Migration from Lucene 10.5 to Lucene 10.6
 

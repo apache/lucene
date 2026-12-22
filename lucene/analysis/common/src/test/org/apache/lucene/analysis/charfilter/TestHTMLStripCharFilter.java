@@ -17,6 +17,7 @@
 package org.apache.lucene.analysis.charfilter;
 
 import java.io.BufferedReader;
+import java.io.FilterReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -316,6 +317,115 @@ public class TestHTMLStripCharFilter extends BaseTokenStreamTestCase {
           .append(' '); // tack on enough to go beyond the mark readahead limit, since <?> makes
       // HTMLStripCharFilter think it is a processing instruction
     }
+  }
+
+  /**
+   * Moves markup across the scanner's buffer refill boundary and checks that the stripped text and
+   * the corrected offsets only shift by the length of the plain-text prefix.
+   */
+  public void testMarkupAcrossRefillBoundary() throws Exception {
+    String[] snippets = {
+      "x &amp; &#x1F600; &#128512; &lt;y&gt; &nbsp;&bogus; z",
+      "x \uD83D\uDE00 <b>bold</b>\uD83D\uDE00<i \uD83D\uDE00='\uD83D\uDE00'>i</i> z",
+      "x <!-- a comment -- with -- dashes --> <p>para</p> <br/> z",
+      "x <a href=\"h\" title='t'>link</a> <foo bar=baz\n qux> <?pi x?> z",
+      "x <![CDATA[ <kept> & ]]> <script>a<b</script><style>p{}</style> z",
+      "x < y &amp &#xZZ; &#; <b </ <!-- z",
+    };
+    assertEquals("x & \uD83D\uDE00 \uD83D\uDE00 <y>  &bogus; z", strip(snippets[0]));
+    assertEquals("x  \npara\n \n z", strip(snippets[2]));
+    int boundary = HTMLStripCharFilter.getInitialBufferSize();
+    for (String snippet : snippets) {
+      String expected = strip(snippet);
+      int[] expectedOffsets = correctedOffsets(snippet, expected.length());
+      for (int prefixLength = boundary - snippet.length() - 2;
+          prefixLength <= boundary + 2;
+          prefixLength++) {
+        StringBuilder prefix = new StringBuilder();
+        while (prefix.length() < prefixLength) {
+          prefix.append(prefix.length() % 8 == 7 ? ' ' : 'p');
+        }
+        String input = prefix + snippet;
+        HTMLStripCharFilter filter = new HTMLStripCharFilter(new StringReader(input));
+        String actual = readAll(filter);
+        assertEquals("prefixLength=" + prefixLength, prefix + expected, actual);
+        for (int i = 0; i <= expected.length(); i++) {
+          assertEquals(
+              "prefixLength=" + prefixLength + " offset=" + i,
+              prefixLength + expectedOffsets[i],
+              filter.correctOffset(prefixLength + i));
+        }
+        filter.close();
+      }
+    }
+  }
+
+  public void testLoneTrailingHighSurrogate() throws Exception {
+    String input = "hello world\uD83D";
+    assertEquals(input, strip(input));
+  }
+
+  /**
+   * A reader may return fewer chars than asked for. Here, a short read leaves a single free slot in
+   * the scanner buffer while a tag is still being matched, and the next char to read is a high
+   * surrogate.
+   */
+  public void testHighSurrogateAfterShortRead() throws Exception {
+    int bufferSize = HTMLStripCharFilter.getInitialBufferSize();
+    StringBuilder sb = new StringBuilder("<s kflrgx ");
+    final int firstRead = sb.length();
+    // The scanner consumes "<s" and moves the remaining 8 chars to the start of its buffer.
+    final int secondRead = bufferSize - (firstRead - 2) - 1;
+    while (sb.length() < firstRead + secondRead) {
+      sb.append(sb.length() % 7 == 0 ? ' ' : 'a');
+    }
+    sb.append("\uD83D\uDE00 tail> end");
+    String input = sb.toString();
+    Reader shortReads =
+        new FilterReader(new StringReader(input)) {
+          private int call;
+
+          @Override
+          public int read(char[] cbuf, int off, int len) throws IOException {
+            call++;
+            if (call == 1) {
+              len = Math.min(len, firstRead);
+            } else if (call == 2) {
+              len = Math.min(len, secondRead);
+            }
+            return super.read(cbuf, off, len);
+          }
+        };
+    try (HTMLStripCharFilter filter = new HTMLStripCharFilter(shortReads)) {
+      assertEquals(" end", readAll(filter));
+    }
+  }
+
+  private static String strip(String input) throws IOException {
+    try (HTMLStripCharFilter filter = new HTMLStripCharFilter(new StringReader(input))) {
+      return readAll(filter);
+    }
+  }
+
+  private static int[] correctedOffsets(String input, int outputLength) throws IOException {
+    try (HTMLStripCharFilter filter = new HTMLStripCharFilter(new StringReader(input))) {
+      readAll(filter);
+      int[] offsets = new int[outputLength + 1];
+      for (int i = 0; i <= outputLength; i++) {
+        offsets[i] = filter.correctOffset(i);
+      }
+      return offsets;
+    }
+  }
+
+  private static String readAll(Reader reader) throws IOException {
+    StringBuilder builder = new StringBuilder();
+    char[] buffer = new char[37];
+    int n;
+    while ((n = reader.read(buffer, 0, buffer.length)) != -1) {
+      builder.append(buffer, 0, n);
+    }
+    return builder.toString();
   }
 
   public void testComment() throws Exception {
