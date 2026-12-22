@@ -21,6 +21,7 @@ import static org.apache.lucene.codecs.lucene90.Lucene90DocValuesFormat.SKIP_IND
 import static org.apache.lucene.codecs.lucene90.Lucene90DocValuesFormat.TERMS_DICT_BLOCK_LZ4_SHIFT;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import org.apache.lucene.codecs.CodecUtil;
 import org.apache.lucene.codecs.DocValuesProducer;
@@ -34,6 +35,7 @@ import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.IndexFileNames;
+import org.apache.lucene.index.MemorySegmentBinaryDocValues;
 import org.apache.lucene.index.MergePolicy;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.PostingsEnum;
@@ -50,6 +52,7 @@ import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.DataInput;
 import org.apache.lucene.store.FileTypeHint;
 import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.MemorySegmentAccessInput;
 import org.apache.lucene.store.RandomAccessInput;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.FixedBitSet;
@@ -1365,7 +1368,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
   }
 
-  private abstract static class DenseBinaryDocValues extends BinaryDocValues {
+  private abstract static class DenseBinaryDocValues extends BinaryDocValues
+      implements MemorySegmentBinaryDocValues {
 
     final int maxDoc;
     int doc = -1;
@@ -1419,7 +1423,8 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
   }
 
-  private abstract static class SparseBinaryDocValues extends BinaryDocValues {
+  private abstract static class SparseBinaryDocValues extends BinaryDocValues
+      implements MemorySegmentBinaryDocValues {
 
     final IndexedDISI disi;
 
@@ -1463,6 +1468,20 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
     }
   }
 
+  /** Returns a view of mapped memory if possible, otherwise a heap copy. */
+  private static MemorySegment segmentOf(RandomAccessInput input, long start, int length)
+      throws IOException {
+    if (input instanceof MemorySegmentAccessInput msai) {
+      MemorySegment segment = msai.segmentSliceOrNull(start, length);
+      if (segment != null) {
+        return segment;
+      }
+    }
+    byte[] copy = new byte[length];
+    input.readBytes(start, copy, 0, length);
+    return MemorySegment.ofArray(copy).asReadOnly();
+  }
+
   @Override
   public BinaryDocValues getBinary(FieldInfo field) throws IOException {
     BinaryEntry entry = binaries.get(field.number);
@@ -1490,6 +1509,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
           public BytesRef binaryValue() throws IOException {
             bytesSlice.readBytes((long) doc * length, bytes.bytes, 0, length);
             return bytes;
+          }
+
+          @Override
+          public MemorySegment binaryValueSegment() throws IOException {
+            return segmentOf(bytesSlice, (long) doc * length, length);
           }
 
           @Override
@@ -1533,6 +1557,13 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             bytes.length = (int) (addresses.get(doc + 1L) - startOffset);
             bytesSlice.readBytes(startOffset, bytes.bytes, 0, bytes.length);
             return bytes;
+          }
+
+          @Override
+          public MemorySegment binaryValueSegment() throws IOException {
+            long startOffset = addresses.get(doc);
+            int len = (int) (addresses.get(doc + 1L) - startOffset);
+            return segmentOf(bytesSlice, startOffset, len);
           }
 
           @Override
@@ -1591,6 +1622,11 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             bytesSlice.readBytes((long) disi.index() * length, bytes.bytes, 0, length);
             return bytes;
           }
+
+          @Override
+          public MemorySegment binaryValueSegment() throws IOException {
+            return segmentOf(bytesSlice, (long) disi.index() * length, length);
+          }
         };
       } else {
         // variable length
@@ -1613,6 +1649,14 @@ final class Lucene90DocValuesProducer extends DocValuesProducer {
             bytes.length = (int) (addresses.get(index + 1L) - startOffset);
             bytesSlice.readBytes(startOffset, bytes.bytes, 0, bytes.length);
             return bytes;
+          }
+
+          @Override
+          public MemorySegment binaryValueSegment() throws IOException {
+            final int index = disi.index();
+            long startOffset = addresses.get(index);
+            int len = (int) (addresses.get(index + 1L) - startOffset);
+            return segmentOf(bytesSlice, startOffset, len);
           }
         };
       }
