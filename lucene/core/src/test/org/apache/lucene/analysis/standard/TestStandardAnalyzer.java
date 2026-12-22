@@ -16,6 +16,7 @@
  */
 package org.apache.lucene.analysis.standard;
 
+import java.io.FilterReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
@@ -122,6 +123,43 @@ public class TestStandardAnalyzer extends BaseTokenStreamTestCase {
     StandardTokenizer tokenizer = new StandardTokenizer();
     tokenizer.setReader(new StringReader(input));
     BaseTokenStreamTestCase.assertTokenStreamContents(tokenizer, new String[] {"testing", "1234"});
+  }
+
+  public void testLoneTrailingHighSurrogate() throws IOException {
+    StandardTokenizer tokenizer = new StandardTokenizer();
+    tokenizer.setReader(new StringReader("hello world\uD83D"));
+    BaseTokenStreamTestCase.assertTokenStreamContents(tokenizer, new String[] {"hello", "world"});
+  }
+
+  /** The scanner must not lose or split anything when its reader hands out one char at a time. */
+  public void testSurrogatesWithOneCharReads() throws IOException {
+    String input = "hello wor\uD83D\uDE00ld \uD83D\uDE00\uD83D\uDE00 \uD83D end\uD83D";
+    for (int maxTokenLength : new int[] {2, 3, 4, 5, StandardAnalyzer.DEFAULT_MAX_TOKEN_LENGTH}) {
+      StandardTokenizer expected = new StandardTokenizer();
+      expected.setMaxTokenLength(maxTokenLength);
+      expected.setReader(new StringReader(input));
+      List<String> expectedTerms = new ArrayList<>();
+      CharTermAttribute termAtt = expected.getAttribute(CharTermAttribute.class);
+      expected.reset();
+      while (expected.incrementToken()) {
+        expectedTerms.add(termAtt.toString());
+      }
+      expected.end();
+      expected.close();
+      assertTrue(expectedTerms.toString(), String.join("", expectedTerms).endsWith("end"));
+
+      StandardTokenizer tokenizer = new StandardTokenizer();
+      tokenizer.setMaxTokenLength(maxTokenLength);
+      tokenizer.setReader(
+          new FilterReader(new StringReader(input)) {
+            @Override
+            public int read(char[] cbuf, int off, int len) throws IOException {
+              return super.read(cbuf, off, Math.min(len, 1));
+            }
+          });
+      BaseTokenStreamTestCase.assertTokenStreamContents(
+          tokenizer, expectedTerms.toArray(new String[0]));
+    }
   }
 
   private Analyzer a;

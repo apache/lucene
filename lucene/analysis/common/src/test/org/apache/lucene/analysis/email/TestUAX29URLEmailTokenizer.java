@@ -90,6 +90,12 @@ public class TestUAX29URLEmailTokenizer extends BaseTokenStreamTestCase {
     BaseTokenStreamTestCase.assertTokenStreamContents(tokenizer, new String[] {"testing", "1234"});
   }
 
+  public void testLoneTrailingHighSurrogate() throws IOException {
+    UAX29URLEmailTokenizer tokenizer = new UAX29URLEmailTokenizer(newAttributeFactory());
+    tokenizer.setReader(new StringReader("hello world\uD83D"));
+    BaseTokenStreamTestCase.assertTokenStreamContents(tokenizer, new String[] {"hello", "world"});
+  }
+
   private Analyzer a, urlAnalyzer, emailAnalyzer;
 
   @Override

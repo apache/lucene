@@ -53,6 +53,12 @@ public class TestWikipediaTokenizer extends BaseTokenStreamTestCase {
         text.length());
   }
 
+  public void testLoneTrailingHighSurrogate() throws Exception {
+    WikipediaTokenizer tf = new WikipediaTokenizer();
+    tf.setReader(new StringReader("hello world\uD83D"));
+    assertTokenStreamContents(tf, new String[] {"hello", "world"});
+  }
+
   public void testHandwritten() throws Exception {
     // make sure all tokens are in only one type
     String test =
