@@ -22,9 +22,12 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.Similarity;
+import org.apache.lucene.util.automaton.ByteRunnable;
 
 /** Expert: the Weight for BooleanQuery, used to normalize, score and explain these queries. */
 final class BooleanWeight extends Weight {
@@ -61,15 +64,15 @@ final class BooleanWeight extends Weight {
   private final boolean[] cheapRequiredClauses;
 
   /**
-   * Whether {@link #scorerSupplier} creates each clause before it checks the cheap required
-   * clauses: every required clause, except a costly one, see {@link #isCostly}.
+   * Whether each clause is required and has no term, see {@link #hasTerms}. {@link #scorerSupplier}
+   * creates these clauses first. Null if there is no check.
    */
-  private final boolean[] earlyClauses;
+  private final boolean[] prioritizedRequiredClauses;
 
   /**
    * Whether this query has a cheap required clause and a clause that is not cheap. If so, {@link
-   * #scorerSupplier} checks the cheap required clauses before it creates the costly clauses and the
-   * clauses that are not required.
+   * #scorerSupplier} creates the prioritized required clauses, then creates and checks the cheap
+   * required clauses, then creates the other clauses in their order.
    */
   private final boolean checkCheapRequiredClausesFirst;
 
@@ -87,21 +90,27 @@ final class BooleanWeight extends Weight {
       weightedClauses.add(new WeightedBooleanClause(c, w));
     }
     cheapRequiredClauses = new boolean[weightedClauses.size()];
-    earlyClauses = new boolean[weightedClauses.size()];
     boolean hasCheapRequiredClause = false;
     boolean hasOtherClause = false;
     for (int i = 0; i < weightedClauses.size(); ++i) {
       BooleanClause c = weightedClauses.get(i).clause;
       if (isCheap(c.query())) {
         cheapRequiredClauses[i] = c.isRequired();
-        earlyClauses[i] = c.isRequired();
         hasCheapRequiredClause |= c.isRequired();
       } else {
         hasOtherClause = true;
-        earlyClauses[i] = c.isRequired() && isCostly(c.query()) == false;
       }
     }
     checkCheapRequiredClausesFirst = hasCheapRequiredClause && hasOtherClause;
+    prioritizedRequiredClauses =
+        checkCheapRequiredClausesFirst ? new boolean[weightedClauses.size()] : null;
+    if (prioritizedRequiredClauses != null) {
+      for (int i = 0; i < weightedClauses.size(); ++i) {
+        BooleanClause c = weightedClauses.get(i).clause;
+        prioritizedRequiredClauses[i] =
+            c.isRequired() && cheapRequiredClauses[i] == false && hasTerms(c.query()) == false;
+      }
+    }
   }
 
   private static boolean isCheap(Query query) {
@@ -122,22 +131,31 @@ final class BooleanWeight extends Weight {
   }
 
   /**
-   * Whether the creation of the {@link ScorerSupplier} of this query may look up many terms: a
-   * multi-term query, or a {@link BooleanQuery} that has a {@link TermQuery} or a multi-term query
-   * at any depth.
+   * Whether this query has a term at any depth. A query that has no term, for example a {@link
+   * PointRangeQuery}, does not look up terms when it creates its {@link ScorerSupplier}.
    */
-  private static boolean isCostly(Query query) {
-    if (query instanceof AbstractMultiTermQueryConstantScoreWrapper<?>) {
-      return true;
-    }
-    if (query instanceof BooleanQuery bq) {
-      for (BooleanClause c : bq) {
-        if (c.query() instanceof TermQuery || isCostly(c.query())) {
-          return true;
-        }
-      }
-    }
-    return false;
+  private static boolean hasTerms(Query query) {
+    boolean[] hasTerms = new boolean[1];
+    query.visit(
+        new QueryVisitor() {
+          @Override
+          public void consumeTerms(Query leaf, Term... terms) {
+            hasTerms[0] = true;
+          }
+
+          @Override
+          public void consumeTermsMatching(
+              Query leaf, String field, Supplier<ByteRunnable> automaton) {
+            hasTerms[0] = true;
+          }
+
+          @Override
+          public QueryVisitor getSubVisitor(Occur occur, Query parent) {
+            // The default implementation does not visit the MUST_NOT clauses.
+            return this;
+          }
+        });
+    return hasTerms[0];
   }
 
   @Override
@@ -377,16 +395,27 @@ final class BooleanWeight extends Weight {
     // TermStates#get. Then a required term that does not exist in this segment still gives a
     // non-null ScorerSupplier, and the other clauses get created although the segment cannot
     // match. This can be costly, for example for a large disjunction or a multi-term query. So we
-    // check the cheap required clauses before we create the costly clauses, and we return early
-    // if one of them matches no document. The other required clauses keep their order: such a
-    // clause may return null without a terms dictionary lookup, for example a PointRangeQuery
-    // whose range does not intersect the values of this segment. We create all cheap required
-    // clauses before we check the first one, so that their lookups can still run in parallel.
+    // create the clauses in three steps, and we return early if a required clause matches no
+    // document:
+    // 1. The required clauses that have no term. Such a clause looks up no term, and it may return
+    //    null at no cost, for example a PointRangeQuery whose range does not intersect the values
+    //    of this segment.
+    // 2. The cheap required clauses. We create all of them before we check the first one, so that
+    //    their lookups can still run in parallel.
+    // 3. All other clauses, in their order.
     final ScorerSupplier[] earlyScorers =
         checkCheapRequiredClausesFirst ? new ScorerSupplier[weightedClauses.size()] : null;
     if (earlyScorers != null) {
       for (int i = 0; i < earlyScorers.length; ++i) {
-        if (earlyClauses[i]) {
+        if (prioritizedRequiredClauses[i]) {
+          earlyScorers[i] = weightedClauses.get(i).weight.scorerSupplier(context);
+          if (earlyScorers[i] == null) {
+            return null;
+          }
+        }
+      }
+      for (int i = 0; i < earlyScorers.length; ++i) {
+        if (cheapRequiredClauses[i]) {
           earlyScorers[i] = weightedClauses.get(i).weight.scorerSupplier(context);
           if (earlyScorers[i] == null) {
             return null;

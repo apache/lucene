@@ -395,18 +395,23 @@ public class TestBooleanQuery extends LuceneTestCase {
           for (ScoreMode scoreMode :
               new ScoreMode[] {ScoreMode.COMPLETE_NO_SCORES, ScoreMode.COMPLETE}) {
             for (boolean otherClauseFirst : new boolean[] {false, true}) {
-              for (int variant = 0; variant < 4; variant++) {
+              for (int variant = 0; variant < 6; variant++) {
                 boolean queryCache = (variant & 1) != 0;
-                // A nested BooleanQuery that has a TermQuery is a costly clause.
-                boolean costlyOther = (variant & 2) != 0;
+                // A clause that has a term waits for the check of the cheap required clauses. Form
+                // 1 is a nested BooleanQuery, form 2 is a DisjunctionMaxQuery. Form 0 has no term.
+                int otherForm = variant >> 1;
                 ScorerSupplierCountingQuery other = new ScorerSupplierCountingQuery();
+                Query otherTerm = new TermQuery(new Term("all", "x"));
                 Query otherClause =
-                    costlyOther
-                        ? new BooleanQuery.Builder()
-                            .add(other, Occur.SHOULD)
-                            .add(new TermQuery(new Term("all", "x")), Occur.SHOULD)
-                            .build()
-                        : other;
+                    switch (otherForm) {
+                      case 1 ->
+                          new BooleanQuery.Builder()
+                              .add(other, Occur.SHOULD)
+                              .add(otherTerm, Occur.SHOULD)
+                              .build();
+                      case 2 -> new DisjunctionMaxQuery(List.of(other, otherTerm), 0f);
+                      default -> other;
+                    };
                 BooleanQuery.Builder builder = new BooleanQuery.Builder();
                 if (otherClauseFirst) {
                   builder.add(otherClause, occur);
@@ -443,9 +448,9 @@ public class TestBooleanQuery extends LuceneTestCase {
                 }
                 String message = query + " " + scoreMode + " queryCache=" + queryCache;
                 assertEquals(message, 1, nonNullScorerSuppliers);
-                // A required clause that is not costly keeps its order, so it may get created for
+                // A required clause that has no term gets created first, so it may get created for
                 // all segments.
-                if (costlyOther) {
+                if (otherForm != 0) {
                   assertEquals(message, 1, other.scorerSupplierCalls);
                 }
                 assertEquals(message, 1, searcher.count(query));
@@ -458,7 +463,7 @@ public class TestBooleanQuery extends LuceneTestCase {
   }
 
   // A required clause that returns a null ScorerSupplier without a terms dictionary lookup must
-  // end the work on a segment before the cheap required clauses complete their lookups.
+  // end the work on a segment before the cheap required clauses start their lookups.
   public void testNullClauseSkipsTermLookups() throws IOException {
     Directory bbDir = new ByteBuffersDirectory();
     IndexWriterConfig iwc =
@@ -514,9 +519,9 @@ public class TestBooleanQuery extends LuceneTestCase {
             long ioCount = dir.count();
             assertNull(weight.scorerSupplier(reader.leaves().get(1)));
             assertNull(weight.scorerSupplier(reader.leaves().get(2)));
-            // If the term clause comes first, its lookups start: one round of prefetch for the
-            // two segments. They must not complete, which would take one more round per segment.
-            assertEquals(query.toString(), pointClauseFirst ? 0 : 1, dir.count() - ioCount);
+            // The point clause gets created before the term clause in both orders, so the term
+            // clause starts no lookup on the two segments.
+            assertEquals(query.toString(), 0, dir.count() - ioCount);
           }
         }
       }
