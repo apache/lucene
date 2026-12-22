@@ -395,17 +395,27 @@ public class TestBooleanQuery extends LuceneTestCase {
           for (ScoreMode scoreMode :
               new ScoreMode[] {ScoreMode.COMPLETE_NO_SCORES, ScoreMode.COMPLETE}) {
             for (boolean otherClauseFirst : new boolean[] {false, true}) {
-              for (boolean queryCache : new boolean[] {false, true}) {
+              for (int variant = 0; variant < 4; variant++) {
+                boolean queryCache = (variant & 1) != 0;
+                // A nested BooleanQuery that has a TermQuery is a costly clause.
+                boolean costlyOther = (variant & 2) != 0;
                 ScorerSupplierCountingQuery other = new ScorerSupplierCountingQuery();
+                Query otherClause =
+                    costlyOther
+                        ? new BooleanQuery.Builder()
+                            .add(other, Occur.SHOULD)
+                            .add(new TermQuery(new Term("all", "x")), Occur.SHOULD)
+                            .build()
+                        : other;
                 BooleanQuery.Builder builder = new BooleanQuery.Builder();
                 if (otherClauseFirst) {
-                  builder.add(other, occur);
+                  builder.add(otherClause, occur);
                 }
                 for (Query termClause : termClauses) {
                   builder.add(termClause, occur);
                 }
                 if (otherClauseFirst == false) {
-                  builder.add(other, occur);
+                  builder.add(otherClause, occur);
                 }
                 if (queryCache) {
                   searcher.setQueryCache(
@@ -433,10 +443,80 @@ public class TestBooleanQuery extends LuceneTestCase {
                 }
                 String message = query + " " + scoreMode + " queryCache=" + queryCache;
                 assertEquals(message, 1, nonNullScorerSuppliers);
-                assertEquals(message, 1, other.scorerSupplierCalls);
+                // A required clause that is not costly keeps its order, so it may get created for
+                // all segments.
+                if (costlyOther) {
+                  assertEquals(message, 1, other.scorerSupplierCalls);
+                }
                 assertEquals(message, 1, searcher.count(query));
               }
             }
+          }
+        }
+      }
+    }
+  }
+
+  // A required clause that returns a null ScorerSupplier without a terms dictionary lookup must
+  // end the work on a segment before the cheap required clauses complete their lookups.
+  public void testNullClauseSkipsTermLookups() throws IOException {
+    Directory bbDir = new ByteBuffersDirectory();
+    IndexWriterConfig iwc =
+        new IndexWriterConfig()
+            .setCodec(TestUtil.getDefaultCodec())
+            .setMergePolicy(NoMergePolicy.INSTANCE)
+            .setUseCompoundFile(false);
+    try (IndexWriter w = new IndexWriter(bbDir, iwc)) {
+      // Each segment has its own value of "point". All segments have the term "a".
+      for (long point : new long[] {1, 5, 9}) {
+        Document doc = new Document();
+        doc.add(new StringField("id", "a", Store.NO));
+        doc.add(new LongPoint("point", point));
+        w.addDocument(doc);
+        w.commit();
+      }
+    }
+
+    try (SerialIOCountingDirectory dir = new SerialIOCountingDirectory(bbDir);
+        DirectoryReader reader = DirectoryReader.open(dir)) {
+      assertEquals(3, reader.leaves().size());
+      IndexSearcher searcher = new IndexSearcher(reader);
+      searcher.setQueryCache(null);
+
+      Query term = new TermQuery(new Term("id", "a"));
+      Query termDisjunction =
+          new BooleanQuery.Builder()
+              .add(new TermQuery(new Term("id", "a")), Occur.SHOULD)
+              .add(new TermQuery(new Term("id", "b")), Occur.SHOULD)
+              .build();
+      // Both point clauses only intersect the values of the first segment.
+      Query point = LongPoint.newExactQuery("point", 1);
+      Query pointDisjunction =
+          new BooleanQuery.Builder()
+              .add(LongPoint.newExactQuery("point", 1), Occur.SHOULD)
+              .add(LongPoint.newExactQuery("point", 3), Occur.SHOULD)
+              .build();
+      for (Query termClause : new Query[] {term, termDisjunction}) {
+        for (Query pointClause : new Query[] {point, pointDisjunction}) {
+          for (boolean pointClauseFirst : new boolean[] {true, false}) {
+            BooleanQuery.Builder builder = new BooleanQuery.Builder();
+            if (pointClauseFirst) {
+              builder.add(pointClause, Occur.FILTER);
+            }
+            builder.add(termClause, Occur.FILTER);
+            if (pointClauseFirst == false) {
+              builder.add(pointClause, Occur.FILTER);
+            }
+            Query query = searcher.rewrite(builder.build());
+            Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE_NO_SCORES, 1);
+            // The cost completes the lookups on the first segment, so no prefetch is pending.
+            weight.scorerSupplier(reader.leaves().get(0)).cost();
+            long ioCount = dir.count();
+            assertNull(weight.scorerSupplier(reader.leaves().get(1)));
+            assertNull(weight.scorerSupplier(reader.leaves().get(2)));
+            // If the term clause comes first, its lookups start: one round of prefetch for the
+            // two segments. They must not complete, which would take one more round per segment.
+            assertEquals(query.toString(), pointClauseFirst ? 0 : 1, dir.count() - ioCount);
           }
         }
       }
