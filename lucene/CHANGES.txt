@@ -260,6 +260,9 @@ API Changes
   MultiCollector now uses it to pass DocIdStreams to all its collectors instead of collecting doc
   IDs one by one. (Ankit Jain)
 
+* GITHUB#16286: Remove BinaryDocValues#binaryValues, which was added in 10.6.0 and deprecated in
+  10.6.2. Use advanceExact and binaryValue instead. (Martijn van Groningen)
+
 New Features
 ---------------------
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
@@ -749,6 +752,16 @@ Other
 
 * GITHUB#17152: Change SerialIOCountingDirectory to not use CloseableThreadLocal with a value type (java.lang.Boolean)
   to ensure it works with value types (Java 28+).  (Uwe Schindler)
+
+======================= Lucene 10.6.2 =======================
+
+Bug Fixes
+---------------------
+* GITHUB#17190: Fix the JFlex-generated scanners (StandardTokenizer, UAX29URLEmailTokenizer,
+  ClassicTokenizer, WikipediaTokenizer, HTMLStripCharFilter) dropping the end of the input when it
+  ends with an unpaired high surrogate, and HTMLStripCharFilter, ClassicTokenizer and
+  WikipediaTokenizer throwing IndexOutOfBoundsException when a short read left room for just a
+  high surrogate in the scanner buffer. (Dawid Weiss)
 
 ======================= Lucene 10.6.1 =======================
 

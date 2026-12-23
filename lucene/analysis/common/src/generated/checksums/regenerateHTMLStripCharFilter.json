@@ -1,6 +1,6 @@
 {
-    "gradle/regenerate/jflex/skeleton.default.txt": "fb400afde118b211944fe191382e589f05347604",
+    "gradle/regenerate/jflex/skeleton.default.txt": "dc9dbd5ca82ecf4bf1c435344c54e59146e41a90",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/charfilter/HTMLCharacterEntities.jflex": "d1aa75b9b37646efe31731394f84a063eb7eed9d",
-    "lucene/analysis/common/src/java/org/apache/lucene/analysis/charfilter/HTMLStripCharFilter.java": "5ab155288127c15836f5e1433f704129770d2e1b",
+    "lucene/analysis/common/src/java/org/apache/lucene/analysis/charfilter/HTMLStripCharFilter.java": "819d4eeefd85ef81f8f6e55e936a4966dbe38b08",
     "lucene/analysis/common/src/java/org/apache/lucene/analysis/charfilter/HTMLStripCharFilter.jflex": "03495ff24e93107ef889960cbb94e5f0b47f92cc"
 }
