@@ -397,8 +397,9 @@ public class TestBooleanQuery extends LuceneTestCase {
             for (boolean otherClauseFirst : new boolean[] {false, true}) {
               for (int variant = 0; variant < 6; variant++) {
                 boolean queryCache = (variant & 1) != 0;
-                // A clause that has a term waits for the check of the cheap required clauses. Form
-                // 1 is a nested BooleanQuery, form 2 is a DisjunctionMaxQuery. Form 0 has no term.
+                // A clause that is not on the fixed list waits for the check of the cheap required
+                // clauses. Form 0 is a custom query, form 1 is a nested BooleanQuery, form 2 is a
+                // DisjunctionMaxQuery.
                 int otherForm = variant >> 1;
                 ScorerSupplierCountingQuery other = new ScorerSupplierCountingQuery();
                 Query otherTerm = new TermQuery(new Term("all", "x"));
@@ -448,11 +449,7 @@ public class TestBooleanQuery extends LuceneTestCase {
                 }
                 String message = query + " " + scoreMode + " queryCache=" + queryCache;
                 assertEquals(message, 1, nonNullScorerSuppliers);
-                // A required clause that has no term gets created first, so it may get created for
-                // all segments.
-                if (otherForm != 0) {
-                  assertEquals(message, 1, other.scorerSupplierCalls);
-                }
+                assertEquals(message, 1, other.scorerSupplierCalls);
                 assertEquals(message, 1, searcher.count(query));
               }
             }
@@ -462,8 +459,8 @@ public class TestBooleanQuery extends LuceneTestCase {
     }
   }
 
-  // A required clause that returns a null ScorerSupplier without a terms dictionary lookup must
-  // end the work on a segment before the cheap required clauses start their lookups.
+  // A required point range clause that returns a null ScorerSupplier must end the work on a
+  // segment before the cheap required clauses start their lookups.
   public void testNullClauseSkipsTermLookups() throws IOException {
     Directory bbDir = new ByteBuffersDirectory();
     IndexWriterConfig iwc =

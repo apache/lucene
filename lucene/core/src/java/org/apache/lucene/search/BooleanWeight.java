@@ -22,12 +22,9 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.Similarity;
-import org.apache.lucene.util.automaton.ByteRunnable;
 
 /** Expert: the Weight for BooleanQuery, used to normalize, score and explain these queries. */
 final class BooleanWeight extends Weight {
@@ -64,8 +61,8 @@ final class BooleanWeight extends Weight {
   private final boolean[] cheapRequiredClauses;
 
   /**
-   * Whether each clause is required and has no term, see {@link #hasTerms}. {@link #scorerSupplier}
-   * creates these clauses first. Null if there is no check.
+   * Whether each clause is required and on the fixed list of {@link #isPrioritized}. {@link
+   * #scorerSupplier} creates these clauses first. Null if there is no check.
    */
   private final boolean[] prioritizedRequiredClauses;
 
@@ -107,8 +104,7 @@ final class BooleanWeight extends Weight {
     if (prioritizedRequiredClauses != null) {
       for (int i = 0; i < weightedClauses.size(); ++i) {
         BooleanClause c = weightedClauses.get(i).clause;
-        prioritizedRequiredClauses[i] =
-            c.isRequired() && cheapRequiredClauses[i] == false && hasTerms(c.query()) == false;
+        prioritizedRequiredClauses[i] = c.isRequired() && isPrioritized(c.query());
       }
     }
   }
@@ -131,31 +127,34 @@ final class BooleanWeight extends Weight {
   }
 
   /**
-   * Whether this query has a term at any depth. A query that has no term, for example a {@link
-   * PointRangeQuery}, does not look up terms when it creates its {@link ScorerSupplier}.
+   * Whether {@link #scorerSupplier} creates this query before the cheap clauses if it is a required
+   * clause. This is a fixed list: a {@link PointRangeQuery}, an {@link IndexOrDocValuesQuery} over
+   * a {@link PointRangeQuery}, or a disjunction of at most {@link #MAX_CHEAP_DISJUNCTION_TERMS} of
+   * them. Such a query looks up no term, and it returns null at little cost if its range does not
+   * intersect the values of the segment. We do not know the cost of a query that is not on this
+   * list, so such a query keeps its place among the other clauses.
    */
-  private static boolean hasTerms(Query query) {
-    boolean[] hasTerms = new boolean[1];
-    query.visit(
-        new QueryVisitor() {
-          @Override
-          public void consumeTerms(Query leaf, Term... terms) {
-            hasTerms[0] = true;
-          }
+  private static boolean isPrioritized(Query query) {
+    if (isPointRange(query)) {
+      return true;
+    }
+    if (query instanceof BooleanQuery bq
+        && bq.clauses().isEmpty() == false
+        && bq.clauses().size() <= MAX_CHEAP_DISJUNCTION_TERMS) {
+      for (BooleanClause c : bq) {
+        if (c.occur() != Occur.SHOULD || isPointRange(c.query()) == false) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
 
-          @Override
-          public void consumeTermsMatching(
-              Query leaf, String field, Supplier<ByteRunnable> automaton) {
-            hasTerms[0] = true;
-          }
-
-          @Override
-          public QueryVisitor getSubVisitor(Occur occur, Query parent) {
-            // The default implementation does not visit the MUST_NOT clauses.
-            return this;
-          }
-        });
-    return hasTerms[0];
+  private static boolean isPointRange(Query query) {
+    return query instanceof PointRangeQuery
+        || (query instanceof IndexOrDocValuesQuery q
+            && q.getIndexQuery() instanceof PointRangeQuery);
   }
 
   @Override
@@ -397,12 +396,13 @@ final class BooleanWeight extends Weight {
     // match. This can be costly, for example for a large disjunction or a multi-term query. So we
     // create the clauses in three steps, and we return early if a required clause matches no
     // document:
-    // 1. The required clauses that have no term. Such a clause looks up no term, and it may return
-    //    null at no cost, for example a PointRangeQuery whose range does not intersect the values
-    //    of this segment.
+    // 1. The required clauses of a fixed list, see isPrioritized. Such a clause looks up no term,
+    //    and it returns null at little cost if its range does not intersect the values of this
+    //    segment.
     // 2. The cheap required clauses. We create all of them before we check the first one, so that
     //    their lookups can still run in parallel.
-    // 3. All other clauses, in their order.
+    // 3. All other clauses, in their order. We do not know the cost of such a clause, so the caller
+    //    chooses its position with the clause order.
     final ScorerSupplier[] earlyScorers =
         checkCheapRequiredClausesFirst ? new ScorerSupplier[weightedClauses.size()] : null;
     if (earlyScorers != null) {
