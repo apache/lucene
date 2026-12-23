@@ -39,6 +39,7 @@ import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.index.TermsEnum;
+import org.apache.lucene.monitor.CustomQueryHandler.FieldTerms;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
@@ -144,18 +145,19 @@ public class TermFilteredPresearcher extends Presearcher {
           continue;
         }
         Terms terms = reader.terms(field.name);
-        if (terms == null) {
-          continue;
+        if (terms != null) {
+          TokenStream ts = new TermsEnumTokenStream(terms.iterator());
+          for (CustomQueryHandler handler : queryHandlers) {
+            ts = handler.wrapTermStream(field.name, ts);
+          }
+          addFieldTerms(
+              queryBuilder, new FieldTerms(field.name, terms), ts, reader.maxDoc(), termAcceptor);
         }
-
-        TokenStream ts = new TermsEnumTokenStream(terms.iterator());
         for (CustomQueryHandler handler : queryHandlers) {
-          ts = handler.wrapTermStream(field.name, ts);
-        }
-        addTerms(queryBuilder, field.name, ts, termAcceptor);
-        if (maxNegativeDisjuncts > 0) {
-          addNegatableTerms(
-              queryBuilder, field.name, terms.iterator(), reader.maxDoc(), termAcceptor);
+          for (FieldTerms created : handler.createFieldTerms(reader, field)) {
+            TokenStream ts = new TermsEnumTokenStream(created.terms().iterator());
+            addFieldTerms(queryBuilder, created, ts, reader.maxDoc(), termAcceptor);
+          }
         }
       }
       Query presearcherQuery = queryBuilder.build();
@@ -180,13 +182,18 @@ public class TermFilteredPresearcher extends Presearcher {
     }
   }
 
-  /** Adds the terms of a field that the term filter accepts, to select queries */
-  private static void addTerms(
+  /**
+   * Adds the terms of a field that the term filter accepts, from {@code ts} to select queries and
+   * from {@code fieldTerms} to exclude them
+   */
+  private void addFieldTerms(
       DocumentQueryBuilder queryBuilder,
-      String field,
+      FieldTerms fieldTerms,
       TokenStream ts,
+      int maxDoc,
       BiPredicate<String, BytesRef> termAcceptor)
       throws IOException {
+    String field = fieldTerms.field();
     TermToBytesRefAttribute termAtt = ts.addAttribute(TermToBytesRefAttribute.class);
     while (ts.incrementToken()) {
       BytesRef term = termAtt.getBytesRef();
@@ -195,6 +202,9 @@ public class TermFilteredPresearcher extends Presearcher {
       }
     }
     ts.close();
+    if (maxNegativeDisjuncts > 0) {
+      addNegatableTerms(queryBuilder, field, fieldTerms.terms().iterator(), maxDoc, termAcceptor);
+    }
   }
 
   /**

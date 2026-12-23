@@ -17,7 +17,12 @@
 
 package org.apache.lucene.monitor;
 
+import java.io.IOException;
+import java.util.List;
 import org.apache.lucene.analysis.TokenStream;
+import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.Terms;
 import org.apache.lucene.search.Query;
 
 /**
@@ -47,4 +52,20 @@ public interface CustomQueryHandler {
   default TokenStream wrapTermStream(String field, TokenStream in) {
     return in;
   }
+
+  /**
+   * Creates fields of terms for a field of a document batch, such as one indexed as points, which
+   * has no terms to select queries by; none by default. Called for every field of the batch.
+   *
+   * <p>Created fields select queries as the batch's own fields do, but without {@link
+   * #wrapTermStream}, so this handler's trees must look for its terms under the created field
+   * names. A term's document frequency must be the number of documents in the batch that have it: a
+   * term that every document has also excludes queries whose negative disjuncts contain it.
+   */
+  default List<FieldTerms> createFieldTerms(LeafReader reader, FieldInfo field) throws IOException {
+    return List.of();
+  }
+
+  /** The terms of a field that a handler creates for a document batch */
+  record FieldTerms(String field, Terms terms) {}
 }
