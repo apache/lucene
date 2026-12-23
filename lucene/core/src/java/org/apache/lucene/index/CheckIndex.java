@@ -434,6 +434,12 @@ public final class CheckIndex implements Closeable {
 
       /** Connectedness at each level represented as a fraction */
       public List<String> connectednessAtLevel;
+
+      /**
+       * Neighbor counts at each level: entry {@code d} of a level's array is the number of nodes on
+       * that level with exactly {@code d} neighbors.
+       */
+      public List<int[]> neighborCountHistogramAtLevel;
     }
 
     /** Status from testing all HNSW graphs */
@@ -2983,8 +2989,40 @@ public final class CheckIndex implements Closeable {
                 level,
                 numNodes,
                 connectedness));
+        int[] histogram = status.neighborCountHistogramAtLevel.get(level);
+        if (numNodes > 0) {
+          long totalNeighbors = 0;
+          for (int count = 0; count < histogram.length; count++) {
+            totalNeighbors += (long) count * histogram[count];
+          }
+          msg(
+              infoStream,
+              String.format(
+                  Locale.ROOT,
+                  "          neighbors per node: min=%d mean=%.2f max=%d, p10=%d p50=%d p90=%d p99=%d",
+                  neighborCountPercentile(histogram, numNodes, 0),
+                  (double) totalNeighbors / numNodes,
+                  histogram.length - 1,
+                  neighborCountPercentile(histogram, numNodes, 10),
+                  neighborCountPercentile(histogram, numNodes, 50),
+                  neighborCountPercentile(histogram, numNodes, 90),
+                  neighborCountPercentile(histogram, numNodes, 99)));
+        }
       }
     }
+  }
+
+  /** The smallest neighbor count that at least {@code percentile} percent of the nodes have. */
+  private static int neighborCountPercentile(int[] histogram, int numNodes, int percentile) {
+    long target = Math.max(1, ((long) numNodes * percentile + 99) / 100);
+    long seen = 0;
+    for (int count = 0; count < histogram.length; count++) {
+      seen += histogram[count];
+      if (seen >= target) {
+        return count;
+      }
+    }
+    return histogram.length - 1;
   }
 
   private static void testHnswGraph(
@@ -2997,6 +3035,8 @@ public final class CheckIndex implements Closeable {
           new ArrayList<>(Collections.nCopies(numLevels, null));
       status.hnswGraphsStatusByField.get(fieldName).connectednessAtLevel =
           new ArrayList<>(Collections.nCopies(numLevels, null));
+      status.hnswGraphsStatusByField.get(fieldName).neighborCountHistogramAtLevel =
+          new ArrayList<>(Collections.nCopies(numLevels, null));
       // Perform checks on each level of the HNSW graph
       for (int level = numLevels - 1; level >= 0; level--) {
         // Collect BitSet of all nodes on this level
@@ -3007,6 +3047,7 @@ public final class CheckIndex implements Closeable {
         }
 
         nodesIterator = hnswGraph.getNodesOnLevel(level);
+        int[] neighborCountHistogram = new int[1];
         // Perform checks on each node on the level
         while (nodesIterator.hasNext()) {
           int node = nodesIterator.nextInt();
@@ -3024,7 +3065,9 @@ public final class CheckIndex implements Closeable {
           // Perform checks on the node's neighbors
           hnswGraph.seek(level, node);
           int nbr, lastNeighbor = -1, firstNeighbor = -1;
+          int neighborCount = 0;
           while ((nbr = hnswGraph.nextNeighbor()) != NO_MORE_DOCS) {
+            neighborCount++;
             if (!nodesOnThisLevel.get(nbr)) {
               throw new CheckIndexException(
                   "Field \""
@@ -3063,9 +3106,18 @@ public final class CheckIndex implements Closeable {
             }
             lastNeighbor = nbr;
           }
+          if (neighborCount >= neighborCountHistogram.length) {
+            neighborCountHistogram = ArrayUtil.growExact(neighborCountHistogram, neighborCount + 1);
+          }
+          neighborCountHistogram[neighborCount]++;
         }
         int numNodesOnLayer = nodesIterator.size();
         status.hnswGraphsStatusByField.get(fieldName).numNodesAtLevel.set(level, numNodesOnLayer);
+        status
+            .hnswGraphsStatusByField
+            .get(fieldName)
+            .neighborCountHistogramAtLevel
+            .set(level, neighborCountHistogram);
 
         // Evaluate connectedness at this level by measuring the number of nodes reachable from the
         // entry point

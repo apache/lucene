@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.NoSuchFileException;
 import java.util.List;
+import org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat;
 import org.apache.lucene.document.BinaryPoint;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
@@ -219,6 +220,46 @@ public class TestCheckIndex extends BaseTestCheckIndex {
   public void testInvalidThreadCountArgument() {
     String[] args = new String[] {"-threadCount", "0"};
     expectThrows(IllegalArgumentException.class, () -> CheckIndex.parseOptions(args));
+  }
+
+  public void testHnswNeighborCounts() throws Exception {
+    try (Directory dir = newDirectory()) {
+      int numDocs = atLeast(200);
+      // A threshold of 0 builds the graph for a segment of any size
+      IndexWriterConfig config =
+          new IndexWriterConfig()
+              .setCodec(TestUtil.alwaysKnnVectorsFormat(new Lucene99HnswVectorsFormat(16, 100, 0)));
+      try (IndexWriter w = new IndexWriter(dir, config)) {
+        for (int i = 0; i < numDocs; i++) {
+          Document doc = new Document();
+          doc.add(new KnnFloatVectorField("v", randomVector(8)));
+          w.addDocument(doc);
+        }
+        w.forceMerge(1);
+      }
+
+      ByteArrayOutputStream output = new ByteArrayOutputStream();
+      CheckIndex.Status status =
+          TestUtil.checkIndex(dir, CheckIndex.Level.MIN_LEVEL_FOR_SLOW_CHECKS, true, true, output);
+      CheckIndex.Status.HnswGraphStatus graphStatus =
+          status.segmentInfos.get(0).hnswGraphsStatus.hnswGraphsStatusByField.get("v");
+      assertNotNull(graphStatus);
+      assertEquals(numDocs, (int) graphStatus.numNodesAtLevel.get(0));
+      for (int level = 0; level < graphStatus.numNodesAtLevel.size(); level++) {
+        int[] histogram = graphStatus.neighborCountHistogramAtLevel.get(level);
+        int nodes = 0;
+        for (int count : histogram) {
+          nodes += count;
+        }
+        // every node on the level is counted once
+        assertEquals((int) graphStatus.numNodesAtLevel.get(level), nodes);
+        // the last entry is the largest neighbor count seen, so it is never empty
+        assertTrue(histogram[histogram.length - 1] > 0);
+      }
+      // more than one node on the bottom level, so some node has a neighbor
+      assertTrue(graphStatus.neighborCountHistogramAtLevel.get(0).length > 1);
+      assertTrue(output.toString(UTF_8).contains("neighbors per node: min="));
+    }
   }
 
   private float[] randomVector(int dim) {
