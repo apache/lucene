@@ -58,6 +58,7 @@ module org.apache.lucene.analysis.common {
   exports org.apache.lucene.analysis.id;
   exports org.apache.lucene.analysis.in;
   exports org.apache.lucene.analysis.it;
+  exports org.apache.lucene.analysis.km;
   exports org.apache.lucene.analysis.lt;
   exports org.apache.lucene.analysis.lv;
   exports org.apache.lucene.analysis.minhash;
@@ -206,6 +207,7 @@ module org.apache.lucene.analysis.common {
       org.apache.lucene.analysis.id.IndonesianStemFilterFactory,
       org.apache.lucene.analysis.in.IndicNormalizationFilterFactory,
       org.apache.lucene.analysis.it.ItalianLightStemFilterFactory,
+      org.apache.lucene.analysis.km.KhmerBigramFilterFactory,
       org.apache.lucene.analysis.lv.LatvianStemFilterFactory,
       org.apache.lucene.analysis.minhash.MinHashFilterFactory,
       org.apache.lucene.analysis.miscellaneous.ASCIIFoldingFilterFactory,
