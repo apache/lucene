@@ -18,8 +18,10 @@ package org.apache.lucene.facet;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.search.CollectorManager;
@@ -98,58 +100,71 @@ public class FacetsCollectorManager implements CollectorManager<FacetsCollector,
     // there will be multiple MatchingDocs pointing to the same LeafReaderContext. As part of the
     // reduction we merge back partitions into a single MatchingDocs per segment.
     Map<LeafReaderContext, FacetsCollector.MatchingDocs> matchingDocsMap = new HashMap<>();
+    Map<LeafReaderContext, List<FacetsCollector.MatchingDocs>> partitionsMap = new HashMap<>();
     for (FacetsCollector facetsCollector : facetsCollectors) {
       for (FacetsCollector.MatchingDocs matchingDocs : facetsCollector.getMatchingDocs()) {
-        matchingDocsMap.compute(
-            matchingDocs.context(),
-            (_, existing) -> {
-              if (existing == null) {
-                return matchingDocs;
-              }
-              return merge(existing, matchingDocs);
-            });
-      }
-    }
-    return matchingDocsMap.values();
-  }
-
-  private static FacetsCollector.MatchingDocs merge(
-      FacetsCollector.MatchingDocs matchingDocs1, FacetsCollector.MatchingDocs matchingDocs2) {
-    assert matchingDocs1.context() == matchingDocs2.context();
-    final float[] scores;
-
-    // scores array is null when keepScores is true, and may be null when there are no matches for a
-    // segment partition, despite keepScores is true.
-    if (matchingDocs1.scores() == null && matchingDocs2.scores() == null) {
-      scores = new float[0];
-    } else {
-      if (matchingDocs2.scores() == null) {
-        scores = matchingDocs1.scores();
-      } else if (matchingDocs1.scores() == null) {
-        scores = matchingDocs2.scores();
-      } else {
-        int length = Math.max(matchingDocs1.scores().length, matchingDocs2.scores().length);
-        // merge the arrays if both have values, their size is bound to the highest collected docid
-        scores = new float[length];
-        for (int i = 0; i < length; i++) {
-          float firstScore = i < matchingDocs1.scores().length ? matchingDocs1.scores()[i] : 0;
-          float secondScore = i < matchingDocs2.scores().length ? matchingDocs2.scores()[i] : 0;
-          assert (firstScore > 0 && secondScore > 0) == false;
-          scores[i] = Math.max(firstScore, secondScore);
+        FacetsCollector.MatchingDocs first =
+            matchingDocsMap.putIfAbsent(matchingDocs.context(), matchingDocs);
+        if (first != null) {
+          partitionsMap
+              .computeIfAbsent(first.context(), _ -> new ArrayList<>(List.of(first)))
+              .add(matchingDocs);
         }
       }
     }
-    DocIdSetBuilder docIdSetBuilder =
-        new DocIdSetBuilder(matchingDocs1.context().reader().maxDoc());
+    partitionsMap.forEach((context, partitions) -> matchingDocsMap.put(context, merge(partitions)));
+    return matchingDocsMap.values();
+  }
+
+  private static FacetsCollector.MatchingDocs merge(List<FacetsCollector.MatchingDocs> partitions) {
+    LeafReaderContext context = partitions.getFirst().context();
+    DocIdSetBuilder docIdSetBuilder = new DocIdSetBuilder(context.reader().maxDoc());
+    int totalHits = 0;
     try {
-      docIdSetBuilder.add(matchingDocs1.bits().iterator());
-      docIdSetBuilder.add(matchingDocs2.bits().iterator());
+      for (FacetsCollector.MatchingDocs partition : partitions) {
+        assert partition.context() == context;
+        docIdSetBuilder.add(partition.bits().iterator());
+        totalHits += partition.totalHits();
+      }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
-    int totalHits = matchingDocs1.totalHits() + matchingDocs2.totalHits();
     return new FacetsCollector.MatchingDocs(
-        matchingDocs1.context(), docIdSetBuilder.build(), totalHits, scores);
+        context, docIdSetBuilder.build(), totalHits, mergeScores(partitions));
+  }
+
+  private static float[] mergeScores(List<FacetsCollector.MatchingDocs> partitions) {
+    // scores array is null when keepScores is false, and may be null when there are no matches for
+    // a segment partition, despite keepScores is true.
+    float[] lastScores = null;
+    int scoredPartitions = 0;
+    int length = 0;
+    for (FacetsCollector.MatchingDocs partition : partitions) {
+      if (partition.scores() != null) {
+        lastScores = partition.scores();
+        scoredPartitions++;
+        length = Math.max(length, lastScores.length);
+      }
+    }
+    if (scoredPartitions == 0) {
+      return new float[0];
+    }
+    if (scoredPartitions == 1) {
+      return lastScores;
+    }
+    // merge the arrays if more than one has values, their size is bound to the highest collected
+    // docid
+    float[] scores = new float[length];
+    for (FacetsCollector.MatchingDocs partition : partitions) {
+      float[] partitionScores = partition.scores();
+      if (partitionScores != null) {
+        for (int i = 0; i < partitionScores.length; i++) {
+          assert (scores[i] > 0 && partitionScores[i] > 0) == false;
+          scores[i] = Math.max(scores[i], partitionScores[i]);
+        }
+      }
+    }
+    return scores;
   }
 
   /**
