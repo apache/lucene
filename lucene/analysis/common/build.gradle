@@ -35,9 +35,9 @@ dependencies {
 def resources = rootProject.file("gradle/regenerate/snowball")
 
 // git commit hash of source code https://github.com/snowballstem/snowball/
-def snowballStemmerCommit = "2d2e312df56f2ede014a4ffb3e91e6dea43c24be"
+def snowballStemmerCommit = "ae7477951f047df0b5aac0526ec46891f7acf4ec"
 // git commit hash of stopwords https://github.com/snowballstem/snowball-website
-def snowballWebsiteCommit = "424fd1f75044160bb4a92f1daf08cce618459374"
+def snowballWebsiteCommit = "b7b1e60997ba013faec463bf4cbaf2a1fbf48ef0"
 
 def snowballWorkDir = file("${buildDir}/snowball")
 
