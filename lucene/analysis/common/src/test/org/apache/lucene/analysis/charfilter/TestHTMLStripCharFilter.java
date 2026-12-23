@@ -17,6 +17,7 @@
 package org.apache.lucene.analysis.charfilter;
 
 import java.io.BufferedReader;
+import java.io.FilterReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -356,6 +357,47 @@ public class TestHTMLStripCharFilter extends BaseTokenStreamTestCase {
         }
         filter.close();
       }
+    }
+  }
+
+  public void testLoneTrailingHighSurrogate() throws Exception {
+    String input = "hello world\uD83D";
+    assertEquals(input, strip(input));
+  }
+
+  /**
+   * A reader may return fewer chars than asked for. Here, a short read leaves a single free slot in
+   * the scanner buffer while a tag is still being matched, and the next char to read is a high
+   * surrogate.
+   */
+  public void testHighSurrogateAfterShortRead() throws Exception {
+    int bufferSize = HTMLStripCharFilter.getInitialBufferSize();
+    StringBuilder sb = new StringBuilder("<s kflrgx ");
+    final int firstRead = sb.length();
+    // The scanner consumes "<s" and moves the remaining 8 chars to the start of its buffer.
+    final int secondRead = bufferSize - (firstRead - 2) - 1;
+    while (sb.length() < firstRead + secondRead) {
+      sb.append(sb.length() % 7 == 0 ? ' ' : 'a');
+    }
+    sb.append("\uD83D\uDE00 tail> end");
+    String input = sb.toString();
+    Reader shortReads =
+        new FilterReader(new StringReader(input)) {
+          private int call;
+
+          @Override
+          public int read(char[] cbuf, int off, int len) throws IOException {
+            call++;
+            if (call == 1) {
+              len = Math.min(len, firstRead);
+            } else if (call == 2) {
+              len = Math.min(len, secondRead);
+            }
+            return super.read(cbuf, off, len);
+          }
+        };
+    try (HTMLStripCharFilter filter = new HTMLStripCharFilter(shortReads)) {
+      assertEquals(" end", readAll(filter));
     }
   }
 

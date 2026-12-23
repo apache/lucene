@@ -260,6 +260,9 @@ API Changes
   MultiCollector now uses it to pass DocIdStreams to all its collectors instead of collecting doc
   IDs one by one. (Ankit Jain)
 
+* GITHUB#16286: Remove BinaryDocValues#binaryValues, which was added in 10.6.0 and deprecated in
+  10.6.2. Use advanceExact and binaryValue instead. (Martijn van Groningen)
+
 New Features
 ---------------------
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer
@@ -365,6 +368,11 @@ Improvements
 
 Optimizations
 ---------------------
+* GITHUB#17177: Faster reads of a numeric doc-values field that has incremental-update overlays
+  (IndexWriterConfig#setMaxDocValuesOverlays). The sparse deltas are merged apart from the base
+  column, which is read with its own advanceExact and bulk longValues, so a document that no delta
+  holds costs one comparison more than a read of the base column. (Dmitrii Tikhonov)
+
 * GITHUB#16871: Lucene104HnswScalarQuantizedVectorsFormat now computes the centroid of merged vectors
   and quantizes them on its merge workers, as it already builds the merged graph, instead of on the
   merging thread alone. The centroid is summed in doubles, so it can differ slightly from before, but
@@ -489,6 +497,9 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17186: Fix wrong values and sort results for multi-valued SORTED_NUMERIC fields that were
+  updated in place with doc-values overlays enabled. (Eugene Rizhkov)
+
 * GITHUB#17114: Fix maxgaps intervals missing matches when a disjunction of equal-width
   alternatives sits next to, or inside, a variable-width clause of an ordered or unordered
   interval. Such alternatives are now expanded under maxgaps; combinations of fixed-width
@@ -622,6 +633,13 @@ Bug Fixes
 * GITHUB#17122: Fix exception handling when swapping real-time readers after doc value
   updates. (Alan Woodward)
 
+* GITHUB#17174: LogMergePolicy#findForcedDeletesMerges now respects maxMergeSize and maxMergeDocs
+  when grouping adjacent segments with deletes, emitting oversized segments with deletes as
+  singleton merges instead of merging them together. (Costin Leau)
+
+* GITHUB#17049: KnnVectorValues#iterator() now returns an independent iterator on each call for
+  sparse vector fields, as it already did for dense ones. (Chang Yong Lik)
+
 * GITHUB#17211: Fix ICUCollationKeyAnalyzer#normalize to return collation keys, so that query parser
   range queries match correctly. (Jianliang Qi)
 
@@ -737,6 +755,16 @@ Other
 
 * GITHUB#17152: Change SerialIOCountingDirectory to not use CloseableThreadLocal with a value type (java.lang.Boolean)
   to ensure it works with value types (Java 28+).  (Uwe Schindler)
+
+======================= Lucene 10.6.2 =======================
+
+Bug Fixes
+---------------------
+* GITHUB#17190: Fix the JFlex-generated scanners (StandardTokenizer, UAX29URLEmailTokenizer,
+  ClassicTokenizer, WikipediaTokenizer, HTMLStripCharFilter) dropping the end of the input when it
+  ends with an unpaired high surrogate, and HTMLStripCharFilter, ClassicTokenizer and
+  WikipediaTokenizer throwing IndexOutOfBoundsException when a short read left room for just a
+  high surrogate in the scanner buffer. (Dawid Weiss)
 
 ======================= Lucene 10.6.1 =======================
 
