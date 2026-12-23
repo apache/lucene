@@ -17,9 +17,12 @@
 package org.apache.lucene.index;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.lucene.analysis.tokenattributes.OffsetAttribute;
 import org.apache.lucene.analysis.tokenattributes.PayloadAttribute;
 import org.apache.lucene.analysis.tokenattributes.TermFrequencyAttribute;
+import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 
 // TODO: break into separate freq and prox writers as
@@ -41,6 +44,13 @@ final class FreqProxTermsWriterPerField extends TermsHashPerField {
 
   /** Set to true if any token had a payload in the current segment. */
   boolean sawPayloads;
+
+  // Column pass over a dictionary, per entry of the current batch's dictionary: its term ID if
+  // keyword (-1 = not hashed yet), or its token term IDs if analyzed (null = not analyzed yet).
+  // Cleared by startDictionary at the start of every batch.
+  private List<BytesRef> dictionary;
+  private int[] dictTermIDs = new int[0];
+  private int[][] dictTokenTermIDs = new int[0][];
 
   FreqProxTermsWriterPerField(
       FieldInvertState invertState,
@@ -70,6 +80,65 @@ final class FreqProxTermsWriterPerField extends TermsHashPerField {
     if (sawPayloads) {
       fieldInfo.setStorePayloads();
     }
+  }
+
+  @Override
+  void startColumn() {
+    super.startColumn();
+    termFreqAtt = null;
+    payloadAttribute = null;
+    offsetAttribute = null;
+  }
+
+  /**
+   * Starts a column pass over the dictionary {@code dict}. Cached term IDs are cleared on every
+   * call, so each entry is hashed (or analyzed) at most once per batch and nothing is carried over
+   * from an earlier batch, even if the caller passes the same list instance again.
+   */
+  void startDictionary(List<BytesRef> dict, boolean analyzed) {
+    dictionary = dict;
+    final int size = dict.size();
+    if (analyzed) {
+      if (dictTokenTermIDs.length < size) {
+        dictTokenTermIDs = ArrayUtil.growExact(dictTokenTermIDs, size);
+      }
+      Arrays.fill(dictTokenTermIDs, 0, size, null);
+    } else {
+      if (dictTermIDs.length < size) {
+        dictTermIDs = ArrayUtil.growExact(dictTermIDs, size);
+      }
+      Arrays.fill(dictTermIDs, 0, size, -1);
+    }
+  }
+
+  /**
+   * Records entry {@code ord} of the dictionary passed to {@link #startDictionary} for {@code
+   * docID}, hashing its bytes only the first time the entry is seen.
+   */
+  void addByOrd(int ord, int docID) throws IOException {
+    final int termID = dictTermIDs[ord];
+    if (termID < 0) {
+      dictTermIDs[ord] = addAndGetTermID(dictionary.get(ord), docID);
+    } else {
+      addByTermID(termID, docID);
+    }
+  }
+
+  /** Token term IDs of analyzed dictionary entry {@code ord}, or null if not analyzed yet. */
+  int[] tokenTermIDs(int ord) {
+    return dictTokenTermIDs[ord];
+  }
+
+  void setTokenTermIDs(int ord, int[] termIDs) {
+    dictTokenTermIDs[ord] = termIDs;
+  }
+
+  @Override
+  void reset() {
+    super.reset();
+    dictionary = null;
+    dictTermIDs = new int[0];
+    dictTokenTermIDs = new int[0][];
   }
 
   @Override
