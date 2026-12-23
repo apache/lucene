@@ -40,8 +40,10 @@ import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatFieldVectorsWriter;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorsWriter;
+import org.apache.lucene.codecs.lucene104.Lucene104ScalarQuantizedVectorsFormat.ByteVectorQuantization;
 import org.apache.lucene.codecs.lucene95.OrdToDocDISIReaderConfiguration;
 import org.apache.lucene.document.column.VectorValuesCursor;
+import org.apache.lucene.index.ByteVectorValues;
 import org.apache.lucene.index.DocIDMerger;
 import org.apache.lucene.index.DocsWithFieldSet;
 import org.apache.lucene.index.FieldInfo;
@@ -52,6 +54,7 @@ import org.apache.lucene.index.KnnVectorValues;
 import org.apache.lucene.index.MergeState;
 import org.apache.lucene.index.SegmentWriteState;
 import org.apache.lucene.index.Sorter;
+import org.apache.lucene.index.VectorEncoding;
 import org.apache.lucene.internal.hppc.FloatArrayList;
 import org.apache.lucene.search.TaskExecutor;
 import org.apache.lucene.store.ByteArrayDataOutput;
@@ -89,6 +92,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   private final Lucene104ScalarQuantizedVectorScorer vectorScorer;
   private final int numMergeWorkers;
   private final TaskExecutor mergeExec;
+  private final ByteVectorQuantization byteVectorQuantization;
   private boolean finished;
 
   /** Creates a writer that quantizes merged vectors on the merging thread. */
@@ -98,7 +102,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       FlatVectorsWriter rawVectorDelegate,
       Lucene104ScalarQuantizedVectorScorer vectorsScorer)
       throws IOException {
-    this(state, encoding, rawVectorDelegate, vectorsScorer, 1, null);
+    this(state, encoding, rawVectorDelegate, vectorsScorer, 1, null, ByteVectorQuantization.RAW);
   }
 
   /**
@@ -109,6 +113,8 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
    *     the merging thread
    * @param mergeExec the executor for those tasks, or null to use the merge's {@link
    *     MergeState#intraMergeTaskExecutor}
+   * @param byteVectorQuantization whether byte fields get quantized vectors too, and whether merges
+   *     build their graphs from them
    */
   Lucene104ScalarQuantizedVectorsWriter(
       SegmentWriteState state,
@@ -116,9 +122,11 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       FlatVectorsWriter rawVectorDelegate,
       Lucene104ScalarQuantizedVectorScorer vectorsScorer,
       int numMergeWorkers,
-      TaskExecutor mergeExec)
+      TaskExecutor mergeExec,
+      ByteVectorQuantization byteVectorQuantization)
       throws IOException {
     super(vectorsScorer);
+    this.byteVectorQuantization = byteVectorQuantization;
     this.numMergeWorkers = numMergeWorkers;
     this.mergeExec = mergeExec;
     this.vectorScorer = vectorsScorer;
@@ -163,7 +171,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   @Override
   public FlatFieldVectorsWriter<?> addField(FieldInfo fieldInfo) throws IOException {
     FlatFieldVectorsWriter<?> rawVectorDelegate = this.rawVectorDelegate.addField(fieldInfo);
-    if (fieldInfo.getVectorEncoding().isFloatingPoint()) {
+    if (quantizes(fieldInfo.getVectorEncoding())) {
       FieldWriter<?> fieldWriter = FieldWriter.create(fieldInfo, rawVectorDelegate);
       fields.add(fieldWriter);
       return fieldWriter;
@@ -359,7 +367,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       throws IOException {
     // Don't need access to the random vectors, we can just use the merged
     rawVectorDelegate.mergeOneFlatVectorField(fieldInfo, mergeState);
-    if (fieldInfo.getVectorEncoding().isFloatingPoint() == false) {
+    if (quantizes(fieldInfo.getVectorEncoding()) == false) {
       return null;
     }
     // the merge workers, resolved once for the centroid and the records
@@ -372,11 +380,12 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       segmentWriteState.infoStream.message(
           QUANTIZED_VECTOR_COMPONENT, "Vectors' count:" + vectorCount);
     }
-    // Only asymmetric encodings have query-side records, and both FLOAT16 and FLOAT32 fields
-    // score graphs with them.
+    // Only asymmetric encodings have query-side records. Floating-point fields always build the
+    // merged graph from the quantized vectors; byte fields only with QUANTIZED_MERGE_GRAPH, and
+    // otherwise from their raw bytes, as the flush does.
     boolean prepareQueryData =
         encoding.isAsymmetric()
-            && fieldInfo.getVectorEncoding().isFloatingPoint()
+            && buildsMergeGraphFromQuantized(fieldInfo.getVectorEncoding())
             && needsMergeScorer.test(vectorCount);
     long vectorDataOffset = vectorData.alignFilePointer(Float.BYTES);
     DocsWithFieldSet docsWithField = new DocsWithFieldSet();
@@ -892,8 +901,8 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   }
 
   /**
-   * Returns the reader's floating-point vectors viewed as fp32, inflating fp16 on read, or null
-   * when the field is absent from this reader or is byte-encoded.
+   * Returns the reader's vectors viewed as fp32, inflating fp16 and widening bytes on read, or null
+   * when the field is absent from this reader.
    */
   private static FloatVectorValues floatingPointVectorValues(
       KnnVectorsReader reader, FieldInfo fieldInfo) throws IOException {
@@ -903,7 +912,10 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
         Float16VectorValues f16 = reader.getFloat16VectorValues(fieldInfo.name);
         yield f16 == null ? null : new Float16AsFloatVectorValues(f16);
       }
-      case BYTE -> null;
+      case BYTE -> {
+        ByteVectorValues bytes = reader.getByteVectorValues(fieldInfo.name);
+        yield bytes == null ? null : new ByteAsFloatVectorValues(bytes);
+      }
     };
   }
 
@@ -974,7 +986,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
       TaskExecutor executor,
       int workers)
       throws IOException {
-    assert fieldInfo.getVectorEncoding().isFloatingPoint();
+    assert supportsQuantization(fieldInfo.getVectorEncoding());
     // clear out the centroid
     Arrays.fill(centroid, 0);
     double[] sums = new double[centroid.length];
@@ -1083,9 +1095,7 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   @Override
   public long ramBytesUsed() {
     long total = SHALLOW_RAM_BYTES_USED;
-    // The rawVectorDelegate tracks all vector data for both byte and float32 fields.
-    // For byte vector fields (which bypass our FieldWriter), this is the only accounting.
-    // For float32 fields, this covers the flat vector data; our FieldWriter adds the
+    // The rawVectorDelegate tracks the flat vector data for every field; our FieldWriter adds the
     // quantization-specific overhead (magnitudes, dimensionSums) on top.
     total += rawVectorDelegate.ramBytesUsed();
     for (FieldWriter<?> field : fields) {
@@ -1117,7 +1127,8 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     static FieldWriter<?> create(
         FieldInfo fieldInfo, FlatFieldVectorsWriter<?> flatFieldVectorsWriter) {
       return switch (fieldInfo.getVectorEncoding()) {
-        case BYTE -> throw new UnsupportedOperationException("Byte Vectors aren't supported");
+        case BYTE ->
+            new ByteFieldWriter(fieldInfo, (FlatFieldVectorsWriter<byte[]>) flatFieldVectorsWriter);
         case FLOAT32 ->
             new Float32FieldWriter(
                 fieldInfo, (FlatFieldVectorsWriter<float[]>) flatFieldVectorsWriter);
@@ -1321,6 +1332,71 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
   }
 
   /**
+   * Quantizes byte vectors by widening each component to float as is. The raw tier keeps the bytes,
+   * so the codes are computed from exactly the values that rescoring later reads. Widening without
+   * a scale multiplies every vector by the same constant, which changes scores but not their order;
+   * the field should use {@code MAXIMUM_INNER_PRODUCT}, since the float {@code DOT_PRODUCT} score
+   * assumes unit vectors and clips at zero.
+   */
+  private static class ByteFieldWriter extends FieldWriter<byte[]> {
+    private final float[] widened;
+
+    ByteFieldWriter(FieldInfo fieldInfo, FlatFieldVectorsWriter<byte[]> flatFieldVectorsWriter) {
+      super(fieldInfo, flatFieldVectorsWriter);
+      this.widened = new float[dim];
+    }
+
+    @Override
+    void accumulate(byte[] vector) {
+      widen(vector);
+      accumulateFloats(widened);
+    }
+
+    @Override
+    float[] floatVectorValue(int ord) {
+      widen(flatFieldVectorsWriter.getVectors().get(ord));
+      if (fieldInfo.getVectorSimilarityFunction() == COSINE) {
+        scaleToUnitLength(widened, widened, ord);
+      }
+      return widened;
+    }
+
+    /** Widens a byte vector into {@link #widened}. */
+    private void widen(byte[] vectorValue) {
+      for (int i = 0; i < vectorValue.length; i++) {
+        widened[i] = vectorValue[i];
+      }
+    }
+
+    @Override
+    long quantizationOverheadBytesUsed() {
+      return super.quantizationOverheadBytesUsed() + RamUsageEstimator.sizeOf(widened);
+    }
+  }
+
+  /** Whether fields of this encoding can have quantized vectors alongside the raw ones. */
+  static boolean supportsQuantization(VectorEncoding encoding) {
+    return encoding.isFloatingPoint() || encoding == VectorEncoding.BYTE;
+  }
+
+  /**
+   * Whether this writer quantizes fields of this encoding. Floating-point fields always get
+   * quantized vectors; byte fields only if the format opted in.
+   */
+  private boolean quantizes(VectorEncoding encoding) {
+    return encoding.isFloatingPoint()
+        || (byteVectorQuantization != ByteVectorQuantization.RAW
+            && encoding == VectorEncoding.BYTE);
+  }
+
+  /** Whether merges of fields of this encoding build the graph from the quantized vectors. */
+  private boolean buildsMergeGraphFromQuantized(VectorEncoding encoding) {
+    return encoding.isFloatingPoint()
+        || (byteVectorQuantization == ByteVectorQuantization.QUANTIZED_MERGE_GRAPH
+            && encoding == VectorEncoding.BYTE);
+  }
+
+  /**
    * Exposes a {@link Float16VectorValues} as {@link FloatVectorValues}, inflating fp16 to fp32 on
    * read, so the merge path can reuse the fp32 quantization classes.
    */
@@ -1365,6 +1441,54 @@ public class Lucene104ScalarQuantizedVectorsWriter extends FlatVectorsWriter {
     @Override
     public Float16AsFloatVectorValues copy() throws IOException {
       return new Float16AsFloatVectorValues(values.copy());
+    }
+  }
+
+  /**
+   * Exposes a {@link ByteVectorValues} as {@link FloatVectorValues}, widening each byte to float as
+   * is, so the merge path can reuse the fp32 quantization classes.
+   */
+  static final class ByteAsFloatVectorValues extends FloatVectorValues {
+    private final ByteVectorValues values;
+    private final float[] floatVector;
+
+    ByteAsFloatVectorValues(ByteVectorValues values) {
+      this.values = values;
+      this.floatVector = new float[values.dimension()];
+    }
+
+    @Override
+    public int dimension() {
+      return values.dimension();
+    }
+
+    @Override
+    public int size() {
+      return values.size();
+    }
+
+    @Override
+    public int ordToDoc(int ord) {
+      return values.ordToDoc(ord);
+    }
+
+    @Override
+    public float[] vectorValue(int ord) throws IOException {
+      byte[] v = values.vectorValue(ord);
+      for (int i = 0; i < v.length; i++) {
+        floatVector[i] = v[i];
+      }
+      return floatVector;
+    }
+
+    @Override
+    public DocIndexIterator iterator() {
+      return values.iterator();
+    }
+
+    @Override
+    public ByteAsFloatVectorValues copy() throws IOException {
+      return new ByteAsFloatVectorValues(values.copy());
     }
   }
 }

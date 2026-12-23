@@ -17,6 +17,7 @@
 package org.apache.lucene.codecs.lucene104;
 
 import java.io.IOException;
+import java.util.Objects;
 import org.apache.lucene.codecs.hnsw.FlatVectorScorerUtil;
 import org.apache.lucene.codecs.hnsw.FlatVectorsFormat;
 import org.apache.lucene.codecs.hnsw.FlatVectorsReader;
@@ -140,9 +141,34 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
   private static final Lucene104ScalarQuantizedVectorScorer scorer =
       new Lucene104ScalarQuantizedVectorScorer(FlatVectorScorerUtil.getLucene99FlatVectorsScorer());
 
+  /**
+   * Whether BYTE fields get quantized vectors, and what their merged graphs are built from.
+   * Floating-point fields are always quantized, and their merges build the graph from the quantized
+   * vectors.
+   *
+   * @lucene.experimental
+   */
+  public enum ByteVectorQuantization {
+    /** Byte fields are stored raw only, as before. */
+    RAW,
+    /**
+     * Byte fields also get quantized vectors, computed from their bytes widened to float as is.
+     * Graph searches score the quantized vectors, and the raw bytes stay on disk for rescoring.
+     * Graphs are built from the raw bytes.
+     */
+    QUANTIZED,
+    /**
+     * Like {@link #QUANTIZED}, and merges build the graph from the quantized vectors, as they do
+     * for floating-point fields, so the merge reads the raw bytes in order only. Use it when the
+     * raw bytes of a merged segment do not fit in RAM. Needs an asymmetric {@link ScalarEncoding}.
+     */
+    QUANTIZED_MERGE_GRAPH
+  }
+
   private final ScalarEncoding encoding;
   private final int numMergeWorkers;
   private final TaskExecutor mergeExec;
+  private final ByteVectorQuantization byteVectorQuantization;
 
   /** Creates a new instance with UNSIGNED_BYTE encoding. */
   public Lucene104ScalarQuantizedVectorsFormat() {
@@ -151,7 +177,20 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
 
   /** Creates a new instance with the chosen quantization encoding. */
   public Lucene104ScalarQuantizedVectorsFormat(ScalarEncoding encoding) {
-    this(encoding, 1, null);
+    this(encoding, ByteVectorQuantization.RAW);
+  }
+
+  /**
+   * Creates a new instance with the chosen quantization encoding.
+   *
+   * @param byteVectorQuantization whether byte fields get quantized vectors too, see {@link
+   *     ByteVectorQuantization}
+   * @throws IllegalArgumentException if {@code byteVectorQuantization} is {@link
+   *     ByteVectorQuantization#QUANTIZED_MERGE_GRAPH} and {@code encoding} is not asymmetric
+   */
+  public Lucene104ScalarQuantizedVectorsFormat(
+      ScalarEncoding encoding, ByteVectorQuantization byteVectorQuantization) {
+    this(encoding, 1, null, byteVectorQuantization);
   }
 
   /**
@@ -159,11 +198,20 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
    * {@code mergeExec} or, if that is null, by the merge's intra-merge executor.
    */
   Lucene104ScalarQuantizedVectorsFormat(
-      ScalarEncoding encoding, int numMergeWorkers, TaskExecutor mergeExec) {
+      ScalarEncoding encoding,
+      int numMergeWorkers,
+      TaskExecutor mergeExec,
+      ByteVectorQuantization byteVectorQuantization) {
     super(NAME);
     this.encoding = encoding;
     this.numMergeWorkers = numMergeWorkers;
     this.mergeExec = mergeExec;
+    this.byteVectorQuantization = Objects.requireNonNull(byteVectorQuantization);
+    if (byteVectorQuantization == ByteVectorQuantization.QUANTIZED_MERGE_GRAPH
+        && encoding.isAsymmetric() == false) {
+      throw new IllegalArgumentException(
+          "QUANTIZED_MERGE_GRAPH needs an asymmetric encoding; encoding=" + encoding);
+    }
   }
 
   @Override
@@ -174,7 +222,8 @@ public class Lucene104ScalarQuantizedVectorsFormat extends FlatVectorsFormat {
         rawVectorFormat.fieldsWriter(rescoreOnly(state)),
         scorer,
         numMergeWorkers,
-        mergeExec);
+        mergeExec,
+        byteVectorQuantization);
   }
 
   @Override

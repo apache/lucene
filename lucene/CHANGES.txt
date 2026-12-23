@@ -11,7 +11,13 @@ API Changes
 
 New Features
 ---------------------
-(No changes)
+* GITHUB#16902: Lucene104ScalarQuantizedVectorsFormat and Lucene104HnswScalarQuantizedVectorsFormat
+  can quantize BYTE vector fields too, with the new ByteVectorQuantization option. The codes are
+  computed from the bytes widened to float as is; searches score the codes, and the raw bytes stay
+  on disk for rescoring with the new byte[] overload of
+  RescoreTopNQuery#createFullPrecisionRescorerQuery. With QUANTIZED, HNSW graphs are built from the
+  raw bytes; with QUANTIZED_MERGE_GRAPH, merges build them from the codes, as for float fields, so
+  the raw bytes of a merged segment need not fit in RAM. (Ankur Goel)
 
 Improvements
 ---------------------
