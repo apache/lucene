@@ -50,6 +50,8 @@ import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.SortedNumericSortField;
+import org.apache.lucene.search.SortedSetSortField;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.Weight;
 import org.apache.lucene.store.Directory;
@@ -75,22 +77,41 @@ public class TestSortedDvMultiRangeQuery extends LuceneTestCase {
       int dims = 1;
       boolean singleton = random().nextBoolean();
       boolean sortedIndex = random().nextBoolean();
-      if (!sortedIndex) {
+      // An index sort groups docs without a value, so also use the skip index without it.
+      boolean skipIndex = sortedIndex || random().nextBoolean();
+      if (!skipIndex) {
         w = new RandomIndexWriter(random(), dir);
       } else {
         IndexWriterConfig config = new IndexWriterConfig().setCodec(getCodec());
-        SortField sortField =
-            random().nextBoolean()
-                ? new SortField("docVal", SortField.Type.STRING, random().nextBoolean())
-                : new SortField("numVal", SortField.Type.LONG, random().nextBoolean());
-        config.setIndexSort(new Sort(sortField));
-        w = new RandomIndexWriter(random(), dir);
+        if (sortedIndex) {
+          boolean reverse = random().nextBoolean();
+          SortField sortField;
+          if (random().nextBoolean()) {
+            sortField =
+                singleton
+                    ? new SortField("docVal", SortField.Type.STRING, reverse)
+                    : new SortedSetSortField("docVal", reverse);
+          } else {
+            sortField =
+                singleton
+                    ? new SortField("numVal", SortField.Type.LONG, reverse)
+                    : new SortedNumericSortField("numVal", SortField.Type.LONG, reverse);
+          }
+          config.setIndexSort(new Sort(sortField));
+        }
+        w = new RandomIndexWriter(random(), dir, config);
       }
 
       long[] scratch = new long[dims];
       int maxDocs = LuceneTestCase.TEST_NIGHTLY ? atLeast(1000) : 100;
+      int missingPercent = random().nextInt(3) * 25; // 0, 25 or 50
       for (int i = 0; i < maxDocs; i++) {
-        int numPoints = singleton ? 1 : RandomNumbers.randomIntBetween(random(), 1, 10);
+        int numPoints;
+        if (random().nextInt(100) < missingPercent) {
+          numPoints = 0;
+        } else {
+          numPoints = singleton ? 1 : RandomNumbers.randomIntBetween(random(), 1, 10);
+        }
         Document doc = new Document();
         for (int j = 0; j < numPoints; j++) {
           for (int v = 0; v < dims; v++) {
@@ -99,7 +120,7 @@ public class TestSortedDvMultiRangeQuery extends LuceneTestCase {
           doc.add(new LongPoint("point", scratch));
           assert scratch.length == 1;
           if (singleton) {
-            if (sortedIndex) {
+            if (skipIndex) {
               doc.add(SortedDocValuesField.indexedField("docVal", LongPoint.pack(scratch)));
               doc.add(NumericDocValuesField.indexedField("numVal", scratch[0]));
             } else {
@@ -107,7 +128,7 @@ public class TestSortedDvMultiRangeQuery extends LuceneTestCase {
               doc.add(new NumericDocValuesField("numVal", scratch[0]));
             }
           } else {
-            if (sortedIndex) {
+            if (skipIndex) {
               doc.add(SortedSetDocValuesField.indexedField("docVal", LongPoint.pack(scratch)));
               doc.add(SortedNumericDocValuesField.indexedField("numVal", scratch[0]));
             } else {
@@ -494,5 +515,52 @@ public class TestSortedDvMultiRangeQuery extends LuceneTestCase {
     assertNotEquals(hit1.scoreDocs[0].doc, hit10.scoreDocs[0].doc);
     reader.close();
     dir.close();
+  }
+
+  /** The skip-index approximation also returns docs without a value; they must not match. */
+  public void testNumericSparseWithSkipIndex() throws IOException {
+    Directory dir = newDirectory();
+    RandomIndexWriter iw =
+        new RandomIndexWriter(random(), dir, newIndexWriterConfig().setCodec(getCodec()));
+    int numDocs = atLeast(500);
+    int expected = 0;
+    for (int i = 0; i < numDocs; i++) {
+      Document doc = new Document();
+      if (i % 3 == 0) {
+        boolean match = false;
+        for (int j = random().nextInt(1, 4); j > 0; j--) {
+          long value = random().nextInt(100);
+          match |= inNumericRanges(value);
+          doc.add(SortedNumericDocValuesField.indexedField("foo", value));
+        }
+        if (match) {
+          expected++;
+        }
+      }
+      iw.addDocument(doc);
+    }
+    IndexReader reader = iw.getReader();
+    iw.close();
+    IndexSearcher searcher = newSearcher(reader);
+
+    TopDocs hits = searcher.search(mrSNumDvQ("foo", 10, 20, 50, 60), numDocs);
+    assertEquals(expected, hits.totalHits.value());
+    List<LeafReaderContext> leaves = reader.leaves();
+    for (var hit : hits.scoreDocs) {
+      LeafReaderContext ctx = leaves.get(ReaderUtil.subIndex(hit.doc, leaves));
+      SortedNumericDocValues values = DocValues.getSortedNumeric(ctx.reader(), "foo");
+      assertTrue("hit without a value: " + hit.doc, values.advanceExact(hit.doc - ctx.docBase));
+      boolean match = false;
+      for (int i = 0; i < values.docValueCount(); i++) {
+        match |= inNumericRanges(values.nextValue());
+      }
+      assertTrue("hit without a matching value: " + hit.doc, match);
+    }
+    reader.close();
+    dir.close();
+  }
+
+  private static boolean inNumericRanges(long value) {
+    return (value >= 10 && value <= 20) || (value >= 50 && value <= 60);
   }
 }

@@ -497,6 +497,9 @@ Optimizations
 
 Bug Fixes
 ---------------------
+* GITHUB#17196: Fix SortedNumericDocValuesMultiRangeQuery returning wrong hits, or failing, for sparse
+  fields with a skip index. (Eugene Rizhkov)
+
 * GITHUB#17186: Fix wrong values and sort results for multi-valued SORTED_NUMERIC fields that were
   updated in place with doc-values overlays enabled. (Eugene Rizhkov)
 

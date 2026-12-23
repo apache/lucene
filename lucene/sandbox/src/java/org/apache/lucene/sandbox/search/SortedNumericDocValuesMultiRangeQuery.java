@@ -234,6 +234,11 @@ public class SortedNumericDocValuesMultiRangeQuery extends Query {
             @Override
             public boolean matches() throws IOException {
               int doc = approximation().docID();
+              // The skip-index approximation returns every doc of a block, including docs
+              // without a value, so values may already be past this doc.
+              if (values.docID() > doc) {
+                return false;
+              }
               if (values.docID() < doc && values.advance(doc) != doc) {
                 return false;
               }
