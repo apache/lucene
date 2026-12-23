@@ -678,6 +678,10 @@ at most 20% of that partition's RAM
 ([GITHUB#17173](https://github.com/apache/lucene/pull/17173)). Entries past
 that aren't cached.
 
+`get` and `putIfAbsent` are now public and final, since the cache relies on them for its
+accounting. To customize caching, override `tryPopulateCache` or `cacheImpl`. To observe it, use
+the `on*` callbacks.
+
 ### `checkIntegrity` now takes `MergePolicy.OneMerge` (GITHUB#16281)
 
 Codec `checkIntegrity()` on `DocValuesProducer`, `FieldsProducer`,

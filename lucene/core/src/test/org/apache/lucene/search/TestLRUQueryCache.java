@@ -1641,6 +1641,58 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IOUtils.close(w, reader, dir, queryCache);
   }
 
+  public void testSparseQueryIsCachedWhereDenseDoesNotFit() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, new IndexWriterConfig());
+    for (int i = 0; i < 2_000; i++) {
+      Document doc = new Document();
+      doc.add(new StringField("color", i % 200 == 0 ? "red" : "blue", Store.NO));
+      w.addDocument(doc);
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    // one byte short of a dense entry on this segment, plenty for a 10-doc sparse one
+    long cap = LRUQueryCache.worstCaseEntryBytes(2_000) - 1;
+    LRUQueryCache queryCache =
+        new LRUQueryCache(1000, 5 * cap, _ -> true, Float.POSITIVE_INFINITY, 1, null);
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    assertEquals(1, queryCache.getCacheSize());
+    // a query with no matches gets an EMPTY entry, which fits too
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "green"))), 1);
+    assertEquals(2, queryCache.getCacheSize());
+    queryCache.assertConsistent();
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
+  public void testEstimatedEntryBytes() {
+    long dense = LRUQueryCache.worstCaseEntryBytes(100_000);
+    assertEquals(dense, LRUQueryCache.estimatedEntryBytes(1_000, 100_000)); // 1%, dense
+    assertEquals(dense, LRUQueryCache.estimatedEntryBytes(Long.MAX_VALUE, 100_000));
+    assertEquals(2 * 999, LRUQueryCache.estimatedEntryBytes(999, 100_000)); // sparse
+    assertEquals(0, LRUQueryCache.estimatedEntryBytes(-1, 100_000));
+  }
+
+  public void testGetReturnsNullOnMiss() throws IOException {
+    try (Directory dir = newDirectory();
+        IndexReader reader = twoSegmentIndex(dir, "red")) {
+      LRUQueryCache queryCache =
+          new LRUQueryCache(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY);
+      IndexReader.CacheHelper h0 = reader.leaves().get(0).reader().getCoreCacheHelper();
+      IndexReader.CacheHelper h1 = reader.leaves().get(1).reader().getCoreCacheHelper();
+      Query red = new TermQuery(new Term("f", "red"));
+      queryCache.putIfAbsent(red, new LRUQueryCache.CacheAndCount(DocIdSet.EMPTY, 0), h0);
+
+      assertNotNull(queryCache.get(red, h0));
+      // a miss for a query with entries elsewhere, and for a query with none
+      assertNull(queryCache.get(red, h1));
+      assertNull(queryCache.get(new TermQuery(new Term("f", "blue")), h0));
+      queryCache.close();
+    }
+  }
+
   public void testRefuseToCacheTooLargeEntries() throws IOException {
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);

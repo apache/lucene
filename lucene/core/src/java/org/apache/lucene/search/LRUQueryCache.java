@@ -420,7 +420,13 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
    */
   protected void onClear() {}
 
-  public CacheAndCount get(Query key, IndexReader.CacheHelper cacheHelper) {
+  public final CacheAndCount get(Query key, IndexReader.CacheHelper cacheHelper) {
+    CacheAndCount cached = lookup(key, cacheHelper);
+    return cached instanceof Miss ? null : cached;
+  }
+
+  // Like get, but a miss comes back as a Miss instead of null
+  private CacheAndCount lookup(Query key, IndexReader.CacheHelper cacheHelper) {
     assert key instanceof BoostQuery == false;
     assert key instanceof ConstantScoreQuery == false;
     final IndexReader.CacheKey readerKey = cacheHelper.getKey();
@@ -430,7 +436,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return this.lruQueryCachePartition[partitionNumber].get(queryCacheKey, key, cacheHelper);
   }
 
-  public void putIfAbsent(Query query, CacheAndCount cached, IndexReader.CacheHelper cacheHelper) {
+  public final void putIfAbsent(
+      Query query, CacheAndCount cached, IndexReader.CacheHelper cacheHelper) {
     assert query instanceof BoostQuery == false;
     assert query instanceof ConstantScoreQuery == false;
     final IndexReader.CacheKey key = cacheHelper.getKey();
@@ -474,8 +481,12 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
                 + (long) FixedBitSet.bits2words(maxDoc) * Long.BYTES);
   }
 
-  private boolean queryHasRoomFor(Query query, long entryBytes) {
-    return lruQueryCachePartition[getPartitionNumber(query)].queryHasRoomFor(query, entryBytes);
+  // Roughly what the default cacheImpl builds: a bit set when at least 1% of docs match, otherwise
+  // a RoaringDocIdSet at about 2 bytes per matching doc. putIfAbsent still checks the real size.
+  // pkg-private for testing
+  static long estimatedEntryBytes(long cost, int maxDoc) {
+    long matches = Math.max(0, Math.min(cost, maxDoc));
+    return matches * 100 >= maxDoc ? worstCaseEntryBytes(maxDoc) : matches * Short.BYTES;
   }
 
   // Deep RAM cost of the query object itself. This is accounted once per distinct query in a
@@ -831,9 +842,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
     /** Check whether this segment is eligible for caching, regardless of the query. */
     private boolean shouldCache(LeafReaderContext context) throws IOException {
-      // An entry holds one segment, so size by the segment, not the whole index
-      return worstCaseEntryBytes(context.reader().maxDoc()) <= maxRamBytesPerQuery
-          && leavesToCache.test(context);
+      return leavesToCache.test(context);
     }
 
     @Override
@@ -859,14 +868,11 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
         return in.scorerSupplier(context);
       }
 
-      CacheAndCount cached;
-      cached = get(in.getQuery(), cacheHelper);
+      CacheAndCount cached = lookup(in.getQuery(), cacheHelper);
 
       int maxDoc = context.reader().maxDoc();
-      if (cached == null) {
-        // don't build a set that putIfAbsent would refuse
-        if (policy.shouldCache(in.getQuery())
-            && queryHasRoomFor(in.getQuery(), worstCaseEntryBytes(maxDoc))) {
+      if (cached instanceof Miss miss) {
+        if (policy.shouldCache(in.getQuery())) {
           final ScorerSupplier supplier = in.scorerSupplier(context);
           if (supplier == null) {
             putIfAbsent(in.getQuery(), CacheAndCount.EMPTY, cacheHelper);
@@ -874,6 +880,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           }
 
           final long cost = supplier.cost();
+          // don't build a set that putIfAbsent would refuse
+          if (miss.queryEntryBytes + estimatedEntryBytes(cost, maxDoc) > maxRamBytesPerQuery) {
+            return supplier;
+          }
           return new ConstantScoreScorerSupplier(0f, ScoreMode.COMPLETE_NO_SCORES, maxDoc) {
             @Override
             public DocIdSetIterator iterator(long leadCost) throws IOException {
@@ -1070,15 +1080,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       return used + entryBytes <= maxRamBytesPerQuery;
     }
 
-    boolean queryHasRoomFor(Query query, long entryBytes) {
-      readLock.lock();
-      try {
-        return fitsUnderQueryCap(uniqueQueries.get(query), entryBytes);
-      } finally {
-        readLock.unlock();
-      }
-    }
-
     void setMaxSize(int maxSize) {
       this.maxSize = maxSize;
     }
@@ -1130,16 +1131,16 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
         final LRUQueryCache.CacheAndCount cached = cache.get(queryCacheKey);
         // this get call moves the query to the most-recently-used position
         final QueryMetadata record = uniqueCacheKeys.get(queryCacheKey);
-        if (record == null || record.query == null) {
-          onMiss(readerKey, key);
-          return null;
-        }
-        if (cached == null) {
-          onMiss(readerKey, record.query);
-        } else {
+        if (cached != null && record != null) {
           onHit(readerKey, record.query);
+          return cached;
         }
-        return cached;
+        // both maps change together under the write lock, so a hit always has a record
+        assert cached == null : "cache and uniqueCacheKeys out of sync";
+        onMiss(readerKey, record == null ? key : record.query);
+        // say how much the query's entries already use, so the caller can check room for one more
+        QueryRef ref = uniqueQueries.get(key);
+        return ref == null ? Miss.NO_ENTRIES : new Miss(ref.entryBytes);
       } finally {
         readLock.unlock();
       }
@@ -1369,6 +1370,18 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     @Override
     public long ramBytesUsed() {
       return BASE_RAM_BYTES_USED + cache.ramBytesUsed();
+    }
+  }
+
+  // What a lookup returns instead of null when nothing is cached, along with how many bytes the
+  // query's entries already use in its partition. Never stored in the cache.
+  private static final class Miss extends CacheAndCount {
+    static final Miss NO_ENTRIES = new Miss(0);
+    final long queryEntryBytes;
+
+    Miss(long queryEntryBytes) {
+      super(DocIdSet.EMPTY, 0);
+      this.queryEntryBytes = queryEntryBytes;
     }
   }
 
