@@ -33,7 +33,9 @@ import org.apache.lucene.index.CodecReader;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.BaseKnnVectorsFormatTestCase;
 import org.apache.lucene.tests.util.TestUtil;
@@ -93,6 +95,70 @@ public class TestLucene99HnswVectorsFormat extends BaseKnnVectorsFormatTestCase 
           assertNotNull(offHeap.get("vex"));
           assertEquals(2, offHeap.size());
         }
+      }
+    }
+  }
+
+  public void testMergeWithDifferentMaxConn() throws IOException {
+    checkMergeWithDifferentMaxConn(4, 2);
+    checkMergeWithDifferentMaxConn(2, 4);
+  }
+
+  private void checkMergeWithDifferentMaxConn(int oldM, int newM) throws IOException {
+    float[][] vectorsA = {
+      {1, 0, 0, 0},
+      {0.6f, 0.8f, 0, 0},
+      {0.6f, -0.8f, 0, 0},
+      {0.6f, 0, 0.8f, 0},
+      {0.6f, 0, -0.8f, 0},
+      {0.6f, 0, 0, 0.8f},
+      {0.6f, 0, 0, -0.8f}
+    };
+
+    float[][] vectorsB = {
+      {0, 1, 0, 0},
+      {0, 0, 1, 0},
+      {0, 0, 0, 1}
+    };
+
+    try (Directory dir = newDirectory()) {
+      writeSegment(dir, oldM, vectorsA);
+      writeSegment(dir, newM, vectorsB);
+
+      try (var reader = DirectoryReader.open(dir)) {
+        assertEquals(2, reader.leaves().size());
+        assertEquals(vectorsA.length + vectorsB.length, reader.numDocs());
+      }
+
+      var format = new Lucene99HnswVectorsFormat(newM, 100, 0);
+
+      var config = new IndexWriterConfig().setCodec(TestUtil.alwaysKnnVectorsFormat(format));
+
+      try (IndexWriter writer = new IndexWriter(dir, config)) {
+        writer.forceMerge(1);
+      }
+
+      try (var reader = DirectoryReader.open(dir)) {
+        assertEquals(1, reader.leaves().size());
+        assertEquals(vectorsA.length + vectorsB.length, reader.numDocs());
+      }
+    }
+  }
+
+  private void writeSegment(Directory dir, int maxConn, float[][] vectors) throws IOException {
+
+    var format = new Lucene99HnswVectorsFormat(maxConn, 100, 0);
+
+    var config =
+        new IndexWriterConfig()
+            .setCodec(TestUtil.alwaysKnnVectorsFormat(format))
+            .setMergePolicy(NoMergePolicy.INSTANCE);
+
+    try (IndexWriter writer = new IndexWriter(dir, config)) {
+      for (float[] vector : vectors) {
+        Document doc = new Document();
+        doc.add(new KnnFloatVectorField("v", vector, DOT_PRODUCT));
+        writer.addDocument(doc);
       }
     }
   }
