@@ -51,6 +51,15 @@ abstract class AbstractVectorSimilarityQuery extends Query {
   static final float DEFAULT_DECAY = 0.5f;
   static final float DECAY_MAX_QUALITY = 1f;
 
+  /** Number of vectors scored per segment to estimate how many the threshold matches. */
+  static final int SAMPLE_SIZE = 128;
+
+  /**
+   * Estimated fraction of matching vectors from which an unfiltered query scans the segment instead
+   * of searching the graph.
+   */
+  static final float EXACT_MATCH_FRACTION = 0.05f;
+
   protected final String field;
   protected final float resultSimilarity;
   protected final float decay;
@@ -198,6 +207,18 @@ abstract class AbstractVectorSimilarityQuery extends Query {
             return VectorSimilarityScorerSupplier.fromAcceptDocs(
                 boost, createVectorScorer(context), acceptDocs.iterator(), resultSimilarity);
           }
+          // The graph search visits every match plus its surroundings, at a much higher cost per
+          // vector than a scan. When a sample says the threshold matches a large share of the
+          // segment, the scan is both cheaper and complete.
+          // Not with a timeout: the graph search stops collecting once it is met, the scan does
+          // not.
+          if (queryTimeout == null
+              && estimateMatchFraction(createVectorScorer(context), leafReader.maxDoc())
+                  >= EXACT_MATCH_FRACTION) {
+            AcceptDocs acceptDocs = AcceptDocs.fromLiveDocs(liveDocs, leafReader.maxDoc());
+            return VectorSimilarityScorerSupplier.fromAcceptDocs(
+                boost, createVectorScorer(context), acceptDocs.iterator(), resultSimilarity);
+          }
           // Return results via approximate graph search
           TopDocs results =
               approximateSearch(
@@ -255,6 +276,33 @@ abstract class AbstractVectorSimilarityQuery extends Query {
         return true;
       }
     };
+  }
+
+  /**
+   * Estimates the fraction of a segment's vectors that score at least {@link #resultSimilarity}, by
+   * scoring up to {@link #SAMPLE_SIZE} vectors spread evenly over the doc id space.
+   */
+  private double estimateMatchFraction(VectorScorer scorer, int maxDoc) throws IOException {
+    if (scorer == null) {
+      return 0;
+    }
+    DocIdSetIterator iterator = scorer.iterator();
+    int stride = Math.max(1, maxDoc / SAMPLE_SIZE);
+    int sampled = 0, matched = 0;
+    for (int target = stride / 2; target < maxDoc; target += stride) {
+      if (iterator.docID() >= target) {
+        // a sparse field: the previous sample already landed past this target
+        continue;
+      }
+      if (iterator.advance(target) == DocIdSetIterator.NO_MORE_DOCS) {
+        break;
+      }
+      sampled++;
+      if (scorer.score() >= resultSimilarity) {
+        matched++;
+      }
+    }
+    return sampled == 0 ? 0 : (double) matched / sampled;
   }
 
   @Override
