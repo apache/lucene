@@ -89,6 +89,39 @@ public class TestPointRangeQueryHandler extends LuceneTestCase {
     }
   }
 
+  /**
+   * A large batch of distinct values: memory must grow with the values, not with cells times
+   * documents, which would not fit in the test heap here
+   */
+  public void testLargeBatchOfDistinctValues() throws IOException {
+    Query notInRange =
+        new BooleanQuery.Builder()
+            .add(MatchAllDocsQuery.INSTANCE, BooleanClause.Occur.MUST)
+            .add(LongPoint.newRangeQuery("l", 0, Long.MAX_VALUE), BooleanClause.Occur.MUST_NOT)
+            .build();
+    List<MonitorQuery> queries =
+        List.of(
+            new MonitorQuery("range", LongPoint.newRangeQuery("l", -1000, 1000)),
+            new MonitorQuery("not", notInRange));
+    Document[] docs = new Document[20_000];
+    for (int i = 0; i < docs.length; i++) {
+      docs[i] = new Document();
+      docs[i].add(new LongPoint("l", random().nextLong()));
+    }
+    try (Monitor oracle = new Monitor(ANALYZER, Presearcher.NO_FILTERING);
+        Monitor monitor =
+            new Monitor(ANALYZER, presearcher(0, new PointRangeQueryHandler(4, ALL), 1))) {
+      oracle.register(queries);
+      monitor.register(queries);
+      MultiMatchingQueries<QueryMatch> expected = oracle.match(docs, QueryMatch.SIMPLE_MATCHER);
+      MultiMatchingQueries<QueryMatch> actual = monitor.match(docs, QueryMatch.SIMPLE_MATCHER);
+      assertEquals(Map.of(), actual.getErrors());
+      for (int i = 0; i < docs.length; i++) {
+        assertEquals("doc " + i, matchIds(expected, i), matchIds(actual, i));
+      }
+    }
+  }
+
   /** The arguments are checked as {@link PointCells} checks them, when the handler is created */
   public void testValidation() {
     expectThrows(IllegalArgumentException.class, () -> new PointRangeQueryHandler(5, ALL));

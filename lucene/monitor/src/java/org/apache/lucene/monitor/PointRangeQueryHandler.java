@@ -35,9 +35,9 @@ import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.search.PointInSetQuery;
 import org.apache.lucene.search.PointRangeQuery;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefHash;
-import org.apache.lucene.util.FixedBitSet;
 
 /**
  * Selects one-dimensional point range and set queries, such as {@code LongPoint.newRangeQuery}, by
@@ -135,48 +135,68 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
     if (values == null) {
       return List.of();
     }
-    BytesRefHash cells = new BytesRefHash();
-    List<FixedBitSet> cellDocs = new ArrayList<>();
-    PointValues.IntersectVisitor visitor =
-        new PointValues.IntersectVisitor() {
-          // Only called for cells compare reports as inside, which it never does: visiting a
-          // document without its values would miss the cells its queries are selected by.
-          @Override
-          public void visit(int docID) {
-            throw new IllegalStateException("every document must be visited with its values");
-          }
+    CellCollector collector = new CellCollector();
+    values.getPointTree().visitDocValues(collector);
+    return List.of(new FieldTerms(field.name + CELLS_SUFFIX, collector.terms()));
+  }
 
-          // Called once per value, so a multi-valued document is visited several times, and its
-          // values may share coarse cells. Documents also come in the tree's order, not by doc id.
-          // So counting visits, or remembering the last document per cell, would overcount a
-          // cell's documents; a bit set per cell counts each document once. The count matters: a
-          // cell that every document of the batch has excludes queries negating it.
-          @Override
-          public void visit(int docID, byte[] packedValue) {
-            PointCells.valueToPrefixCoded(
-                packedValue,
-                precisionStep,
-                maxLevels,
-                cell -> {
-                  int id = cells.add(cell);
-                  if (id >= 0) {
-                    cellDocs.add(new FixedBitSet(reader.maxDoc()));
-                  } else {
-                    id = -1 - id;
-                  }
-                  cellDocs.get(id).set(docID);
-                });
-          }
+  /**
+   * Collects the cells of every value as (cell, document) pairs, so memory grows with the values
+   * seen, not with cells times documents
+   */
+  private final class CellCollector implements PointValues.IntersectVisitor {
 
-          // Visiting every value ignores the tree's bounds, except to recheck the leaves of
-          // multi-dimensional points; crossing, the neutral answer, keeps every value anyway.
-          @Override
-          public PointValues.Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
-            return PointValues.Relation.CELL_CROSSES_QUERY;
-          }
-        };
-    values.getPointTree().visitDocValues(visitor);
-    return List.of(new FieldTerms(field.name + CELLS_SUFFIX, new CellTerms(cells, cellDocs)));
+    private final BytesRefHash cells = new BytesRefHash();
+    private long[] pairs = new long[16];
+    private int numPairs;
+
+    // Only called for cells compare reports as inside, which it never does: visiting a document
+    // without its values would miss the cells its queries are selected by.
+    @Override
+    public void visit(int docID) {
+      throw new IllegalStateException("every document must be visited with its values");
+    }
+
+    @Override
+    public void visit(int docID, byte[] packedValue) {
+      PointCells.valueToPrefixCoded(
+          packedValue, precisionStep, maxLevels, cell -> addPair(cell, docID));
+    }
+
+    // Visiting every value ignores the tree's bounds, except to recheck the leaves of
+    // multi-dimensional points; crossing, the neutral answer, keeps every value anyway.
+    @Override
+    public PointValues.Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
+      return PointValues.Relation.CELL_CROSSES_QUERY;
+    }
+
+    private void addPair(BytesRef cell, int docID) {
+      int id = cells.add(cell);
+      if (id < 0) {
+        id = -1 - id;
+      }
+      // the cell id in the high 32 bits, the doc id in the low 32: both are non-negative, so
+      // sorting the longs groups the pairs by cell, then document (as ReaderUtil#partitionByLeaf)
+      pairs = ArrayUtil.grow(pairs, numPairs + 1);
+      pairs[numPairs++] = ((long) id << 32) | (docID & 0xFFFFFFFFL);
+    }
+
+    /**
+     * The cells, each with the number of documents that have it. A multi-valued document can reach
+     * a cell through several values, and documents come in the tree's order, not by doc id; after
+     * sorting, such repeats are equal neighbours, so each document counts once. The count matters:
+     * a cell that every document of the batch has excludes queries negating it.
+     */
+    CellTerms terms() {
+      int[] docFreqs = new int[cells.size()];
+      Arrays.sort(pairs, 0, numPairs);
+      for (int i = 0; i < numPairs; i++) {
+        if (i == 0 || pairs[i] != pairs[i - 1]) {
+          docFreqs[(int) (pairs[i] >>> 32)]++;
+        }
+      }
+      return new CellTerms(cells, docFreqs);
+    }
   }
 
   /** A batch's cells for one field, sorted, with the number of documents that have each */
@@ -185,13 +205,14 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
     private final BytesRef[] cells;
     private final int[] docFreqs;
 
-    CellTerms(BytesRefHash hash, List<FixedBitSet> cellDocs) {
+    /** {@code docFreqsById} is indexed by the hash's ids, which sorting the hash reorders */
+    CellTerms(BytesRefHash hash, int[] docFreqsById) {
       int[] ids = hash.sort();
       cells = new BytesRef[hash.size()];
       docFreqs = new int[cells.length];
       for (int i = 0; i < cells.length; i++) {
         cells[i] = hash.get(ids[i], new BytesRef());
-        docFreqs[i] = cellDocs.get(ids[i]).cardinality();
+        docFreqs[i] = docFreqsById[ids[i]];
       }
     }
 
