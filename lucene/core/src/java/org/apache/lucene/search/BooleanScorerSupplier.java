@@ -288,6 +288,11 @@ final class BooleanScorerSupplier extends ScorerSupplier {
               }
 
               @Override
+              public void collectRange(int min, int max) throws IOException {
+                collector.collectRange(min, max);
+              }
+
+              @Override
               public void collect(DocIdStream stream) throws IOException {
                 collector.collect(stream);
               }

@@ -693,7 +693,7 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
     BulkScorer scorer =
         new DenseConjunctionBulkScorer(clauses, Collections.emptyList(), maxDoc, 0f);
-    // Matches are collected as a single DocIdStream
+    // Matches are collected as a single range
     scorer.score(
         new LeafCollector() {
 
@@ -710,11 +710,15 @@ public class TestDenseConjunctionBulkScorer extends LuceneTestCase {
 
           @Override
           public void collect(DocIdStream stream) throws IOException {
+            fail();
+          }
+
+          @Override
+          public void collectRange(int min, int max) throws IOException {
             assertFalse(called);
             called = true;
-            stream.forEach(doc -> {
-              assertEquals(expected++, doc);
-            });
+            assertEquals(expected, min);
+            expected = max;
           }
 
           @Override
