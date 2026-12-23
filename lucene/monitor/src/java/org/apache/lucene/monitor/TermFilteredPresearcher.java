@@ -410,8 +410,7 @@ public class TermFilteredPresearcher extends Presearcher {
     for (Map.Entry<String, BytesRefHash> entry : collected.terms().entrySet()) {
       if (maxNegativeDisjuncts > 0 && entry.getKey().contains(NOT_SUFFIX)) {
         // The field could be indexed under the name of a negative disjunct field, whose clauses
-        // exclude
-        // queries, so select the query for every document instead
+        // exclude queries, so select the query for every document instead
         addField(doc, ANYTOKEN_FIELD, new BytesRef(ANYTOKEN));
         continue;
       }
