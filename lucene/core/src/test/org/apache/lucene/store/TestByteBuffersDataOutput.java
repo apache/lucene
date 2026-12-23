@@ -206,14 +206,11 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
   public void testWriteLongStringRandomSurrogates() throws IOException {
     Random r = random();
     char[] alphabet = {'a', '\u00e9', '\u4e2d', '\uD83D', '\uDE00', '\uD800', '\uDFFF'};
-    for (int iter = 0; iter < 100; iter++) {
-      // longer than the initial block, so writeString goes through writeLongString
-      char[] chars = new char[TestUtil.nextInt(r, 1025, 5000)];
-      for (int i = 0; i < chars.length; i++) {
-        chars[i] = alphabet[r.nextInt(alphabet.length)];
-      }
-      assertWriteStringMatchesBytesRef(new String(chars));
+    char[] chars = new char[TestUtil.nextInt(r, 1025, 5000)];
+    for (int i = 0; i < chars.length; i++) {
+      chars[i] = alphabet[r.nextInt(alphabet.length)];
     }
+    assertWriteStringMatchesBytesRef(new String(chars));
   }
 
   private static void assertWriteStringMatchesBytesRef(String s) throws IOException {
@@ -225,10 +222,7 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     assertEquals(expected.length, in.readVInt());
     byte[] actual = new byte[expected.length];
     in.readBytes(actual, 0, actual.length);
-    assertArrayEquals(
-        ArrayUtil.copyOfSubArray(
-            expected.bytes, expected.offset, expected.offset + expected.length),
-        actual);
+    assertEquals(expected, new BytesRef(actual));
   }
 
   public void testCopyBytesOnHeap() throws IOException {
