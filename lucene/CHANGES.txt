@@ -755,6 +755,13 @@ Other
 
 ======================= Lucene 10.6.2 =======================
 
+Improvements
+---------------------
+* GITHUB#17154: BooleanQuery skips a segment again when a required TermQuery, or a required
+  disjunction of few TermQuery, matches no document of the segment. Since GITHUB#13359, TermQuery
+  may defer its terms lookup, so the other clauses were created on segments that could not match.
+  (Jiping Li)
+
 Bug Fixes
 ---------------------
 * GITHUB#17190: Fix the JFlex-generated scanners (StandardTokenizer, UAX29URLEmailTokenizer,
