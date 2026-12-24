@@ -19,6 +19,7 @@ package org.apache.lucene.util.quantization;
 import static org.apache.lucene.util.quantization.ScalarQuantizer.SCRATCH_SIZE;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import org.apache.lucene.index.FloatVectorValues;
