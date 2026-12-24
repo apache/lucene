@@ -17,13 +17,19 @@
 package org.apache.lucene.index;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.lucene.codecs.Codec;
 import org.apache.lucene.codecs.CodecUtil;
 import org.apache.lucene.search.Sort;
+import org.apache.lucene.store.BufferedChecksumIndexInput;
+import org.apache.lucene.store.ByteBuffersDataInput;
+import org.apache.lucene.store.ByteBuffersIndexInput;
+import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
@@ -32,6 +38,7 @@ import org.apache.lucene.tests.mockfile.ExtrasFS;
 import org.apache.lucene.tests.store.BaseDirectoryWrapper;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.BitUtil;
 import org.apache.lucene.util.StringHelper;
 import org.apache.lucene.util.Version;
 
@@ -403,6 +410,59 @@ public class TestSegmentInfos extends LuceneTestCase {
         () -> SegmentInfos.readLatestCommit(corruptDir));
     dir.close();
     corruptDir.close();
+  }
+
+  /** A corrupt doc-values overlay delta count must not cause a huge allocation. */
+  public void testCorruptDocValuesOverlayDeltaCount() throws IOException {
+    try (BaseDirectoryWrapper dir = newDirectory()) {
+      dir.setCheckIndexOnClose(false);
+      Codec codec = Codec.getDefault();
+      SegmentInfo info =
+          new SegmentInfo(
+              dir,
+              Version.LATEST,
+              Version.LATEST,
+              "_0",
+              1,
+              false,
+              false,
+              codec,
+              Collections.emptyMap(),
+              StringHelper.randomId(),
+              Collections.emptyMap(),
+              null);
+      info.setFiles(Collections.emptySet());
+      codec.segmentInfoFormat().write(dir, info, IOContext.DEFAULT);
+      SegmentCommitInfo commitInfo =
+          new SegmentCommitInfo(info, 0, 0, -1, -1, -1, StringHelper.randomId());
+      commitInfo.setDocValuesOverlay(0, 1, new long[] {2});
+      SegmentInfos sis = new SegmentInfos(Version.LATEST.major);
+      sis.add(commitInfo);
+      sis.commit(dir);
+
+      byte[] bytes;
+      try (IndexInput in = dir.openInput(sis.getSegmentsFileName(), IOContext.READONCE)) {
+        bytes = new byte[Math.toIntExact(in.length())];
+        in.readBytes(bytes, 0, bytes.length);
+      }
+      // The delta count is followed by one delta, the empty commit user data and the footer.
+      int pos = bytes.length - CodecUtil.footerLength() - 1 - Long.BYTES - Integer.BYTES;
+      assertEquals(1, (int) BitUtil.VH_BE_INT.get(bytes, pos));
+      BitUtil.VH_BE_INT.set(bytes, pos, Integer.MAX_VALUE);
+
+      ChecksumIndexInput in =
+          new BufferedChecksumIndexInput(
+              new ByteBuffersIndexInput(
+                  new ByteBuffersDataInput(List.of(ByteBuffer.wrap(bytes))), "corrupt"));
+      CorruptIndexException e =
+          expectThrows(
+              CorruptIndexException.class,
+              () -> SegmentInfos.readCommit(dir, in, sis.getGeneration()));
+      // The checksum failure is thrown, with the delta count check suppressed.
+      assertTrue(
+          Arrays.stream(e.getSuppressed())
+              .anyMatch(t -> t.getMessage().contains("doc-values overlay delta count")));
+    }
   }
 
   /** Test addDiagnostics method */
