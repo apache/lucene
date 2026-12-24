@@ -24,6 +24,7 @@ import org.apache.lucene.index.IndexOptions;
 import org.apache.lucene.index.TermsEnum.SeekStatus;
 import org.apache.lucene.store.ByteArrayDataInput;
 import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.PrefetchableIndexInput;
 import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 
@@ -135,10 +136,11 @@ final class SegmentTermsEnumFrame {
     loadBlock();
   }
 
-  void prefetchBlock() throws IOException {
+  /** Returns true if a prefetch was issued or its status is unknown. */
+  boolean prefetchBlock() throws IOException {
     if (nextEnt != -1) {
       // Already loaded
-      return;
+      return false;
     }
 
     // Clone the IndexInput lazily, so that consumers
@@ -147,7 +149,7 @@ final class SegmentTermsEnumFrame {
     ste.initIndexInput();
 
     // TODO: Could we know the number of bytes to prefetch?
-    ste.in.prefetch(fp, 1);
+    return PrefetchableIndexInput.prefetchWithStatus(ste.in, fp, 1);
   }
 
   /* Does initial decode of next block of terms; this

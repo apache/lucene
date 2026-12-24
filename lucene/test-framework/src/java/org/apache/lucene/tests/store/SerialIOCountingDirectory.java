@@ -27,6 +27,7 @@ import org.apache.lucene.store.FileTypeHint;
 import org.apache.lucene.store.FilterDirectory;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.PrefetchableIndexInput;
 import org.apache.lucene.util.CloseableThreadLocal;
 
 /**
@@ -80,7 +81,8 @@ public class SerialIOCountingDirectory extends FilterDirectory {
     return new SerializedIOCountingIndexInput(super.openInput(name, context), context);
   }
 
-  private class SerializedIOCountingIndexInput extends IndexInput {
+  private class SerializedIOCountingIndexInput extends IndexInput
+      implements PrefetchableIndexInput {
 
     private final IndexInput in;
     private final long sliceOffset, sliceLength;
@@ -123,6 +125,13 @@ public class SerialIOCountingDirectory extends FilterDirectory {
         currentPage = page;
       }
       pendingFetch.set(false);
+    }
+
+    @Override
+    public boolean prefetchWithStatus(long offset, long length) throws IOException {
+      prefetch(offset, length);
+      // Simulate a cold input even if the underlying directory is in memory.
+      return true;
     }
 
     @Override

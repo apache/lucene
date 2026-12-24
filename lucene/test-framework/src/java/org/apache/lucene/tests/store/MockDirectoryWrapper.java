@@ -83,6 +83,8 @@ public class MockDirectoryWrapper extends BaseDirectoryWrapper {
   double randomIOExceptionRate;
   double randomIOExceptionRateOnOpen;
   Random randomState;
+  // Mutable only so TestMockDirectoryWrapper can force both prefetch modes.
+  boolean hidePrefetchStatus;
   boolean assertNoDeleteOpenFile = false;
   boolean trackDiskUsage = false;
   boolean useSlowOpenClosers = LuceneTestCase.TEST_NIGHTLY;
@@ -133,6 +135,8 @@ public class MockDirectoryWrapper extends BaseDirectoryWrapper {
     // called from different threads; else test failures may
     // not be reproducible from the original seed
     this.randomState = new Random(random.nextInt());
+    // Exercise deferred seeks even on in-memory directories. Keep clones and slices consistent.
+    this.hidePrefetchStatus = randomState.nextBoolean();
     this.throttledOutput =
         new ThrottledIndexOutput(
             ThrottledIndexOutput.mBitsToBytes(40 + randomState.nextInt(10)),

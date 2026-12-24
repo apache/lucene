@@ -36,13 +36,16 @@ import org.apache.lucene.index.FreqAndNormBuffer;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.store.ByteArrayDataInput;
+import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.index.BasePostingsFormatTestCase;
+import org.apache.lucene.tests.store.SerialIOCountingDirectory;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.BytesRef;
 
 public class TestLucene90PostingsFormat extends BasePostingsFormatTestCase {
   private final Codec codec = TestUtil.alwaysPostingsFormat(new Lucene90RWPostingsFormat());
@@ -50,6 +53,36 @@ public class TestLucene90PostingsFormat extends BasePostingsFormatTestCase {
   @Override
   protected Codec getCodec() {
     return codec;
+  }
+
+  public void testPrepareSeekExactWithPrefetch() throws IOException {
+    for (boolean pendingIO : new boolean[] {false, true}) {
+      Directory memory = new ByteBuffersDirectory();
+      try (Directory dir = pendingIO ? new SerialIOCountingDirectory(memory) : memory) {
+        try (IndexWriter writer =
+            new IndexWriter(
+                dir, new IndexWriterConfig().setCodec(codec).setUseCompoundFile(false))) {
+          Document doc = new Document();
+          doc.add(newStringField("field", "a", Field.Store.NO));
+          doc.add(newStringField("field", "c", Field.Store.NO));
+          writer.addDocument(doc);
+        }
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+          FieldReader terms = (FieldReader) getOnlyLeafReader(reader).terms("field");
+          // The min/max bounds alone cannot rule out "b".
+          var missing = terms.iterator().prepareSeekExact(new BytesRef("b"));
+          if (pendingIO) {
+            assertNotNull(missing);
+            assertFalse(missing.get());
+          } else {
+            assertNull(missing);
+          }
+          var iterator = terms.iterator();
+          assertTrue(iterator.prepareSeekExact(new BytesRef("c")).get());
+          assertEquals(new BytesRef("c"), iterator.term());
+        }
+      }
+    }
   }
 
   /** Make sure the final sub-block(s) are not skipped. */
