@@ -141,6 +141,8 @@ public final class DeflateWithPresetDictCompressionMode extends CompressionMode 
         int offsetInBytesRef = offset;
 
         // Skip unneeded blocks
+        // NOTE: For stored fields, this skips only data blocks that belong entirely to earlier
+        // documents.
         while (offsetInBlock + blockLength < offset) {
           final int compressedLength = in.readVInt();
           in.skipBytes(compressedLength);
@@ -218,6 +220,10 @@ public final class DeflateWithPresetDictCompressionMode extends CompressionMode 
         bytes.length = dictLength;
       } else {
         offsetInBytesRef -= dictLength;
+
+        // Skip unneeded blocks
+        // NOTE: For stored fields, this skips only data blocks that belong entirely to earlier
+        // documents.
         while (offsetInBlock + blockLength < offset) {
           final int compressedLength = in.readVInt();
           in.skipBytes(compressedLength);
