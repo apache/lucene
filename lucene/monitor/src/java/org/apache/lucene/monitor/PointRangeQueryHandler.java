@@ -75,7 +75,7 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
 
   @Override
   public QueryTree handleQuery(Query query, TermWeightor termWeightor) {
-    List<Term> terms = terms(query);
+    List<Term> terms = extractCellTerms(query);
     if (terms == null) {
       return null;
     }
@@ -88,7 +88,7 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
 
   @Override
   public QueryTree handleNegatedQuery(Query query, TermWeightor termWeightor) {
-    List<Term> terms = terms(query);
+    List<Term> terms = extractCellTerms(query);
     if (terms == null) {
       return null;
     }
@@ -99,7 +99,7 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
    * The terms of a one-dimensional point range or set, or null if {@code query} is not one, matches
    * nothing, or needs more precisions than are indexed
    */
-  private List<Term> terms(Query query) {
+  private List<Term> extractCellTerms(Query query) {
     List<Term> terms = new ArrayList<>();
     if (query instanceof PointRangeQuery q && q.getNumDims() == 1) {
       List<BytesRef> split =
