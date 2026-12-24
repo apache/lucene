@@ -7,6 +7,10 @@ http://s.apache.org/luceneversions
 
 Bug Fixes
 ---------------------
+* GITHUB#17154: Restore early segment skipping for required TermQuery filters on warm
+  memory-mapped indexes by resolving term lookups immediately when prefetch requests no I/O.
+  (Mayya Sharipova)
+
 * GITHUB#17190: Fix the JFlex-generated scanners (StandardTokenizer, UAX29URLEmailTokenizer,
   ClassicTokenizer, WikipediaTokenizer, HTMLStripCharFilter) dropping the end of the input when it
   ends with an unpaired high surrogate, and HTMLStripCharFilter, ClassicTokenizer and

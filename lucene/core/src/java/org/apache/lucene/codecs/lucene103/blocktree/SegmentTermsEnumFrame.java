@@ -22,6 +22,7 @@ import org.apache.lucene.codecs.BlockTermState;
 import org.apache.lucene.index.CorruptIndexException;
 import org.apache.lucene.index.IndexOptions;
 import org.apache.lucene.index.TermsEnum.SeekStatus;
+import org.apache.lucene.internal.store.PrefetchableIndexInput;
 import org.apache.lucene.store.ByteArrayDataInput;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.util.ArrayUtil;
@@ -135,10 +136,11 @@ final class SegmentTermsEnumFrame {
     loadBlock();
   }
 
-  void prefetchBlock() throws IOException {
+  /** Returns true if the caller should defer loading this block to overlap I/O. */
+  boolean prefetchBlock() throws IOException {
     if (nextEnt != -1) {
       // Already loaded
-      return;
+      return false;
     }
 
     // Clone the IndexInput lazily, so that consumers
@@ -147,7 +149,12 @@ final class SegmentTermsEnumFrame {
     ste.initIndexInput();
 
     // TODO: Could we know the number of bytes to prefetch?
+    if (ste.in instanceof PrefetchableIndexInput input) {
+      return input.prefetchWithStatus(fp, 1);
+    }
+    // Other inputs may also prefetch, but IndexInput.prefetch cannot report whether they did.
     ste.in.prefetch(fp, 1);
+    return true;
   }
 
   /* Does initial decode of next block of terms; this
