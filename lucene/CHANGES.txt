@@ -472,6 +472,9 @@ Optimizations
 
 * GITHUB#16757: Speed up building cached bit sets in LRUQueryCache. (Ke Wei)
 
+* GITHUB#17058: Constant-score multi-term queries that match a single term in a segment iterate
+  that term's postings directly instead of building a BooleanQuery per segment. (Asharam)
+
 * GITHUB#17057: HTMLStripCharFilter starts with a 4,096-char scanner buffer instead of 16,384
   chars, so each instance allocates about 24 KB less; the buffer still grows for long tokens. (Asharam)
 
