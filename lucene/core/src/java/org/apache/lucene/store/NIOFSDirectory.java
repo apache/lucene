@@ -90,7 +90,7 @@ public class NIOFSDirectory extends FSDirectory {
   }
 
   /** Reads bytes with {@link FileChannel#read(ByteBuffer, long)} */
-  static final class NIOFSIndexInput extends BufferedIndexInput {
+  static final class NIOFSIndexInput extends BufferedIndexInput implements PrefetchableIndexInput {
     /** The maximum chunk size for reads of 16384 bytes. */
     private static final int CHUNK_SIZE = 16384;
 
@@ -121,6 +121,12 @@ public class NIOFSDirectory extends FSDirectory {
       this.off = off;
       this.end = off + length;
       this.isClone = true;
+    }
+
+    @Override
+    public boolean prefetchWithStatus(long offset, long length) {
+      // IndexInput.prefetch is a no-op for this input.
+      return false;
     }
 
     @Override

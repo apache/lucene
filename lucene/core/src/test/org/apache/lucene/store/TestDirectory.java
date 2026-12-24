@@ -26,9 +26,44 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.apache.lucene.tests.mockfile.ExtrasFS;
+import org.apache.lucene.tests.store.MockDirectoryWrapper;
 import org.apache.lucene.tests.util.LuceneTestCase;
 
 public class TestDirectory extends LuceneTestCase {
+
+  public void testPrefetchWithStatus() throws IOException {
+    checkPrefetchWithStatus(new ByteBuffersDirectory());
+    checkPrefetchWithStatus(new NIOFSDirectory(createTempDir()));
+  }
+
+  private void checkPrefetchWithStatus(Directory delegate) throws IOException {
+    try (Directory dir = new MockDirectoryWrapper(random(), delegate)) {
+      try (IndexOutput out = dir.createOutput("data", IOContext.DEFAULT)) {
+        out.writeInt(42);
+      }
+      try (IndexInput input = dir.openInput("data", IOContext.DEFAULT)) {
+        // The mock wrapper should preserve the no-op prefetch status, even on clones and slices.
+        assertFalse(PrefetchableIndexInput.prefetchWithStatus(input, 0, 1));
+        assertFalse(PrefetchableIndexInput.prefetchWithStatus(input.clone(), 0, 1));
+        assertFalse(PrefetchableIndexInput.prefetchWithStatus(input.slice("slice", 1, 2), 0, 1));
+
+        // An unknown wrapper must still receive the request, even over a no-op input.
+        var wrapper =
+            new FilterIndexInput("unknown", input) {
+              int requests;
+
+              @Override
+              public void prefetch(long offset, long length) {
+                assertEquals(1L, offset);
+                assertEquals(2L, length);
+                requests++;
+              }
+            };
+        assertTrue(PrefetchableIndexInput.prefetchWithStatus(wrapper, 1, 2));
+        assertEquals(1, wrapper.requests);
+      }
+    }
+  }
 
   // Test that different instances of FSDirectory can coexist on the same
   // path, can read, write, and lock files.

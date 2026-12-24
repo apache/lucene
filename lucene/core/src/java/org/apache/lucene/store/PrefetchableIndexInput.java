@@ -14,13 +14,33 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.apache.lucene.internal.store;
+package org.apache.lucene.store;
 
 import java.io.IOException;
-import org.apache.lucene.store.IndexInput;
 
-/** An {@link IndexInput} that can report whether prefetching requested I/O. */
+/**
+ * An {@link IndexInput} that can report whether prefetching requested I/O. Wrappers can opt in by
+ * forwarding the request to their delegate with {@link #prefetchWithStatus(IndexInput, long,
+ * long)}.
+ *
+ * @lucene.internal
+ */
 public interface PrefetchableIndexInput {
-  /** Like {@link IndexInput#prefetch}, but returns true if a prefetch request was issued. */
+  /**
+   * Like {@link IndexInput#prefetch}, but returns true if a prefetch was issued or its status is
+   * unknown. A false result does not guarantee that the requested bytes are resident in memory.
+   */
   boolean prefetchWithStatus(long offset, long length) throws IOException;
+
+  /**
+   * Prefetches the requested bytes and returns true if a prefetch was issued or its status is
+   * unknown.
+   */
+  static boolean prefetchWithStatus(IndexInput in, long offset, long length) throws IOException {
+    if (in instanceof PrefetchableIndexInput input) {
+      return input.prefetchWithStatus(offset, length);
+    }
+    in.prefetch(offset, length);
+    return true;
+  }
 }

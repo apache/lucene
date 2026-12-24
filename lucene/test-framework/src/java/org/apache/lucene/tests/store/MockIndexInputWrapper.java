@@ -25,11 +25,12 @@ import org.apache.lucene.internal.tests.TestSecrets;
 import org.apache.lucene.store.FilterIndexInput;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.PrefetchableIndexInput;
 
 /**
  * Used by MockDirectoryWrapper to create an input stream that keeps track of when it's been closed.
  */
-public class MockIndexInputWrapper extends FilterIndexInput {
+public class MockIndexInputWrapper extends FilterIndexInput implements PrefetchableIndexInput {
 
   static {
     TestSecrets.getFilterInputIndexAccess().addTestFilterType(MockIndexInputWrapper.class);
@@ -175,6 +176,13 @@ public class MockIndexInputWrapper extends FilterIndexInput {
     ensureOpen();
     ensureAccessible();
     in.prefetch(offset, length);
+  }
+
+  @Override
+  public boolean prefetchWithStatus(long offset, long length) throws IOException {
+    ensureOpen();
+    ensureAccessible();
+    return PrefetchableIndexInput.prefetchWithStatus(in, offset, length);
   }
 
   @Override
