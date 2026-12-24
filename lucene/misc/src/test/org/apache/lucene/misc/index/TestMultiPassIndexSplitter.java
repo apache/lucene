@@ -29,6 +29,7 @@ import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.util.BytesRef;
+import org.apache.lucene.util.Version;
 
 public class TestMultiPassIndexSplitter extends LuceneTestCase {
   IndexReader input;
@@ -130,5 +131,34 @@ public class TestMultiPassIndexSplitter extends LuceneTestCase {
     assertNotEquals(t.text(), te.term().utf8ToString());
     ir.close();
     for (Directory d : dirs) d.close();
+  }
+
+  public void testSplitClosesWriterWhenAddIndexesFails() throws Exception {
+    Directory inputDir = newDirectory();
+    try (IndexWriter iw =
+        new IndexWriter(
+            inputDir,
+            newIndexWriterConfig(new MockAnalyzer(random()))
+                .setIndexCreatedVersionMajor(Version.LATEST.major - 1))) {
+      Document doc = new Document();
+      doc.add(newStringField("id", "0", Field.Store.YES));
+      iw.addDocument(doc);
+      doc = new Document();
+      doc.add(newStringField("id", "1", Field.Store.YES));
+      iw.addDocument(doc);
+    }
+    Directory[] dirs = new Directory[] {newDirectory(), newDirectory()};
+    try (DirectoryReader oldMajorReader = DirectoryReader.open(inputDir)) {
+      MultiPassIndexSplitter splitter = new MultiPassIndexSplitter();
+      // addIndexes rejects an index created with a different major version
+      expectThrows(
+          IllegalArgumentException.class, () -> splitter.split(oldMajorReader, dirs, true));
+      // the output writer must have been closed and released its lock
+      IndexWriter reopened =
+          new IndexWriter(dirs[0], newIndexWriterConfig(new MockAnalyzer(random())));
+      reopened.close();
+    }
+    for (Directory d : dirs) d.close();
+    inputDir.close();
   }
 }

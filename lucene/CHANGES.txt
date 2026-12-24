@@ -34,7 +34,7 @@ Optimizations
 
 Bug Fixes
 ---------------------
-(No changes)
+* GITHUB#17165: Fix potential resource leaks in several methods. (RLDE26)
 
 Other
 ---------------------
