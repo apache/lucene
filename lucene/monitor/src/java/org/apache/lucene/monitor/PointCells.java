@@ -30,11 +30,10 @@ import org.apache.lucene.util.BytesRef;
  *
  * <p>A value is an unsigned big-endian byte string, as points are encoded. Its term at {@code
  * shift} holds its bits above {@code shift}, so it covers {@code 2^shift} values. Shifts are
- * multiples of {@code precisionStep}, from 0 (the exact value) up to {@code maxLevels} precisions,
- * so a single level only indexes exact values.
+ * multiples of {@code precisionStep}, from 0 (the exact value) up to {@code maxLevels} precisions.
  *
- * <p>Trie fields query a range of terms at each precision; presearch needs the terms themselves, so
- * a range is split into at most {@code 2 * (2^precisionStep - 1)} terms per precision.
+ * <p>Trie fields only needed the bounds of each precision's range of terms; presearch needs the
+ * terms themselves. Their number is bounded by {@code 2 * (2^precisionStep - 1)} per precision.
  */
 final class PointCells {
 

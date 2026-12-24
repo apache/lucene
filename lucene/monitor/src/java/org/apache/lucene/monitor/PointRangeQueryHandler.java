@@ -41,16 +41,15 @@ import org.apache.lucene.util.BytesRefHash;
 
 /**
  * Selects one-dimensional point range and set queries, such as {@code LongPoint.newRangeQuery}, by
- * indexing point values at several precisions, as trie fields did. Without it, such queries are
- * selected for every document.
+ * indexing point values at several precisions, as trie fields did.
  *
  * <p>A value is indexed at {@code maxLevels} precisions, from the exact value up, each {@code
  * precisionStep} bits coarser than the one before. A range is split into the fewest terms of those
  * precisions, along its two edges, so a document's value is in the range if and only if one of its
- * terms is in the split. A range that needs a coarser precision than is indexed is selected for
- * every document, so one level only selects exact values and the narrowest ranges.
+ * terms is among the range's. A range that needs a coarser precision than is indexed is selected
+ * for every document, so one level only selects exact values and the narrowest ranges.
  *
- * <p>The split is exact, so negated ranges and sets can exclude queries too. Terms are indexed
+ * <p>Splitting is exact, so negated ranges and sets can exclude queries too. Terms are indexed
  * under the field name followed by {@code __cells}, so field names ending in {@code __cells} are
  * reserved. Changing the settings requires re-indexing the queries.
  */
@@ -125,11 +124,12 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
 
   @Override
   public List<FieldTerms> createFieldTerms(LeafReader reader, FieldInfo field) throws IOException {
-    // The cells must come from each document's point values, encoded exactly as the query side's
-    // split encodes its bounds. Points index value space, not documents, so there is no way to
-    // ask for a document's values; visiting every node of the points tree reads them all, with the
-    // exact indexed bytes, of any width. Doc values would be simpler to read, but are optional and
-    // not tied to the points' encoding, so cells built from them could silently drop matches.
+    // The cells must come from each document's point values, encoded exactly as splitting the
+    // query's range encodes its bounds. Points index value space, not documents, so there is no
+    // way to ask for a document's values; visiting every node of the points tree reads them all,
+    // with the exact indexed bytes, of any width. Doc values would be simpler to read, but are
+    // optional and not tied to the points' encoding, so cells built from them could silently drop
+    // matches.
     PointValues values =
         field.getPointDimensionCount() == 1 ? reader.getPointValues(field.name) : null;
     if (values == null) {
