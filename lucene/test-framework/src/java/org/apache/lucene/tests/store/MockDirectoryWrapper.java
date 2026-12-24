@@ -83,6 +83,7 @@ public class MockDirectoryWrapper extends BaseDirectoryWrapper {
   double randomIOExceptionRate;
   double randomIOExceptionRateOnOpen;
   Random randomState;
+  // Mutable only so TestMockDirectoryWrapper can force both prefetch modes.
   boolean hidePrefetchStatus;
   boolean assertNoDeleteOpenFile = false;
   boolean trackDiskUsage = false;
