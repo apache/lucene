@@ -41,7 +41,7 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
       BinaryFuse8 filter8 = BinaryFuse8.construct(keys);
 
       for (long key : keys) {
-        assertTrue("FN before serialization in BinaryFuse8", filter8.contains(key));
+        assertTrue("FN before serialization in BinaryFuse8", filter8.mayContain(key));
       }
 
       byte[] bytes = new byte[size * 2 + 1024];
@@ -52,7 +52,7 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
       BinaryFuse8 restored8 = BinaryFuse8.deserialize(in);
 
       for (long key : keys) {
-        assertTrue("FN after serialization in BinaryFuse8", restored8.contains(key));
+        assertTrue("FN after serialization in BinaryFuse8", restored8.mayContain(key));
       }
     }
   }
@@ -74,10 +74,10 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
         BinaryFuse16 filter16 = BinaryFuse16.construct(keys.clone());
         for (int j = 0; j < queriesPerFilter; j++) {
           long absent = rnd.nextLong(); // collides with a key with negligible probability
-          if (filter8.contains(absent)) {
+          if (filter8.mayContain(absent)) {
             falsePositives8++;
           }
-          if (filter16.contains(absent)) {
+          if (filter16.mayContain(absent)) {
             falsePositives16++;
           }
         }
@@ -104,8 +104,8 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
       BinaryFuse8 filter8 = BinaryFuse8.construct(keys.clone());
       BinaryFuse16 filter16 = BinaryFuse16.construct(keys.clone());
       for (long key : keys) {
-        assertTrue(filter8.contains(key));
-        assertTrue(filter16.contains(key));
+        assertTrue(filter8.mayContain(key));
+        assertTrue(filter16.mayContain(key));
       }
     }
   }
@@ -121,8 +121,8 @@ public class TestBinaryFuseFilter extends LuceneTestCase {
     BinaryFuse8 filter8 = BinaryFuse8.construct(keys.clone());
     BinaryFuse16 filter16 = BinaryFuse16.construct(keys.clone());
     for (long key : original) {
-      assertTrue(filter8.contains(key));
-      assertTrue(filter16.contains(key));
+      assertTrue(filter8.mayContain(key));
+      assertTrue(filter16.mayContain(key));
     }
   }
 

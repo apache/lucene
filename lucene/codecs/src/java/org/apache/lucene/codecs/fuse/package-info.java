@@ -15,5 +15,12 @@
  * limitations under the License.
  */
 
-/** Binary fuse filtering postings format. */
+/**
+ * Binary fuse filtering postings format.
+ *
+ * <p>This package is experimental and provides no backwards-compatibility promise yet; the on-disk
+ * format and APIs may change across releases.
+ *
+ * @lucene.experimental
+ */
 package org.apache.lucene.codecs.fuse;

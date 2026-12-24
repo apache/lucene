@@ -138,7 +138,7 @@ public class MembershipFilterBenchmark {
   public int absentBinaryFuse8() {
     int count = 0;
     for (BytesRef term : absentTerms) {
-      if (fuse8.contains(term)) {
+      if (fuse8.mayContain(term)) {
         count++;
       }
     }
@@ -152,7 +152,7 @@ public class MembershipFilterBenchmark {
   public int absentBinaryFuse16() {
     int count = 0;
     for (BytesRef term : absentTerms) {
-      if (fuse16.contains(term)) {
+      if (fuse16.mayContain(term)) {
         count++;
       }
     }

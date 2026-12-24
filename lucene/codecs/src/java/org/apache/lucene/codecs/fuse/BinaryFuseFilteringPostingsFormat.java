@@ -372,7 +372,7 @@ public final class BinaryFuseFilteringPostingsFormat extends PostingsFormat {
 
       @Override
       public IOBooleanSupplier prepareSeekExact(BytesRef text) throws IOException {
-        if (filter.contains(text) == false) {
+        if (filter.mayContain(text) == false) {
           return null; // Fast fail: term guaranteed not to exist
         }
         return delegate().prepareSeekExact(text);
@@ -380,7 +380,7 @@ public final class BinaryFuseFilteringPostingsFormat extends PostingsFormat {
 
       @Override
       public boolean seekExact(BytesRef text) throws IOException {
-        if (filter.contains(text) == false) {
+        if (filter.mayContain(text) == false) {
           return false; // Fast fail
         }
         return delegate().seekExact(text);

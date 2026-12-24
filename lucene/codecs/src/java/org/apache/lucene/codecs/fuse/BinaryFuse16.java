@@ -31,6 +31,10 @@ import org.apache.lucene.util.RamUsageEstimator;
  * <p>Achieves an empirical false-positive rate of ~0.0015% (1 in 65,536) using ~18 bits per key.
  * Lookups require only 3 localized memory accesses.
  *
+ * <p>TODO: Only 8- and 16-bit fingerprints are offered today, but arbitrary bit widths could be
+ * supported later using {@code org.apache.lucene.util.packed} (which via paged {@code long[]}
+ * packing may also lift the ~1.9B unique-term limit per field and segment).
+ *
  * @lucene.experimental
  */
 public final class BinaryFuse16 implements MembershipFilter {
@@ -54,11 +58,11 @@ public final class BinaryFuse16 implements MembershipFilter {
   }
 
   @Override
-  public boolean contains(BytesRef term) {
-    return contains(FuseHash.hash(term));
+  public boolean mayContain(BytesRef term) {
+    return mayContain(FuseHash.hash(term));
   }
 
-  public boolean contains(long hash) {
+  public boolean mayContain(long hash) {
     long mixed = mix64(hash + seed);
     if (mixed == 0L) {
       mixed = 1L;
@@ -257,6 +261,11 @@ public final class BinaryFuse16 implements MembershipFilter {
       currentSeed = random.nextLong();
     }
 
+    // Exceptionally unlikely in practice given ~12.5% spare capacity at large sizes and the
+    // one-time de-duplication pass above. However, because MurmurHash3 is not cryptographic,
+    // adversarial inputs that repeatedly stall peeling are theoretically possible (each retry
+    // re-mixes with a fresh seed). If this happens, switch the field to a different PostingsFormat
+    // (e.g., BloomFilteringPostingsFormat or default postings).
     throw new IllegalStateException("Failed to construct BinaryFuse16 filter after 100 attempts");
   }
 

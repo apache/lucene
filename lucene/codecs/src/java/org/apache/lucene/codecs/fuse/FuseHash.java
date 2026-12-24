@@ -38,6 +38,8 @@ final class FuseHash {
     return hash(term.bytes, term.offset, term.length);
   }
 
+  // TODO: Move the non-allocating murmurhash3_x64_128 implementation into core and have
+  // StringHelper.murmurhash3_x64_128 delegate to it (passing in the long[2] it allocates).
   @SuppressWarnings("fallthrough")
   static long hash(byte[] data, int offset, int length) {
     long h1 = SEED;

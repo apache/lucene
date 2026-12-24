@@ -22,5 +22,5 @@ import org.apache.lucene.util.BytesRef;
 /** Unified interface for approximate set membership filters in Lucene codecs. */
 public interface MembershipFilter extends Accountable {
   /** Returns true if the given term might be in the set, false if it is definitely not. */
-  boolean contains(BytesRef term);
+  boolean mayContain(BytesRef term);
 }

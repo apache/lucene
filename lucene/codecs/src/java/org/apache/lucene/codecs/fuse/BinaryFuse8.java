@@ -54,12 +54,12 @@ public final class BinaryFuse8 implements MembershipFilter {
 
   /** Checks if the given term might be in the set. */
   @Override
-  public boolean contains(BytesRef term) {
-    return contains(FuseHash.hash(term));
+  public boolean mayContain(BytesRef term) {
+    return mayContain(FuseHash.hash(term));
   }
 
   /** Checks if the given 64-bit hash might be in the set. */
-  public boolean contains(long hash) {
+  public boolean mayContain(long hash) {
     long mixed = mix64(hash + seed);
     if (mixed == 0L) {
       mixed = 1L;
@@ -250,6 +250,11 @@ public final class BinaryFuse8 implements MembershipFilter {
       currentSeed = random.nextLong();
     }
 
+    // Exceptionally unlikely in practice given ~12.5% spare capacity at large sizes and the
+    // one-time de-duplication pass above. However, because MurmurHash3 is not cryptographic,
+    // adversarial inputs that repeatedly stall peeling are theoretically possible (each retry
+    // re-mixes with a fresh seed). If this happens, switch the field to a different PostingsFormat
+    // (e.g., BloomFilteringPostingsFormat or default postings).
     throw new IllegalStateException("Failed to construct BinaryFuse8 filter after 100 attempts");
   }
 
