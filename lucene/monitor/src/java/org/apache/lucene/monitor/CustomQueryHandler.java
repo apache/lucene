@@ -54,13 +54,12 @@ public interface CustomQueryHandler {
   }
 
   /**
-   * Creates fields of terms for a field of a document batch, such as one indexed as points, which
-   * has no terms to select queries by; none by default. Called for every field of the batch.
-   *
-   * <p>Created fields select queries as the batch's own fields do, but without {@link
-   * #wrapTermStream}, so this handler's trees must look for its terms under the created field
-   * names. A term's document frequency must be the number of documents in the batch that have it: a
-   * term that every document has also excludes queries whose negative disjuncts contain it.
+   * Creates fields of terms from an input field of the batch, such as one with no terms of its own;
+   * none by default. Called for every input field. Created fields select queries as input fields
+   * do, but without {@link #wrapTermStream}, so this handler's trees must look for its terms under
+   * the created field names. A term's document frequency must be the number of documents in the
+   * batch that have it: a term that every document has also excludes queries whose negative
+   * disjuncts contain it.
    */
   default List<FieldTerms> createFieldTerms(LeafReader reader, FieldInfo field) throws IOException {
     return List.of();
