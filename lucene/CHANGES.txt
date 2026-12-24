@@ -366,6 +366,8 @@ Improvements
 
 * GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
 
+* GITHUB#16897: Use RangeIntoBitSet for DocValues without skip indexes. (Ke Wei)
+
 Optimizations
 ---------------------
 * GITHUB#17177: Faster reads of a numeric doc-values field that has incremental-update overlays
