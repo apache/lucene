@@ -19,9 +19,17 @@ package org.apache.lucene.store;
 import java.io.IOException;
 
 /**
- * An {@link IndexInput} that can report whether prefetching requested I/O. Wrappers can opt in by
- * forwarding the request to their delegate with {@link #prefetchWithStatus(IndexInput, long,
- * long)}.
+ * An {@link IndexInput} that can report whether prefetching requested I/O.
+ *
+ * <p>This interface is specific to Lucene 10.x. When migrating to Lucene 11 or later, remove this
+ * interface and override {@link IndexInput#prefetch(long, long)}, which returns a boolean there.
+ *
+ * <p>A wrapper can implement {@link #prefetchWithStatus(long, long)} by passing its delegate {@code
+ * in} to the static helper.
+ *
+ * <pre>{@code
+ * return PrefetchableIndexInput.prefetchWithStatus(in, offset, length);
+ * }</pre>
  *
  * @lucene.internal
  */

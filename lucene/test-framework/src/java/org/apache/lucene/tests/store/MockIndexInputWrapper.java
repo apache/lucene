@@ -182,7 +182,8 @@ public class MockIndexInputWrapper extends FilterIndexInput implements Prefetcha
   public boolean prefetchWithStatus(long offset, long length) throws IOException {
     ensureOpen();
     ensureAccessible();
-    return PrefetchableIndexInput.prefetchWithStatus(in, offset, length);
+    boolean prefetched = PrefetchableIndexInput.prefetchWithStatus(in, offset, length);
+    return prefetched || dir.hidePrefetchStatus;
   }
 
   @Override
