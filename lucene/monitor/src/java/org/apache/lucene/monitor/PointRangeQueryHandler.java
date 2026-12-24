@@ -163,8 +163,6 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
           packedValue, precisionStep, maxLevels, cell -> addPair(cell, docID));
     }
 
-    // Visiting every value ignores the tree's bounds, except to recheck the leaves of
-    // multi-dimensional points; crossing, the neutral answer, keeps every value anyway.
     @Override
     public PointValues.Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
       return PointValues.Relation.CELL_CROSSES_QUERY;
@@ -175,7 +173,7 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
       if (id < 0) {
         id = -1 - id;
       }
-      // the cell id in the high 32 bits, the doc id in the low 32: both are non-negative, so
+      // the cell id in the high 32 bits, the doc ID in the low 32: both are non-negative, so
       // sorting the longs groups the pairs by cell, then document (as ReaderUtil#partitionByLeaf)
       pairs = ArrayUtil.grow(pairs, numPairs + 1);
       pairs[numPairs++] = ((long) id << 32) | (docID & 0xFFFFFFFFL);
@@ -183,9 +181,9 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
 
     /**
      * The cells, each with the number of documents that have it. A multi-valued document can reach
-     * a cell through several values, and documents come in the tree's order, not by doc id; after
-     * sorting, such repeats are equal neighbours, so each document counts once. The count matters:
-     * a cell that every document of the batch has excludes queries negating it.
+     * a cell through several values, and documents can come in out of doc ID order. After sorting,
+     * we can get the count of unique doc IDs for each term. This bookkeeping is necessary because
+     * negations can only be safely applied to terms that appear in every document of the batch.
      */
     CellTerms terms() {
       int[] docFreqs = new int[cells.size()];
