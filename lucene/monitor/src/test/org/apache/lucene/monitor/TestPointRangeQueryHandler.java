@@ -70,58 +70,6 @@ public class TestPointRangeQueryHandler extends LuceneTestCase {
     }
   }
 
-  public void testNegatedRangeExcludes() throws IOException {
-    Query query =
-        new BooleanQuery.Builder()
-            .add(MatchAllDocsQuery.INSTANCE, BooleanClause.Occur.MUST)
-            .add(IntPoint.newRangeQuery("i", 3, 200), BooleanClause.Occur.MUST_NOT)
-            .build();
-    try (Monitor monitor =
-        new Monitor(ANALYZER, presearcher(0, new PointRangeQueryHandler(2, ALL), 1))) {
-      monitor.register(new MonitorQuery("not", query));
-      assertEquals(Set.of(), selectedIds(monitor, doc(72, 1)));
-      assertEquals(Set.of("not"), selectedIds(monitor, doc(250, 1)));
-      // in a batch, a cell excludes only if every document has it: 72 and 73 share [64, 127]
-      assertEquals(Set.of("not"), selectedIds(monitor, doc(72, 1), doc(250, 1)));
-      assertEquals(Set.of(), selectedIds(monitor, doc(72, 1), doc(73, 1)));
-      // 4 and 72 are both in the range, but share no cell of its split, so are not excluded
-      assertEquals(Set.of("not"), selectedIds(monitor, doc(4, 1), doc(72, 1)));
-    }
-  }
-
-  /**
-   * A large batch of distinct values: memory must grow with the values, not with cells times
-   * documents, which would not fit in the test heap here
-   */
-  public void testLargeBatchOfDistinctValues() throws IOException {
-    Query notInRange =
-        new BooleanQuery.Builder()
-            .add(MatchAllDocsQuery.INSTANCE, BooleanClause.Occur.MUST)
-            .add(LongPoint.newRangeQuery("l", 0, Long.MAX_VALUE), BooleanClause.Occur.MUST_NOT)
-            .build();
-    List<MonitorQuery> queries =
-        List.of(
-            new MonitorQuery("range", LongPoint.newRangeQuery("l", -1000, 1000)),
-            new MonitorQuery("not", notInRange));
-    Document[] docs = new Document[20_000];
-    for (int i = 0; i < docs.length; i++) {
-      docs[i] = new Document();
-      docs[i].add(new LongPoint("l", random().nextLong()));
-    }
-    try (Monitor oracle = new Monitor(ANALYZER, Presearcher.NO_FILTERING);
-        Monitor monitor =
-            new Monitor(ANALYZER, presearcher(0, new PointRangeQueryHandler(4, ALL), 1))) {
-      oracle.register(queries);
-      monitor.register(queries);
-      MultiMatchingQueries<QueryMatch> expected = oracle.match(docs, QueryMatch.SIMPLE_MATCHER);
-      MultiMatchingQueries<QueryMatch> actual = monitor.match(docs, QueryMatch.SIMPLE_MATCHER);
-      assertEquals(Map.of(), actual.getErrors());
-      for (int i = 0; i < docs.length; i++) {
-        assertEquals("doc " + i, matchIds(expected, i), matchIds(actual, i));
-      }
-    }
-  }
-
   /** The arguments are checked as {@link PointCells} checks them, when the handler is created */
   public void testValidation() {
     expectThrows(IllegalArgumentException.class, () -> new PointRangeQueryHandler(5, ALL));
@@ -201,7 +149,6 @@ public class TestPointRangeQueryHandler extends LuceneTestCase {
   public void testNeverDropsMatches() throws IOException {
     Random r = random();
     long filtered = 0;
-    long excluded = 0;
     for (int iteration = atLeast(5); iteration > 0; iteration--) {
       TestConfig config = randomTestConfig(r);
       int precisionStep = TestUtil.nextInt(r, 1, 4);
@@ -245,13 +192,10 @@ public class TestPointRangeQueryHandler extends LuceneTestCase {
           Set<String> unfiltered = selectedIds(withoutHandler, docs);
           Set<String> positiveSelected = selectedIds(positive, docs);
           filtered += unfiltered.size() - positiveSelected.size();
-          positiveSelected.removeAll(selectedIds(negated, docs));
-          excluded += positiveSelected.size();
         }
       }
     }
     assertTrue("Point terms never filtered a query", filtered > 0);
-    assertTrue("Negative disjuncts never excluded a query", excluded > 0);
   }
 
   private static void assertNoDroppedMatches(

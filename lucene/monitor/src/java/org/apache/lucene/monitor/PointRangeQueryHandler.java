@@ -19,23 +19,16 @@ package org.apache.lucene.monitor;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.function.Function;
-import org.apache.lucene.index.BaseTermsEnum;
 import org.apache.lucene.index.FieldInfo;
-import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.PointValues;
-import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.Terms;
-import org.apache.lucene.index.TermsEnum;
+import org.apache.lucene.index.memory.MemoryIndex;
 import org.apache.lucene.search.PointInSetQuery;
 import org.apache.lucene.search.PointRangeQuery;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefHash;
 
@@ -49,7 +42,7 @@ import org.apache.lucene.util.BytesRefHash;
  * terms is among the range's. A range that needs a coarser precision than is indexed is selected
  * for every document, so one level only selects exact values and the narrowest ranges.
  *
- * <p>Splitting is exact, so negated ranges and sets can exclude queries too. Terms are indexed
+ * <p>Negated ranges and sets are not handled, so they never exclude queries. Terms are indexed
  * under the field name followed by {@code __cells}, so field names ending in {@code __cells} are
  * reserved. Changing the settings requires re-indexing the queries.
  */
@@ -83,15 +76,6 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
       children.add(w -> QueryTree.term(term, w));
     }
     return QueryTree.disjunction(children, termWeightor);
-  }
-
-  @Override
-  public QueryTree handleNegatedQuery(Query query, TermWeightor termWeightor) {
-    List<Term> terms = extractCellTerms(query);
-    if (terms == null) {
-      return null;
-    }
-    return QueryTree.negativeDisjunct(new HashSet<>(terms), termWeightor);
   }
 
   /**
@@ -135,181 +119,39 @@ public class PointRangeQueryHandler implements CustomQueryHandler {
     if (values == null) {
       return List.of();
     }
-    CellCollector collector = new CellCollector();
-    values.getPointTree().visitDocValues(collector);
-    return List.of(new FieldTerms(field.name + CELLS_SUFFIX, collector.terms()));
-  }
+    BytesRefHash cells = new BytesRefHash();
+    values
+        .getPointTree()
+        .visitDocValues(
+            new PointValues.IntersectVisitor() {
+              // Only called for cells compare reports as inside, which it never does: visiting a
+              // document without its values would miss the cells its queries are selected by.
+              @Override
+              public void visit(int docID) {
+                throw new IllegalStateException("every document must be visited with its values");
+              }
 
-  /**
-   * Collects the cells of every value as (cell, document) pairs, so memory grows with the values
-   * seen, not with cells times documents
-   */
-  private final class CellCollector implements PointValues.IntersectVisitor {
+              @Override
+              public void visit(int docID, byte[] packedValue) {
+                PointCells.valueToPrefixCoded(packedValue, precisionStep, maxLevels, cells::add);
+              }
 
-    private final BytesRefHash cells = new BytesRefHash();
-    private long[] pairs = new long[16];
-    private int numPairs;
-
-    // Only called for cells compare reports as inside, which it never does: visiting a document
-    // without its values would miss the cells its queries are selected by.
-    @Override
-    public void visit(int docID) {
-      throw new IllegalStateException("every document must be visited with its values");
-    }
-
-    @Override
-    public void visit(int docID, byte[] packedValue) {
-      PointCells.valueToPrefixCoded(
-          packedValue, precisionStep, maxLevels, cell -> addPair(cell, docID));
-    }
-
-    @Override
-    public PointValues.Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
-      return PointValues.Relation.CELL_CROSSES_QUERY;
-    }
-
-    private void addPair(BytesRef cell, int docID) {
-      int id = cells.add(cell);
-      if (id < 0) {
-        id = -1 - id;
-      }
-      // the cell id in the high 32 bits, the doc ID in the low 32: both are non-negative, so
-      // sorting the longs groups the pairs by cell, then document (as ReaderUtil#partitionByLeaf)
-      pairs = ArrayUtil.grow(pairs, numPairs + 1);
-      pairs[numPairs++] = ((long) id << 32) | (docID & 0xFFFFFFFFL);
-    }
-
-    /**
-     * The cells, each with the number of documents that have it. A multi-valued document can reach
-     * a cell through several values, and documents can come in out of doc ID order. After sorting,
-     * we can get the count of unique doc IDs for each term. This bookkeeping is necessary because
-     * negations can only be safely applied to terms that appear in every document of the batch.
-     */
-    CellTerms terms() {
-      int[] docFreqs = new int[cells.size()];
-      Arrays.sort(pairs, 0, numPairs);
-      for (int i = 0; i < numPairs; i++) {
-        if (i == 0 || pairs[i] != pairs[i - 1]) {
-          docFreqs[(int) (pairs[i] >>> 32)]++;
-        }
-      }
-      return new CellTerms(cells, docFreqs);
-    }
-  }
-
-  /** A batch's cells for one field, sorted, with the number of documents that have each */
-  private static final class CellTerms extends Terms {
-
-    private final BytesRef[] cells;
-    private final int[] docFreqs;
-
-    /** {@code docFreqsById} is indexed by the hash's ids, which sorting the hash reorders */
-    CellTerms(BytesRefHash hash, int[] docFreqsById) {
-      int[] ids = hash.sort();
-      cells = new BytesRef[hash.size()];
-      docFreqs = new int[cells.length];
-      for (int i = 0; i < cells.length; i++) {
-        cells[i] = hash.get(ids[i], new BytesRef());
-        docFreqs[i] = docFreqsById[ids[i]];
-      }
-    }
-
-    @Override
-    public TermsEnum iterator() {
-      return new BaseTermsEnum() {
-        private int ord = -1;
-
-        @Override
-        public BytesRef next() {
-          return ++ord < cells.length ? cells[ord] : null;
-        }
-
-        @Override
-        public SeekStatus seekCeil(BytesRef text) {
-          int found = Arrays.binarySearch(cells, text);
-          ord = found >= 0 ? found : -1 - found;
-          if (ord == cells.length) {
-            return SeekStatus.END;
-          }
-          return found >= 0 ? SeekStatus.FOUND : SeekStatus.NOT_FOUND;
-        }
-
-        @Override
-        public void seekExact(long ord) {
-          this.ord = Math.toIntExact(ord);
-        }
-
-        @Override
-        public BytesRef term() {
-          return cells[ord];
-        }
-
-        @Override
-        public long ord() {
-          return ord;
-        }
-
-        @Override
-        public int docFreq() {
-          return docFreqs[ord];
-        }
-
-        // without frequencies (hasFreqs is false), each document counts once
-        @Override
-        public long totalTermFreq() {
-          return docFreqs[ord];
-        }
-
-        @Override
-        public PostingsEnum postings(PostingsEnum reuse, int flags) {
-          throw new UnsupportedOperationException("cells have no postings");
-        }
-
-        @Override
-        public ImpactsEnum impacts(int flags) {
-          throw new UnsupportedOperationException("cells have no postings");
-        }
-      };
-    }
-
-    @Override
-    public long size() {
-      return cells.length;
-    }
-
-    @Override
-    public long getSumTotalTermFreq() {
-      return getSumDocFreq();
-    }
-
-    @Override
-    public long getSumDocFreq() {
-      return Arrays.stream(docFreqs).asLongStream().sum();
-    }
-
-    @Override
-    public int getDocCount() {
-      return -1; // unknown: the per-cell sets are not merged
-    }
-
-    @Override
-    public boolean hasFreqs() {
-      return false;
-    }
-
-    @Override
-    public boolean hasOffsets() {
-      return false;
-    }
-
-    @Override
-    public boolean hasPositions() {
-      return false;
-    }
-
-    @Override
-    public boolean hasPayloads() {
-      return false;
-    }
+              @Override
+              public PointValues.Relation compare(byte[] minPackedValue, byte[] maxPackedValue) {
+                return PointValues.Relation.CELL_CROSSES_QUERY;
+              }
+            });
+    // The hash holds each distinct cell once, and indexing them sorts them. The index reports a
+    // document frequency of 1 for every cell, which is wrong for a batch, but only negated queries
+    // read it. To handle them, count each cell's distinct documents here, while uninverting.
+    String cellsField = field.name + CELLS_SUFFIX;
+    int[] nextId = {0};
+    MemoryIndex cellsIndex = new MemoryIndex();
+    cellsIndex.addField(
+        cellsField,
+        new TermsEnumTokenStream(
+            () -> nextId[0] < cells.size() ? cells.get(nextId[0]++, new BytesRef()) : null));
+    LeafReader cellsReader = (LeafReader) cellsIndex.createSearcher().getIndexReader();
+    return List.of(new FieldTerms(cellsField, cellsReader.terms(cellsField)));
   }
 }

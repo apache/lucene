@@ -290,8 +290,8 @@ New Features
 
 * GITHUB#17005: Monitor's new PointRangeQueryHandler selects one-dimensional point range and set
   queries by indexing them as trie-style cells of several precisions, so they are no longer selected
-  for every document. Negated ranges and sets can exclude queries too. CustomQueryHandler gains
-  createFieldTerms, to add terms of its own fields for a document batch. (Luke Kot-Zaniewski)
+  for every document. CustomQueryHandler gains createFieldTerms, to add terms of its own fields for
+  a document batch. (Luke Kot-Zaniewski)
 
 * GITHUB#16571: A merge can write more than one segment. A merge policy returns document ranges
   from MergePolicy.OneMerge#getDocRangePartitions and the merge writes one output segment per

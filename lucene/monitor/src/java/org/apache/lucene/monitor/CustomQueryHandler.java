@@ -57,9 +57,9 @@ public interface CustomQueryHandler {
    * Creates fields of terms from an input field of the batch, such as one with no terms of its own;
    * none by default. Called for every input field. Created fields select queries as input fields
    * do, but without {@link #wrapTermStream}, so this handler's trees must look for its terms under
-   * the created field names. A term's document frequency must be the number of documents in the
-   * batch that have it: a term that every document has also excludes queries whose negative
-   * disjuncts contain it.
+   * the created field names. If this handler handles negated queries, a term's document frequency
+   * must be the number of documents in the batch that have it: a term that every document has also
+   * excludes queries whose negative disjuncts contain it.
    */
   default List<FieldTerms> createFieldTerms(LeafReader reader, FieldInfo field) throws IOException {
     return List.of();
