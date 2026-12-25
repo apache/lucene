@@ -76,15 +76,6 @@ public final class Lucene104PostingsReader extends PostingsReaderBase {
     Arrays.fill(ALL_ONES_FREQS, 1);
   }
 
-  private static boolean allOnes(int[] buffer) {
-    for (int v : buffer) {
-      if (v != 1) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   private final IndexInput docIn;
   private final IndexInput posIn;
   private final IndexInput payIn;
@@ -324,7 +315,8 @@ public final class Lucene104PostingsReader extends PostingsReaderBase {
     // Since we use a bit set when it's more storage-efficient, the bit set cannot have more than
     // BLOCK_SIZE*32 bits, which is the maximum possible storage requirement with FOR.
     // Lazily allocated: only needed if at least one block of the postings list is encoded as a bit
-    // set, which requires at least BLOCK_SIZE docs and is unlikely for low-frequency terms.
+    // set, which only happens for full blocks of BLOCK_SIZE docs that are dense enough for a bit
+    // set to be preferred over packed encoding.
     private FixedBitSet docBitSet;
     private int docBitSetBase;
     // Reuse docBuffer for cumulative pop counts of the words of the bit set.
@@ -520,7 +512,8 @@ public final class Lucene104PostingsReader extends PostingsReaderBase {
     }
 
     public BlockPostingsEnum reset(IntBlockTermState termState, int flags) throws IOException {
-      assert needsFreq || (freqBuffer == ALL_ONES_FREQS && allOnes(freqBuffer))
+      assert needsFreq
+              || (freqBuffer == ALL_ONES_FREQS && Arrays.stream(freqBuffer).allMatch(f -> f == 1))
           : "shared read-only freq buffer was modified";
       docFreq = termState.docFreq;
       singletonDocID = termState.singletonDocID;
