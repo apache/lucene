@@ -17,7 +17,7 @@
 package org.apache.lucene.util;
 
 /** Immutable twin of FixedBitSet. */
-final class FixedBits implements Bits {
+final class FixedBits implements WordBits {
 
   final FixedBitSet bitSet;
 
@@ -28,6 +28,11 @@ final class FixedBits implements Bits {
   @Override
   public boolean get(int index) {
     return bitSet.get(index);
+  }
+
+  @Override
+  public long getWord(int wordIndex) {
+    return bitSet.getBits()[wordIndex];
   }
 
   @Override

@@ -46,7 +46,7 @@ import org.apache.lucene.search.DocIdSetIterator;
  *
  * @lucene.experimental
  */
-public final class SparseLiveDocs implements LiveDocs {
+public final class SparseLiveDocs implements LiveDocs, WordBits {
 
   private final SparseFixedBitSet deletedDocs;
   private final int maxDoc;
@@ -121,6 +121,14 @@ public final class SparseLiveDocs implements LiveDocs {
   @Override
   public boolean get(int index) {
     return !deletedDocs.get(index);
+  }
+
+  /**
+   * @lucene.internal
+   */
+  @Override
+  public long getWord(int wordIndex) {
+    return ~deletedDocs.wordAt(wordIndex);
   }
 
   @Override
