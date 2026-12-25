@@ -47,7 +47,7 @@ import org.apache.lucene.search.DocIdSetIterator;
  *
  * @lucene.experimental
  */
-public final class DenseLiveDocs implements LiveDocs {
+public final class DenseLiveDocs implements LiveDocs, WordBits {
 
   private final FixedBitSet liveDocs;
   private final int maxDoc;
@@ -122,6 +122,14 @@ public final class DenseLiveDocs implements LiveDocs {
   @Override
   public boolean get(int index) {
     return liveDocs.get(index);
+  }
+
+  /**
+   * @lucene.internal
+   */
+  @Override
+  public long getWord(int wordIndex) {
+    return liveDocs.getBits()[wordIndex];
   }
 
   @Override

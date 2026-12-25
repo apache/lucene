@@ -578,6 +578,12 @@ public class SparseFixedBitSet extends BitSet {
     return (i4096 << 12) | (i64 << 6) | (63 - Long.numberOfLeadingZeros(bits));
   }
 
+  /** Returns the word at the given index, or zero if it is absent from its 4096-bit block. */
+  long wordAt(int wordIndex) {
+    int block = wordIndex >>> 6;
+    return longBits(indices[block], bits[block], wordIndex & 63);
+  }
+
   /** Return the long bits at the given <code>i64</code> index. */
   private long longBits(long index, long[] bits, int i64) {
     if ((index & (1L << i64)) == 0) {

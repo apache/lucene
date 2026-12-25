@@ -32,6 +32,9 @@ Optimizations
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
 
+* GITHUB#17215: Reuse the live docs bitmap to reduce CPU and memory usage when remapping
+  document IDs during merges of segments with deletions. (Ge Song)
+
 Bug Fixes
 ---------------------
 (No changes)

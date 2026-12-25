@@ -30,9 +30,13 @@ import org.apache.lucene.codecs.NormsProducer;
 import org.apache.lucene.codecs.PointsReader;
 import org.apache.lucene.codecs.StoredFieldsReader;
 import org.apache.lucene.codecs.TermVectorsReader;
+import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.InfoStream;
+import org.apache.lucene.util.LiveDocs;
+import org.apache.lucene.util.WordBits;
 import org.apache.lucene.util.packed.PackedInts;
 import org.apache.lucene.util.packed.PackedLongValues;
 
@@ -177,7 +181,7 @@ public class MergeState {
   }
 
   // Remap docIDs around deletions
-  private DocMap[] buildDeletionDocMaps(List<CodecReader> readers) {
+  private DocMap[] buildDeletionDocMaps(List<CodecReader> readers) throws IOException {
 
     int totalDocs = 0;
     int numReaders = readers.size();
@@ -187,28 +191,54 @@ public class MergeState {
       LeafReader reader = readers.get(i);
       Bits liveDocs = reader.getLiveDocs();
 
-      final PackedLongValues delDocMap;
-      if (liveDocs != null) {
-        delDocMap = removeDeletes(reader.maxDoc(), liveDocs);
-      } else {
-        delDocMap = null;
-      }
-
       final int docBase = totalDocs;
-      docMaps[i] =
-          docID -> {
-            if (liveDocs == null) {
-              return docBase + docID;
-            } else if (liveDocs.get(docID)) {
-              return docBase + (int) delDocMap.get(docID);
-            } else {
-              return -1;
-            }
-          };
+      final int numDeletedDocs = reader.numDeletedDocs();
+      if (numDeletedDocs == 0) {
+        docMaps[i] = docID -> docBase + docID;
+      } else if (liveDocs instanceof WordBits words) {
+        docMaps[i] = buildRankDocMap(words, docBase, numDeletedDocs);
+      } else {
+        final PackedLongValues delDocMap = removeDeletes(reader.maxDoc(), liveDocs);
+        docMaps[i] = docID -> liveDocs.get(docID) ? docBase + (int) delDocMap.get(docID) : -1;
+      }
       totalDocs += reader.numDocs();
     }
 
     return docMaps;
+  }
+
+  static DocMap buildRankDocMap(WordBits liveDocs, int docBase, int numDeletedDocs)
+      throws IOException {
+    assert numDeletedDocs > 0;
+    if (liveDocs instanceof LiveDocs docs) {
+      DocIdSetIterator deleted = docs.deletedDocsIterator();
+      int first = deleted.nextDoc();
+      // The iterator may report only a prefix. Check against the reader's deletion count.
+      int end = deleted.docIDRunEnd();
+      if (end - first == numDeletedDocs) {
+        return docID -> {
+          if (docID < first) {
+            return docBase + docID;
+          }
+          return docID < end ? -1 : docBase + (docID - numDeletedDocs);
+        };
+      }
+    }
+
+    // The merge reader holds a stable snapshot. Store only the starting rank of each word.
+    int[] wordBases = new int[FixedBitSet.bits2words(liveDocs.length())];
+    int next = docBase;
+    for (int i = 0; i < wordBases.length; i++) {
+      wordBases[i] = next;
+      next += Long.bitCount(liveDocs.getWord(i));
+    }
+    return docID -> mapDocID(docID, liveDocs.getWord(docID >>> 6), wordBases);
+  }
+
+  private static int mapDocID(int docID, long word, int[] wordBases) {
+    // The set bits below this document are the live documents preceding it in the word.
+    long bit = 1L << (docID & 63);
+    return (word & bit) == 0 ? -1 : wordBases[docID >>> 6] + Long.bitCount(word & (bit - 1));
   }
 
   private DocMap[] buildDocMaps(List<CodecReader> readers, Sort indexSort) throws IOException {
