@@ -38,9 +38,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,6 +89,17 @@ import org.apache.lucene.util.SuppressForbidden;
 
 public class TestLRUQueryCache extends LuceneTestCase {
 
+  private static LRUQueryCache.Config config(
+      int maxSize,
+      long maxRamBytesUsed,
+      Predicate<LeafReaderContext> leavesToCache,
+      float skipCacheFactor) {
+    return LRUQueryCache.Config.builder(maxSize, maxRamBytesUsed)
+        .leavesToCache(leavesToCache)
+        .skipCacheFactor(skipCacheFactor)
+        .build();
+  }
+
   private static final QueryCachingPolicy ALWAYS_CACHE =
       new QueryCachingPolicy() {
 
@@ -113,10 +127,11 @@ public class TestLRUQueryCache extends LuceneTestCase {
   public void testConcurrency() throws Throwable {
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            (1 + random().nextInt(20)) * 16,
-            (1 + random().nextInt(10000)) * 16,
-            _ -> random().nextBoolean(),
-            Float.POSITIVE_INFINITY);
+            config(
+                (1 + random().nextInt(20)) * 16,
+                (1 + random().nextInt(10000)) * 16,
+                _ -> random().nextBoolean(),
+                Float.POSITIVE_INFINITY));
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);
     final SearcherFactory searcherFactory =
@@ -239,6 +254,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       dir.close();
       queryCache.cleanUp();
       queryCache.assertConsistent();
+      queryCache.close();
     }
   }
 
@@ -250,14 +266,14 @@ public class TestLRUQueryCache extends LuceneTestCase {
       doc.add(new StringField("color", "red", Store.NO));
       w.addDocument(doc);
 
-      try (DirectoryReader reader = w.getReader()) {
-        LRUQueryCache queryCache =
-            new LRUQueryCache(
-                LRUQueryCache.Config.builder(Integer.MAX_VALUE, Long.MAX_VALUE)
-                    .leavesToCache(_ -> true)
-                    .skipCacheFactor(Float.POSITIVE_INFINITY)
-                    .numberOfPartitions(4)
-                    .build());
+      try (DirectoryReader reader = w.getReader();
+          LRUQueryCache queryCache =
+              new LRUQueryCache(
+                  LRUQueryCache.Config.builder(Integer.MAX_VALUE, Long.MAX_VALUE)
+                      .leavesToCache(_ -> true)
+                      .skipCacheFactor(Float.POSITIVE_INFINITY)
+                      .numberOfPartitions(4)
+                      .build())) {
         IndexSearcher searcher = newSearcher(reader);
         searcher.setQueryCache(queryCache);
         searcher.setQueryCachingPolicy(ALWAYS_CACHE);
@@ -365,12 +381,17 @@ public class TestLRUQueryCache extends LuceneTestCase {
     final DirectoryReader reader = w.getReader();
     final IndexSearcher searcher = newSearcher(reader);
     final int segmentCount = reader.leaves().size();
+    ScheduledThreadPoolExecutor scheduledThreadPoolExecutor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
+        new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(segmentCount * 2, 100000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
                 .build());
 
     final Query blue = new TermQuery(new Term("color", "blue"));
@@ -439,6 +460,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testClearFilter() throws IOException {
@@ -461,7 +483,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     final Query query2 = new TermQuery(new Term("color", "blue"));
 
     final LRUQueryCache queryCache =
-        new LRUQueryCache(Integer.MAX_VALUE, Long.MAX_VALUE, _ -> true, 1);
+        new LRUQueryCache(config(Integer.MAX_VALUE, Long.MAX_VALUE, _ -> true, 1));
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
@@ -478,6 +500,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   // This test makes sure that by making the same assumptions as LRUQueryCache, RAMUsageTester
@@ -486,10 +509,11 @@ public class TestLRUQueryCache extends LuceneTestCase {
   public void testRamBytesUsedAgreesWithRamUsageTester() throws IOException {
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            1 + random().nextInt(5),
-            1 + random().nextInt(10000),
-            _ -> random().nextBoolean(),
-            Float.POSITIVE_INFINITY);
+            config(
+                1 + random().nextInt(5),
+                1 + random().nextInt(10000),
+                _ -> random().nextBoolean(),
+                Float.POSITIVE_INFINITY));
     // an accumulator that only sums up memory usage of referenced filters and doc id sets
     final RamUsageTester.Accumulator acc =
         new RamUsageTester.Accumulator() {
@@ -568,6 +592,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   /** A query that doesn't match anything */
@@ -630,7 +655,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
   @AwaitsFix(bugUrl = "https://issues.apache.org/jira/browse/LUCENE-7595")
   public void testRamBytesUsedConstantEntryOverhead() throws IOException {
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
 
     final RamUsageTester.Accumulator acc =
         new RamUsageTester.Accumulator() {
@@ -684,6 +709,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   /** DummyQuery with Accountable, pretending to be a memory-eating query */
@@ -697,7 +723,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
   public void testCachingAccountableQuery() throws IOException {
     final LRUQueryCache queryCache =
-        new LRUQueryCache(10000000, 100000000000L, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(10000000, 100000000000L, _ -> true, Float.POSITIVE_INFINITY));
 
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);
@@ -724,6 +750,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testConsistencyWithAccountableQueries() throws IOException {
@@ -734,7 +761,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     var searcher = new IndexSearcher(reader);
     var queryCache =
         new LRUQueryCache(
-            16 * reader.leaves().size(), 10000000, _ -> true, Float.POSITIVE_INFINITY);
+            config(16 * reader.leaves().size(), 10000000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
@@ -768,15 +795,17 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     writer.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testOnUse() throws IOException {
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            1 + random().nextInt(5),
-            1 + random().nextInt(1000),
-            _ -> random().nextBoolean(),
-            Float.POSITIVE_INFINITY);
+            config(
+                1 + random().nextInt(5),
+                1 + random().nextInt(1000),
+                _ -> random().nextBoolean(),
+                Float.POSITIVE_INFINITY));
 
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);
@@ -842,18 +871,24 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testStats() throws IOException, InterruptedException {
     // Do immediate evictions if needed in 1ms for testing
     // max size definition is now changing as we just don't store the query itself in LRU, but a
     // combination of <CacheKey, Query>
+    ScheduledThreadPoolExecutor scheduledThreadPoolExecutor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
+        new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(1000, 10000000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(1)
                 .numberOfPartitions(1)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
                 .build());
 
     Directory dir = newDirectory();
@@ -942,6 +977,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     assertEquals(0, queryCache.getCacheSize());
 
     dir.close();
+    queryCache.close();
   }
 
   public void testFineGrainedStats() throws IOException {
@@ -988,12 +1024,17 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     final AtomicLong ramBytesUsage = new AtomicLong();
     final AtomicLong cacheSize = new AtomicLong();
+    ScheduledThreadPoolExecutor scheduledThreadPoolExecutor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
+        new LRUQueryCache.CacheCleanUpParameters(10000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(10000, 10000000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(1)
                 .numberOfPartitions(1)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
                 .build()) {
           @Override
           protected void onHit(Object readerCoreKey, Query query) {
@@ -1121,6 +1162,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     dir1.close();
     dir2.close();
+    queryCache.close();
   }
 
   public void testUseRewrittenQueryAsCacheKey() throws IOException {
@@ -1129,7 +1171,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     query.add(new BoostQuery(expectedCacheKey, 42f), Occur.MUST);
 
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1000000, 10000000, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY);
+        new LRUQueryCache(
+            config(1000000, 10000000, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY));
     Directory dir = newDirectory();
     final RandomIndexWriter w = new RandomIndexWriter(random(), dir);
     Document doc = new Document();
@@ -1161,6 +1204,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     reader.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testBooleanQueryCachesSubClauses() throws IOException {
@@ -1176,7 +1220,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     w.close();
 
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
@@ -1208,11 +1252,12 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     reader.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testCachePopulationUsesLeafCollectorCollectRange() throws IOException {
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1_000_000, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1_000_000, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY));
     final int maxDoc = random().nextInt(100, 1_000_000);
     final int minDocId = random().nextInt(0, maxDoc - 1);
     final int maxDocId = random().nextInt(minDocId + 1, maxDoc);
@@ -1243,6 +1288,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     }
     assertEquals(maxDocId, runEnd);
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, iterator.advance(maxDocId));
+    queryCache.close();
   }
 
   public void testQuerySizeBytesAreCached() throws IOException {
@@ -1256,7 +1302,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       final IndexReader reader = w.getReader();
       final IndexSearcher searcher = newSearcher(reader);
       final LRUQueryCache queryCache =
-          new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+          new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
       searcher.setQueryCache(queryCache);
       searcher.setQueryCachingPolicy(ALWAYS_CACHE);
       StringBuilder sb = new StringBuilder();
@@ -1273,6 +1319,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       long actualBytes = map.values().iterator().next().queryRamBytesUsed();
       assertEquals(expectedQueryInBytes, actualBytes);
       reader.close();
+      queryCache.close();
     }
   }
 
@@ -1287,7 +1334,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       final IndexReader reader = w.getReader();
       final IndexSearcher searcher = newSearcher(reader);
       final LRUQueryCache queryCache =
-          new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+          new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
       searcher.setQueryCache(queryCache);
       searcher.setQueryCachingPolicy(ALWAYS_CACHE);
       StringBuilder sb = new StringBuilder();
@@ -1303,6 +1350,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertEquals(1, queryCache.cachedQueries().size());
       assertTrue(queryCache.ramBytesUsed() >= queryInBytes);
       reader.close();
+      queryCache.close();
     }
   }
 
@@ -1426,6 +1474,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     assertEquals(queryCache.queryCacheCalls.size(), queryCache.queryEvictionCalls.size());
     queryCache.assertLiveQueriesMatchCache();
     queryCache.assertConsistent();
+    queryCache.close();
   }
 
   private static class BadQuery extends Query {
@@ -1476,7 +1525,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     // size of 1 so that 2nd query evicts from the cache
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1, 10000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1, 10000, _ -> true, Float.POSITIVE_INFINITY));
     final IndexSearcher searcher = newSearcher(reader);
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
@@ -1498,7 +1547,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertTrue(cause.getCause() instanceof ConcurrentModificationException);
     }
 
-    IOUtils.close(w, reader, dir);
+    IOUtils.close(w, reader, dir, queryCache);
   }
 
   public void testRefuseToCacheTooLargeEntries() throws IOException {
@@ -1511,7 +1560,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     // size of 1 byte
     final LRUQueryCache queryCache =
-        new LRUQueryCache(1, 1, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1, 1, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY));
     final IndexSearcher searcher = newSearcher(reader);
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
@@ -1523,6 +1572,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   /**
@@ -1553,7 +1603,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         final FrequencyCountingPolicy policy = new FrequencyCountingPolicy();
         final IndexSearcher indexSearcher = new IndexSearcher(indexReader);
         LRUQueryCache queryCache =
-            new LRUQueryCache(100, 10240, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY);
+            new LRUQueryCache(
+                config(100, 10240, _ -> random().nextBoolean(), Float.POSITIVE_INFINITY));
         indexSearcher.setQueryCache(queryCache);
         indexSearcher.setQueryCachingPolicy(policy);
         final Query foo = new TermQuery(new Term("f", "foo"));
@@ -1570,6 +1621,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         assertEquals(1, policy.frequency(query.build()));
         assertEquals(1, policy.frequency(foo));
         assertEquals(1, policy.frequency(bar));
+        queryCache.close();
       }
     }
   }
@@ -1649,7 +1701,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     LeafReaderContext leaf = searcher.getIndexReader().leaves().get(0);
     AtomicBoolean scorerCalled = new AtomicBoolean();
     AtomicBoolean bulkScorerCalled = new AtomicBoolean();
-    LRUQueryCache cache = new LRUQueryCache(1, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY);
+    LRUQueryCache cache =
+        new LRUQueryCache(config(1, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY));
 
     // test that the bulk scorer is propagated when a scorer should not be cached
     Weight weight =
@@ -1663,6 +1716,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     searcher.getIndexReader().close();
     dir.close();
+    cache.close();
   }
 
   public void testEvictEmptySegmentCache() throws IOException {
@@ -1671,12 +1725,17 @@ public class TestLRUQueryCache extends LuceneTestCase {
     w.addDocument(new Document());
     final DirectoryReader reader = w.getReader();
     final IndexSearcher searcher = newSearcher(reader);
+    ScheduledThreadPoolExecutor scheduledThreadPoolExecutor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
+        new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(2 * reader.leaves().size(), 100000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
                 .build()) {
           @Override
           protected void onDocIdSetEviction(
@@ -1697,6 +1756,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close(); // make sure this does not trigger eviction of segment caches with no entries
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testMinSegmentSizePredicate() throws IOException {
@@ -1791,13 +1851,14 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     // don't cache if the reader does not expose a cache helper
     assertNull(reader.leaves().get(0).reader().getCoreCacheHelper());
-    LRUQueryCache cache = new LRUQueryCache(2, 10000, _ -> true, Float.POSITIVE_INFINITY);
+    LRUQueryCache cache = new LRUQueryCache(config(2, 10000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(cache);
     assertEquals(0, searcher.count(new DummyQuery()));
     assertEquals(0, cache.getCacheCount());
     reader.close();
     w.close();
     dir.close();
+    cache.close();
   }
 
   /**
@@ -1933,7 +1994,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     CountDownLatch latch = new CountDownLatch(numThreads);
     LRUQueryCache cache =
-        new LRUQueryCache(2, 10000, _ -> true, Float.POSITIVE_INFINITY) {
+        new LRUQueryCache(config(2, 10000, _ -> true, Float.POSITIVE_INFINITY)) {
           final AtomicBoolean populated = new AtomicBoolean(false);
 
           @Override
@@ -2043,7 +2104,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IndexSearcher searcher = newSearcher(reader);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
-    LRUQueryCache cache = new LRUQueryCache(2, 10000, _ -> true, Float.POSITIVE_INFINITY);
+    LRUQueryCache cache = new LRUQueryCache(config(2, 10000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(cache);
 
     assertEquals(0, searcher.count(new NoCacheQuery()));
@@ -2061,6 +2122,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    cache.close();
   }
 
   private static class DummyQuery2 extends Query {
@@ -2141,6 +2203,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    cache.close();
   }
 
   static class DVCacheQuery extends Query {
@@ -2272,6 +2335,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    cache.close();
   }
 
   public void testQueryCacheSoftUpdate() throws IOException {
@@ -2279,7 +2343,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IndexWriterConfig iwc = newIndexWriterConfig().setSoftDeletesField("soft_delete");
     IndexWriter w = new IndexWriter(dir, iwc);
     LRUQueryCache queryCache =
-        new LRUQueryCache(10000, 1000 * 1000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(10000, 1000 * 1000, _ -> true, Float.POSITIVE_INFINITY));
     IndexSearcher.setDefaultQueryCache(queryCache);
     IndexSearcher.setDefaultQueryCachingPolicy(ALWAYS_CACHE);
 
@@ -2325,6 +2389,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     sm.close();
     w.close();
     dir.close();
+    queryCache.close();
   }
 
   public void testBulkScorerLocking() throws Exception {
@@ -2360,7 +2425,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     DirectoryReader reader = DirectoryReader.open(w);
     DirectoryReader noCacheReader = new DummyDirectoryReader(reader);
 
-    LRUQueryCache cache = new LRUQueryCache(1, 100000, _ -> true, Float.POSITIVE_INFINITY);
+    LRUQueryCache cache = new LRUQueryCache(config(1, 100000, _ -> true, Float.POSITIVE_INFINITY));
     IndexSearcher searcher = new AssertingIndexSearcher(random(), reader);
     searcher.setQueryCache(cache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
@@ -2392,6 +2457,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         });
     t.start();
     t.join();
+    cache.close();
   }
 
   public void testSkipCachingForRangeQuery() throws IOException {
@@ -2426,7 +2492,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     Set<Query> cacheSet = new HashSet<>();
 
     // only term query is cached
-    final LRUQueryCache partCache = new LRUQueryCache(1000000, 10000000, _ -> true, 1);
+    final LRUQueryCache partCache = new LRUQueryCache(config(1000000, 10000000, _ -> true, 1));
     searcher.setQueryCache(partCache);
     searcher.search(query, 1);
     cacheSet.add(subQuery1);
@@ -2434,7 +2500,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     // both queries are cached
     final LRUQueryCache allCache =
-        new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(allCache);
     searcher.search(query, 1);
     cacheSet.add(subQuery2);
@@ -2442,6 +2508,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     reader.close();
     dir.close();
+    partCache.close();
+    allCache.close();
   }
 
   public void testCountDelegation() throws IOException {
@@ -2515,14 +2583,14 @@ public class TestLRUQueryCache extends LuceneTestCase {
     Set<Query> cacheSet = new HashSet<>();
 
     // both queries are not cached
-    final LRUQueryCache partCache = new LRUQueryCache(1000000, 10000000, _ -> true, 1);
+    final LRUQueryCache partCache = new LRUQueryCache(config(1000000, 10000000, _ -> true, 1));
     searcher.setQueryCache(partCache);
     searcher.search(query, 1);
     assertEquals(cacheSet, new HashSet<>(partCache.cachedQueries()));
 
     // only subQuery1 is cached
     final LRUQueryCache allCache =
-        new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+        new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
     searcher.setQueryCache(allCache);
     searcher.search(query, 1);
     cacheSet.add(subQuery1);
@@ -2530,6 +2598,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     reader.close();
     dir.close();
+    allCache.close();
   }
 
   public void testCacheHasFastCount() throws IOException {
@@ -2552,7 +2621,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       IndexSearcher searcher = newSearcher(reader);
       searcher.setQueryCachingPolicy(ALWAYS_CACHE);
       LRUQueryCache allCache =
-          new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+          new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
       searcher.setQueryCache(allCache);
       Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE_NO_SCORES, 1);
       LeafReaderContext context = getOnlyLeafReader(reader).getContext();
@@ -2563,6 +2632,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertEquals(List.of(query), allCache.cachedQueries());
       // Now we *do* have a fast count
       assertEquals(2, weight.count(context));
+      allCache.close();
     }
 
     w.deleteDocuments(new TermQuery(new Term("f", new BytesRef("b"))));
@@ -2570,7 +2640,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       IndexSearcher searcher = newSearcher(reader);
       searcher.setQueryCachingPolicy(ALWAYS_CACHE);
       LRUQueryCache allCache =
-          new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY);
+          new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY));
       searcher.setQueryCache(allCache);
       Weight weight = searcher.createWeight(query, ScoreMode.COMPLETE_NO_SCORES, 1);
       LeafReaderContext context = getOnlyLeafReader(reader).getContext();
@@ -2581,6 +2651,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertEquals(List.of(query), allCache.cachedQueries());
       // We still don't have a fast count because we have deleted documents
       assertEquals(-1, weight.count(context));
+      allCache.close();
     }
 
     w.close();
@@ -2634,7 +2705,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     Set<Query> cacheSet = new HashSet<>();
 
     // Define skip cache factor to be 1, so that query is not cached.
-    final LRUQueryCache cache = new LRUQueryCache(1000000, 10000000, _ -> true, 1.0f);
+    final LRUQueryCache cache = new LRUQueryCache(config(1000000, 10000000, _ -> true, 1.0f));
     searcher.setQueryCache(cache);
     searcher.search(query, 1);
     assertEquals(cacheSet, new HashSet<>(cache.cachedQueries()));
@@ -2648,6 +2719,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     reader.close();
     dir.close();
+    cache.close();
   }
 
   public void testInvalidation() throws Exception {
@@ -2661,12 +2733,17 @@ public class TestLRUQueryCache extends LuceneTestCase {
     final DirectoryReader reader = w.getReader();
     final IndexSearcher searcher = newSearcher(reader);
     final int segmentCount = reader.leaves().size();
+    ScheduledThreadPoolExecutor scheduledThreadPoolExecutor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    LRUQueryCache.CacheCleanUpParameters cacheCleanUpParameters =
+        new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(segmentCount * 2, 100000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
                 .build());
     final Query blue = new TermQuery(new Term("color", "blue"));
 
@@ -2688,6 +2765,47 @@ public class TestLRUQueryCache extends LuceneTestCase {
     reader.close();
     w.close();
     dir.close();
+    queryCache.close();
+  }
+
+  public void testBackgroundCleanUp() throws Exception {
+    ScheduledThreadPoolExecutor executor =
+        new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory());
+    CountDownLatch evicted = new CountDownLatch(1);
+    try (Directory dir = newDirectory();
+        RandomIndexWriter w = new RandomIndexWriter(random(), dir)) {
+      Document doc = new Document();
+      doc.add(new StringField("color", "blue", Store.NO));
+      w.addDocument(doc);
+      try (DirectoryReader reader = w.getReader();
+          LRUQueryCache queryCache =
+              new LRUQueryCache(
+                  LRUQueryCache.Config.builder(1000, 1024 * 1024)
+                      .leavesToCache(_ -> true)
+                      .cacheCleanUpParameters(new LRUQueryCache.CacheCleanUpParameters(1, executor))
+                      .build()) {
+                @Override
+                protected void onQueryEviction(Query query, long ramBytesUsed) {
+                  super.onQueryEviction(query, ramBytesUsed);
+                  evicted.countDown();
+                }
+              }) {
+        IndexSearcher searcher = new IndexSearcher(reader);
+        searcher.setQueryCache(queryCache);
+        searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+        Query blue = new TermQuery(new Term("color", "blue"));
+        searcher.search(new ConstantScoreQuery(blue), 1);
+        assertEquals(1, queryCache.getCacheSize());
+
+        // only queued here, the executor removes it
+        queryCache.clearQuery(blue);
+        assertTrue(evicted.await(30, TimeUnit.SECONDS));
+        assertEquals(0, queryCache.getCacheSize());
+      }
+    }
+    // closing the cache shuts down its executor
+    assertTrue(executor.isShutdown());
+    assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
   }
 
   public void testInvalidNumberOfPartitions() {
@@ -2731,8 +2849,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       List<ThrowingRunnable> constructors =
           List.of(
               () -> LRUQueryCache.Config.builder(maxSize, 10000).build(),
-              () -> new LRUQueryCache(maxSize, 10000),
-              () -> new LRUQueryCache(maxSize, 10000, _ -> true, 1));
+              () -> new LRUQueryCache(maxSize, 10000));
       for (ThrowingRunnable constructor : constructors) {
         IllegalArgumentException e = expectThrows(IllegalArgumentException.class, constructor);
         assertTrue(e.getMessage(), e.getMessage().contains("maxSize must be positive"));
@@ -2798,7 +2915,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     final AtomicLong queryEvictionRam = new AtomicLong();
     final AtomicLong docIdSetEvictionRam = new AtomicLong();
 
-    // maxSize=2 with 1 partition: 2 entries fit, the 3rd triggers eviction.
+    // maxSize=2 with 1 partition: 2 entries fit, the 3rd triggers eviction. No background cleanup
+    // (manual cleanUp calls instead).
     final LRUQueryCache queryCache =
         new LRUQueryCache(
             LRUQueryCache.Config.builder(2, 10000000)
@@ -2896,6 +3014,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         queryEvictionRam.get() + docIdSetEvictionRam.get());
 
     dir.close();
+    queryCache.close();
   }
 
   private static void assertRamMatchesCallbacks(
@@ -2926,7 +3045,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         final AtomicLong hitCount = new AtomicLong();
         final AtomicLong missCount = new AtomicLong();
         final LRUQueryCache queryCache =
-            new LRUQueryCache(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY) {
+            new LRUQueryCache(config(1000000, 10000000, _ -> true, Float.POSITIVE_INFINITY)) {
               @Override
               protected void onHit(Object readerCoreKey, Query query) {
                 super.onHit(readerCoreKey, query);
@@ -2950,6 +3069,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
         assertEquals(1, hitCount.longValue());
         assertEquals(1, missCount.longValue());
+
+        queryCache.close();
       }
     }
   }
@@ -2981,7 +3102,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       try (IndexReader reader = twoSegmentIndex(dir, bigTerm)) {
         IndexSearcher searcher = new IndexSearcher(reader);
         LRUQueryCache queryCache =
-            new LRUQueryCache(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY);
+            new LRUQueryCache(config(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY));
         searcher.setQueryCache(queryCache);
         searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
@@ -3000,6 +3121,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
                 + queryBytes,
             queryCache.ramBytesUsed() < 2 * queryBytes);
         queryCache.assertConsistent();
+        queryCache.close();
       }
     }
   }
@@ -3008,7 +3130,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     try (Directory dir = newDirectory()) {
       try (IndexReader reader = twoSegmentIndex(dir, "red")) {
         LRUQueryCache queryCache =
-            new LRUQueryCache(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY);
+            new LRUQueryCache(config(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY));
 
         IndexReader.CacheHelper h0 = reader.leaves().get(0).reader().getCoreCacheHelper();
         IndexReader.CacheHelper h1 = reader.leaves().get(1).reader().getCoreCacheHelper();
@@ -3028,6 +3150,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
             "both segment entries should share one canonical Query instance despite distinct inputs",
             queries[0],
             queries[1]);
+        queryCache.close();
       }
     }
   }
@@ -3039,7 +3162,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         final AtomicLong queryEvictionCalls = new AtomicLong();
         final AtomicLong docIdSetCacheCalls = new AtomicLong();
         final LRUQueryCache queryCache =
-            new LRUQueryCache(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY) {
+            new LRUQueryCache(config(100, 100_000_000, _ -> true, Float.POSITIVE_INFINITY)) {
               @Override
               protected void onQueryCache(Query query, long ramBytesUsed) {
                 queryCacheCalls.incrementAndGet();
@@ -3069,6 +3192,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         queryCache.clearQuery(query);
         queryCache.cleanUp();
         assertEquals("query evicted once, not once per segment", 1, queryEvictionCalls.get());
+        queryCache.close();
       }
     }
   }
@@ -3109,6 +3233,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
       queryCache.assertLiveQueriesMatchCache();
       queryCache.assertConsistent();
+      queryCache.close();
     }
   }
 
@@ -3156,6 +3281,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
       queryCache.assertLiveQueriesMatchCache();
       queryCache.assertConsistent();
+      queryCache.close();
     }
   }
 
@@ -3187,6 +3313,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertEquals(List.of(b, a), queryCache.queryEvictionCalls);
       assertEquals(0, queryCache.ramBytesUsed());
       queryCache.assertLiveQueriesMatchCache();
+      queryCache.close();
     }
   }
 
@@ -3214,6 +3341,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertSame(
           "evicted query is the canonical instance", a1, queryCache.queryEvictionCalls.get(0));
       queryCache.assertLiveQueriesMatchCache();
+      queryCache.close();
     }
   }
 
@@ -3251,6 +3379,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       assertEquals(queries, new HashSet<>(queryCache.queryEvictionCalls));
       assertEquals(0, queryCache.ramBytesUsed());
       queryCache.assertLiveQueriesMatchCache();
+      queryCache.close();
     }
   }
 
@@ -3281,7 +3410,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     QueryCallbackRecordingCache(
         int maxSize, long maxRamBytesUsed, Predicate<LeafReaderContext> leavesToCache) {
-      super(maxSize, maxRamBytesUsed, leavesToCache, Float.POSITIVE_INFINITY);
+      super(config(maxSize, maxRamBytesUsed, leavesToCache, Float.POSITIVE_INFINITY));
     }
 
     @Override
@@ -3307,6 +3436,26 @@ public class TestLRUQueryCache extends LuceneTestCase {
     /** The queries the callbacks say are cached match the queries actually in the cache. */
     void assertLiveQueriesMatchCache() {
       assertEquals(new HashSet<>(cachedQueries()), liveQueryBytes.keySet());
+    }
+  }
+
+  public static class DefaultCleanUpThreadFactory implements ThreadFactory {
+    private final String namePrefix;
+
+    public DefaultCleanUpThreadFactory() {
+      this.namePrefix = "query-cache-cleanup-" + UUID.randomUUID();
+    }
+
+    @Override
+    public Thread newThread(Runnable r) {
+      Thread thread = new Thread(r, namePrefix);
+      thread.setDaemon(true);
+      thread.setPriority(Thread.NORM_PRIORITY);
+      thread.setUncaughtExceptionHandler((t, e) -> {
+        System.err.println("Uncaught exception in thread " + t.getName() + ": " + e.getMessage());
+        e.printStackTrace();
+      });
+      return thread;
     }
   }
 }

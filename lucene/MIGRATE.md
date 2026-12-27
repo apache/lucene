@@ -693,8 +693,8 @@ takes `IndexReader.CacheKey` instead of `Object`:
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
 ```
 
-The constructor that takes `leavesToCache` and `skipCacheFactor` is deprecated
-in favor of `LRUQueryCache.Config`
+The constructor that takes `leavesToCache` and `skipCacheFactor` has been removed.
+Use `LRUQueryCache.Config` instead
 ([GITHUB#17187](https://github.com/apache/lucene/pull/17187)):
 
 ```java
@@ -712,8 +712,9 @@ off, call `IndexSearcher#setQueryCache(null)` instead. When you set
 `numberOfPartitions` yourself, it must be a power of two and no greater than
 `maxSize`.
 
-`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. The
-entries are removed when `cleanUp()` runs, so call it periodically.
+`clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
+queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
+if you set `Config.Builder#cacheCleanUpParameters` with an executor.
 
 The stats callbacks fire as often as in 10.x. `onQueryCache` and
 `onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and

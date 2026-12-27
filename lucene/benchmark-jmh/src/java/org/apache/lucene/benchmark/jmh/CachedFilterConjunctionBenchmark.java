@@ -356,6 +356,9 @@ public class CachedFilterConjunctionBenchmark {
 
   @TearDown(Level.Trial)
   public void tearDown() throws IOException {
+    if (queryCache != null) {
+      queryCache.close();
+    }
     if (reader != null) {
       reader.close();
     }

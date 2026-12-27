@@ -19,6 +19,7 @@ package org.apache.lucene.search;
 import static org.apache.lucene.util.RamUsageEstimator.HASHTABLE_RAM_BYTES_PER_ENTRY;
 import static org.apache.lucene.util.RamUsageEstimator.LINKED_HASHTABLE_RAM_BYTES_PER_ENTRY;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -32,9 +33,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -94,13 +98,24 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * {@link #onDocIdSetEviction} fire once per (segment, query) entry. It is better to not perform
  * heavy computations in these methods though since they are called synchronously and under a lock.
  *
- * <p>Entries of closed segments and cleared queries stay in the cache until {@link #cleanUp()} runs
- * or LRU eviction removes them, so calling {@link #cleanUp()} periodically is recommended.
+ * <p>Stale cache entries (from closed segments or cleared queries) are not removed inline during
+ * cache operations. Instead, cleanup is performed either automatically by a background thread or
+ * manually by the caller:
+ *
+ * <ul>
+ *   <li>To enable automatic background cleanup, set {@link
+ *       Config.Builder#cacheCleanUpParameters(CacheCleanUpParameters)} with a {@link
+ *       java.util.concurrent.ScheduledThreadPoolExecutor}. The cache will schedule periodic cleanup
+ *       at the configured interval. The cache implements {@link java.io.Closeable} and must be
+ *       closed to shut down the background scheduler.
+ *   <li>If no {@link CacheCleanUpParameters} is provided, the caller is responsible for invoking
+ *       {@link #cleanUp()} periodically to remove stale entries.
+ * </ul>
  *
  * @see QueryCachingPolicy
  * @lucene.experimental
  */
-public class LRUQueryCache implements QueryCache, Accountable {
+public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
   private final long maxRamBytesUsed;
   private final Predicate<LeafReaderContext> leavesToCache;
@@ -116,6 +131,7 @@ public class LRUQueryCache implements QueryCache, Accountable {
   private final Set<IndexReader.CacheKey> keysToClean =
       Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final Set<Query> queriesToClean = Collections.newSetFromMap(new ConcurrentHashMap<>());
+  private final ScheduledThreadPoolExecutor scheduler;
 
   /**
    * Create a new instance from the given {@link Config}.
@@ -136,26 +152,18 @@ public class LRUQueryCache implements QueryCache, Accountable {
       lruQueryCachePartition[i] =
           new LRUQueryCachePartition(maxSizePerPartition, maxRamBytesUsedPerPartition);
     }
-  }
-
-  /**
-   * Expert: Create a new instance that will cache at most <code>maxSize</code> cache entries (each
-   * entry being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory,
-   * only on leaves that satisfy {@code leavesToCache}.
-   *
-   * @deprecated Use {@link #LRUQueryCache(Config)} instead.
-   */
-  @Deprecated
-  public LRUQueryCache(
-      int maxSize,
-      long maxRamBytesUsed,
-      Predicate<LeafReaderContext> leavesToCache,
-      float skipCacheFactor) {
-    this(
-        Config.builder(maxSize, maxRamBytesUsed)
-            .leavesToCache(leavesToCache)
-            .skipCacheFactor(skipCacheFactor)
-            .build());
+    CacheCleanUpParameters cacheCleanUpParameters = config.cacheCleanUpParameters;
+    if (cacheCleanUpParameters != null
+        && cacheCleanUpParameters.getScheduledThreadPoolExecutor().isPresent()) {
+      this.scheduler = cacheCleanUpParameters.getScheduledThreadPoolExecutor().get();
+      this.scheduler.scheduleWithFixedDelay(
+          this::cleanUp,
+          cacheCleanUpParameters.getScheduleDelayMs(),
+          cacheCleanUpParameters.getScheduleDelayMs(),
+          TimeUnit.MILLISECONDS);
+    } else {
+      this.scheduler = null; // The caller prefer to manually clean up cache
+    }
   }
 
   /**
@@ -208,6 +216,19 @@ public class LRUQueryCache implements QueryCache, Accountable {
       map.putAll(this.lruQueryCachePartition[i].getUniqueCacheKeys());
     }
     return map;
+  }
+
+  /**
+   * Shuts down the background cleanup scheduler, if one was configured via {@link
+   * CacheCleanUpParameters}. This method should be called when the cache is no longer needed to
+   * prevent the background thread from running indefinitely. If no background scheduler was
+   * configured, this method is a no-op.
+   */
+  @Override
+  public void close() throws IOException {
+    if (this.scheduler != null) {
+      this.scheduler.shutdown();
+    }
   }
 
   // pkg-private for testing
@@ -1234,6 +1255,38 @@ public class LRUQueryCache implements QueryCache, Accountable {
   }
 
   /**
+   * Configuration for automatic background cache cleanup. When set through {@link
+   * Config.Builder#cacheCleanUpParameters(CacheCleanUpParameters)}, a background thread will
+   * periodically invoke {@link #cleanUp()} to remove stale entries from closed segments or cleared
+   * queries.
+   *
+   * <p>The {@code scheduleDelayMs} parameter controls the fixed delay in milliseconds between
+   * successive cleanup runs. The {@code scheduledThreadPoolExecutor} is the executor used to
+   * schedule cleanup tasks. If the executor is {@code null}, no background cleanup is performed and
+   * the caller must invoke {@link #cleanUp()} manually.
+   *
+   * @lucene.experimental
+   */
+  public static class CacheCleanUpParameters {
+    private long scheduleDelayMs = 60 * 1000; // 1 minute
+    private final Optional<ScheduledThreadPoolExecutor> scheduledThreadPoolExecutor;
+
+    public CacheCleanUpParameters(
+        long scheduleDelayMs, ScheduledThreadPoolExecutor scheduledThreadPoolExecutor) {
+      this.scheduledThreadPoolExecutor = Optional.ofNullable(scheduledThreadPoolExecutor);
+      this.scheduleDelayMs = scheduleDelayMs;
+    }
+
+    public long getScheduleDelayMs() {
+      return scheduleDelayMs;
+    }
+
+    public Optional<ScheduledThreadPoolExecutor> getScheduledThreadPoolExecutor() {
+      return scheduledThreadPoolExecutor;
+    }
+  }
+
+  /**
    * Configuration for an {@link LRUQueryCache}, created through {@link #builder(int, long)}.
    *
    * @lucene.experimental
@@ -1244,6 +1297,7 @@ public class LRUQueryCache implements QueryCache, Accountable {
     private final Predicate<LeafReaderContext> leavesToCache;
     private final float skipCacheFactor;
     private final int numberOfPartitions;
+    private final CacheCleanUpParameters cacheCleanUpParameters;
 
     private Config(Builder builder) {
       this.maxSize = builder.maxSize;
@@ -1251,6 +1305,7 @@ public class LRUQueryCache implements QueryCache, Accountable {
       this.leavesToCache = builder.leavesToCache;
       this.skipCacheFactor = builder.skipCacheFactor;
       this.numberOfPartitions = builder.numberOfPartitions;
+      this.cacheCleanUpParameters = builder.cacheCleanUpParameters;
     }
 
     /**
@@ -1272,6 +1327,7 @@ public class LRUQueryCache implements QueryCache, Accountable {
       private Predicate<LeafReaderContext> leavesToCache = new MinSegmentSizePredicate(10000);
       private float skipCacheFactor = 10;
       private int numberOfPartitions;
+      private CacheCleanUpParameters cacheCleanUpParameters;
 
       private Builder(int maxSize, long maxRamBytesUsed) {
         this.maxSize = maxSize;
@@ -1313,6 +1369,18 @@ public class LRUQueryCache implements QueryCache, Accountable {
         return this;
       }
 
+      /**
+       * Remove stale entries in the background on the given executor. The cache takes ownership of
+       * the executor and shuts it down in {@link LRUQueryCache#close()}, so it must not be shared.
+       * By default, there is no background cleanup and {@link LRUQueryCache#cleanUp()} must be
+       * called manually.
+       */
+      public Builder cacheCleanUpParameters(CacheCleanUpParameters cacheCleanUpParameters) {
+        this.cacheCleanUpParameters =
+            Objects.requireNonNull(cacheCleanUpParameters, "cacheCleanUpParameters");
+        return this;
+      }
+
       /** Builds the {@link Config}, validating its settings. */
       public Config build() {
         // A cache with maxSize=0 would build every entry and then evict it right away. If you
@@ -1345,8 +1413,14 @@ public class LRUQueryCache implements QueryCache, Accountable {
   }
 
   /**
-   * Removes entries of closed segments and cleared queries. This method is safe to call
-   * concurrently, and calling it periodically is recommended.
+   * Removes stale cache entries that have been marked for cleanup, such as entries belonging to
+   * closed segments or explicitly cleared queries. This method is safe to call concurrently.
+   *
+   * <p>If a {@link CacheCleanUpParameters} with a {@link
+   * java.util.concurrent.ScheduledThreadPoolExecutor} was provided at construction time, this
+   * method is invoked automatically at the configured interval and does not need to be called
+   * manually. Otherwise, the caller should invoke this method periodically to prevent stale entries
+   * from accumulating and consuming memory.
    */
   public synchronized void cleanUp() {
     Set<IndexReader.CacheKey> keysToCleanCopy = Set.copyOf(keysToClean);

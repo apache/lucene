@@ -16,10 +16,12 @@
  */
 package org.apache.lucene.tests.util;
 
+import java.io.IOException;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.LRUQueryCache;
 import org.apache.lucene.search.QueryCache;
 import org.apache.lucene.search.QueryCachingPolicy;
+import org.apache.lucene.util.IOUtils;
 
 /**
  * Replaces {@link IndexSearcher}'s default query cache and caching policy with a fresh cache and a
@@ -47,12 +49,13 @@ final class SetupAndRestoreQueryCache implements BeforeAfterCallback {
   }
 
   @Override
-  public void after() {
+  public void after() throws IOException {
     IndexSearcher.setDefaultQueryCache(previousCache);
     IndexSearcher.setDefaultQueryCachingPolicy(previousPolicy);
     if (cache != null) {
       cache.clear();
     }
+    IOUtils.close(cache);
     cache = null;
   }
 }

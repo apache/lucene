@@ -199,7 +199,7 @@ public class FilteredKnnVectorQueryBenchmark {
 
   @TearDown(Level.Trial)
   public void teardown() throws IOException {
-    IOUtils.close(reader, dir);
+    IOUtils.close(queryCache, reader, dir);
     IOUtils.rm(tmpDir);
   }
 
