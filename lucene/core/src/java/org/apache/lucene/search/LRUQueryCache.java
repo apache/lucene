@@ -138,14 +138,20 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   // query's entries live in one partition, so without this one dense query could flush it.
   private static final double MAX_PARTITION_RAM_FRACTION_PER_QUERY = 0.2;
 
-  // What a dense entry costs besides its long[] words, so worstCaseEntryBytes matches entryBytes()
-  private static final long DENSE_ENTRY_OVERHEAD_BYTES =
+  // What every entry costs on top of its doc-id set
+  private static final long ENTRY_OVERHEAD_BYTES =
       QueryCacheKey.BASE_RAM_BYTES_USED
           + LINKED_HASHTABLE_RAM_BYTES_PER_ENTRY
           + HASHTABLE_RAM_BYTES_PER_ENTRY
-          + CacheAndCount.BASE_RAM_BYTES_USED
-          + RamUsageEstimator.shallowSizeOfInstance(BitDocIdSet.class)
+          + CacheAndCount.BASE_RAM_BYTES_USED;
+
+  // A bit set's objects besides its long[], also the biggest wrapper Roaring puts on a block
+  private static final long BIT_SET_OBJECTS_BYTES =
+      RamUsageEstimator.shallowSizeOfInstance(BitDocIdSet.class)
           + RamUsageEstimator.shallowSizeOfInstance(FixedBitSet.class);
+
+  private static final long ROARING_OBJECT_BYTES =
+      RamUsageEstimator.shallowSizeOfInstance(RoaringDocIdSet.class);
 
   /**
    * Create a new instance from the given {@link Config}.
@@ -396,18 +402,31 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   // Cost of a dense bit set entry, the largest the default cacheImpl builds
   // pkg-private for testing
   static long worstCaseEntryBytes(int maxDoc) {
-    return DENSE_ENTRY_OVERHEAD_BYTES
+    return ENTRY_OVERHEAD_BYTES
+        + BIT_SET_OBJECTS_BYTES
         + RamUsageEstimator.alignObjectSize(
             RamUsageEstimator.NUM_BYTES_ARRAY_HEADER
                 + (long) FixedBitSet.bits2words(maxDoc) * Long.BYTES);
   }
 
-  // Roughly what the default cacheImpl builds: a bit set when at least 1% of docs match, otherwise
-  // a RoaringDocIdSet at about 2 bytes per matching doc. putIfAbsent still checks the real size.
+  // Upper bound on what the default cacheImpl builds, so we don't build a set putIfAbsent refuses.
+  // A bit set if at least 1% of docs match, otherwise Roaring: up to 2 bytes per doc plus a little
+  // per 64K-doc block.
   // pkg-private for testing
   static long estimatedEntryBytes(long cost, int maxDoc) {
     long matches = Math.max(0, Math.min(cost, maxDoc));
-    return matches * 100 >= maxDoc ? worstCaseEntryBytes(maxDoc) : matches * Short.BYTES;
+    if (matches * 100 >= maxDoc) {
+      return worstCaseEntryBytes(maxDoc);
+    }
+    long blocks = (maxDoc + 0xFFFFL) >>> 16;
+    return ENTRY_OVERHEAD_BYTES
+        + ROARING_OBJECT_BYTES
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER
+                + blocks * RamUsageEstimator.NUM_BYTES_OBJECT_REF)
+        + Math.min(blocks, matches)
+            * (BIT_SET_OBJECTS_BYTES + RamUsageEstimator.NUM_BYTES_ARRAY_HEADER)
+        + matches * Short.BYTES;
   }
 
   // Deep RAM cost of the query object itself. This is accounted once per distinct query in a

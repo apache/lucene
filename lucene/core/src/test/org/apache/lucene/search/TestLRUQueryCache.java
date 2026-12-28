@@ -85,6 +85,7 @@ import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOUtils;
 import org.apache.lucene.util.RamUsageEstimator;
+import org.apache.lucene.util.RoaringDocIdSet;
 import org.apache.lucene.util.SuppressForbidden;
 
 public class TestLRUQueryCache extends LuceneTestCase {
@@ -1710,8 +1711,39 @@ public class TestLRUQueryCache extends LuceneTestCase {
     long dense = LRUQueryCache.worstCaseEntryBytes(100_000);
     assertEquals(dense, LRUQueryCache.estimatedEntryBytes(1_000, 100_000)); // 1%, dense
     assertEquals(dense, LRUQueryCache.estimatedEntryBytes(Long.MAX_VALUE, 100_000));
-    assertEquals(2 * 999, LRUQueryCache.estimatedEntryBytes(999, 100_000)); // sparse
-    assertEquals(0, LRUQueryCache.estimatedEntryBytes(-1, 100_000));
+    assertTrue(LRUQueryCache.estimatedEntryBytes(999, 100_000) < dense); // sparse
+    assertEquals(
+        LRUQueryCache.estimatedEntryBytes(0, 100_000),
+        LRUQueryCache.estimatedEntryBytes(-1, 100_000));
+  }
+
+  public void testSparseEstimateIsAnUpperBound() throws IOException {
+    try (Directory dir = newDirectory();
+        IndexReader reader = twoSegmentIndex(dir, "red")) {
+      AtomicLong actual = new AtomicLong();
+      LRUQueryCache queryCache =
+          new LRUQueryCache(100, Long.MAX_VALUE, _ -> true, Float.POSITIVE_INFINITY, 1, null) {
+            @Override
+            protected void onDocIdSetCache(Object readerCoreKey, long ramBytesUsed) {
+              actual.set(ramBytesUsed);
+            }
+          };
+      IndexReader.CacheHelper h0 = reader.leaves().get(0).reader().getCoreCacheHelper();
+      for (int maxDoc : new int[] {100_000, 10_000_000}) {
+        for (int matches : new int[] {0, 1, 100, 1_000, maxDoc / 101}) {
+          // spread out, so they hit as many blocks as possible
+          RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(maxDoc);
+          for (int i = 0; i < matches; i++) {
+            builder.add((int) ((long) i * maxDoc / matches));
+          }
+          Query query = new TermQuery(new Term("f", maxDoc + "_" + matches));
+          queryCache.putIfAbsent(
+              query, new LRUQueryCache.CacheAndCount(builder.build(), matches), h0);
+          long estimate = LRUQueryCache.estimatedEntryBytes(matches, maxDoc);
+          assertTrue(estimate + " < " + actual.get(), estimate >= actual.get());
+        }
+      }
+    }
   }
 
   public void testGetReturnsNullOnMiss() throws IOException {
