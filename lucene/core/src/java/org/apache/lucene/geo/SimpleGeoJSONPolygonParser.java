@@ -18,6 +18,7 @@ package org.apache.lucene.geo;
 
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 
 /*
@@ -370,7 +371,12 @@ class SimpleGeoJSONPolygonParser {
           if (upto + 4 > input.length()) {
             throw newParseException("hit EOF inside string literal");
           }
-          b.append(Integer.parseInt(input.substring(upto, upto + 4), 16));
+          try {
+            b.append((char) HexFormat.fromHexDigits(input, upto, upto + 4));
+          } catch (NumberFormatException _) {
+            throw newParseException("invalid unicode escape \\u" + input.substring(upto, upto + 4));
+          }
+          upto += 4;
         } else if (ch == '\\') {
           b.append('\\');
           upto++;
