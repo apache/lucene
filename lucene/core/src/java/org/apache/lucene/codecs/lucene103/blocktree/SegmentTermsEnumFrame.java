@@ -317,6 +317,24 @@ final class SegmentTermsEnumFrame {
     */
   }
 
+  // Only rewind, don't force reload block.
+  // Reset readers' position, don't read, decompress.
+  // Current term greater than target, reduce endCount.
+  void rewindWithoutReload() {
+    // Set nextEnt to 0, to prevent force load.
+    nextEnt = 0;
+    suffixesReader.setPosition(0);
+    suffixLengthsReader.setPosition(0);
+    statsReader.setPosition(0);
+    bytesReader.setPosition(0);
+
+    metaDataUpto = 0;
+
+    statsSingletonRunLength = 0;
+    state.termBlockOrd = 0;
+    lastSubFP = -1;
+  }
+
   // Decodes next entry; returns true if it's a sub-block
   public boolean next() throws IOException {
     if (isLeafBlock) {
