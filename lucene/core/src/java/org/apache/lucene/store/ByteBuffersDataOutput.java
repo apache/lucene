@@ -571,7 +571,9 @@ public final class ByteBuffersDataOutput extends DataOutput implements Accountab
       // below and need to increase the step to cover the lower surrogate as well
       int step = Math.min(end - i, MAX_CHARS_PER_WINDOW - 1);
       if (i + step < end && Character.isHighSurrogate(s.charAt(i + step - 1))) {
-        step++;
+        if (Character.isLowSurrogate(s.charAt(i + step))) {
+          step++;
+        }
       }
       int upTo = UnicodeUtil.UTF16toUTF8(s, i, step, buf);
       writeBytes(buf, 0, upTo);
