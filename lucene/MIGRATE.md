@@ -924,6 +924,12 @@ default `1`). Old `-fast` is the default (`1`); old `-slow` is `-level 3`.
 
 The search methods that accepted `Collector` have been removed. Collectors must be rewritten to be thread safe and provided by a wrapping `CollectorManager.newCollector()`. The manager will generally need to merge results from multiple Collectors in its `reduce()` method.
 
+### BinaryDocValues#binaryValues has been removed (GITHUB#16286)
+
+`BinaryDocValues#binaryValues`, added in 10.6.0 and deprecated in 10.6.2, has been removed. Read
+values one by one with `advanceExact(doc)` and `binaryValue()` instead, and copy a value with
+`BytesRef.deepCopyOf` if it must outlive the next call.
+
 ## Migration from Lucene 10.5 to Lucene 10.6
 
 ### Thai analysis: output of `ThaiAnalyzer`, its default stopwords and `ThaiTokenizer` changed
