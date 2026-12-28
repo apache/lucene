@@ -680,6 +680,8 @@ Build
 Other
 ---------------------
 
+* GITHUB#17200: HandleTrackingFS avoid calling onClose called after failed onOpen. (Anton Persson)
+
 * GITHUB#16901: Add direct unit tests for NeighborArray#addAndEnsureDiversity
   in TestNeighborArray. (Luis Negrin)
 
