@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.RamUsageEstimator;
 import org.junit.Assert;
 
@@ -195,6 +196,33 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     assertEquals(len, o.size());
     Assert.assertArrayEquals(
         ArrayUtil.copyOfSubArray(bytes, offset, offset + len), o.toArrayCopy());
+  }
+
+  public void testWriteLongStringUnpairedHighSurrogateBeforePair() throws IOException {
+    String s = "a".repeat(1022) + "\uD83D" + "\uD83D\uDE00" + "b".repeat(2000);
+    assertWriteStringMatchesBytesRef(s);
+  }
+
+  public void testWriteLongStringRandomSurrogates() throws IOException {
+    Random r = random();
+    char[] alphabet = {'a', '\u00e9', '\u4e2d', '\uD83D', '\uDE00', '\uD800', '\uDFFF'};
+    char[] chars = new char[TestUtil.nextInt(r, 1025, 5000)];
+    for (int i = 0; i < chars.length; i++) {
+      chars[i] = alphabet[r.nextInt(alphabet.length)];
+    }
+    assertWriteStringMatchesBytesRef(new String(chars));
+  }
+
+  private static void assertWriteStringMatchesBytesRef(String s) throws IOException {
+    BytesRef expected = new BytesRef(s);
+    ByteBuffersDataOutput out = new ByteBuffersDataOutput();
+    out.writeString(s);
+
+    ByteBuffersDataInput in = out.toDataInput();
+    assertEquals(expected.length, in.readVInt());
+    byte[] actual = new byte[expected.length];
+    in.readBytes(actual, 0, actual.length);
+    assertEquals(expected, new BytesRef(actual));
   }
 
   public void testCopyBytesOnHeap() throws IOException {

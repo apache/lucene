@@ -763,6 +763,8 @@ Bug Fixes
   WikipediaTokenizer throwing IndexOutOfBoundsException when a short read left room for just a
   high surrogate in the scanner buffer. (Dawid Weiss)
 
+* GITHUB#17204: Fix ByteBuffersDataOutput.writeLongString splitting a surrogate pair. (neoremind)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
