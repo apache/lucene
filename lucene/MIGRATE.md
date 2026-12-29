@@ -729,10 +729,11 @@ The stats callbacks fire as often as in 10.x. `onQueryCache` and
 now fires `onDocIdSetEviction` once per entry instead of once per segment, and
 the reported byte counts differ slightly from 10.x.
 
-All of a query's entries live in one partition, so each query's entries can use
-at most 20% of that partition's RAM
+All of a query's entries live in one partition, so by default each query's
+entries can use at most 20% of that partition's RAM
 ([GITHUB#17173](https://github.com/apache/lucene/pull/17173)). Entries past
-that aren't cached.
+that aren't cached. Change it with `Config.Builder#maxRamFractionPerQuery`, or
+set it to 1 to only limit a query by its partition's RAM.
 
 `get` and `putIfAbsent` are now public and final, since the cache relies on them for its
 accounting. To customize caching, override `tryPopulateCache` or `cacheImpl`. To observe it, use

@@ -117,7 +117,7 @@ import org.apache.lucene.util.RoaringDocIdSet;
  */
 public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
-  // see MAX_PARTITION_RAM_FRACTION_PER_QUERY
+  // see Config.Builder#maxRamFractionPerQuery
   private final long maxRamBytesPerQuery;
   private final Predicate<LeafReaderContext> leavesToCache;
   private volatile float skipCacheFactor;
@@ -133,10 +133,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final Set<Query> queriesToClean = Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final ScheduledThreadPoolExecutor scheduler;
-
-  // Max share of its partition's RAM one query's entries can use, summed over segments. All of a
-  // query's entries live in one partition, so without this one dense query could flush it.
-  private static final double MAX_PARTITION_RAM_FRACTION_PER_QUERY = 0.2;
 
   // What every entry costs on top of its doc-id set
   private static final long ENTRY_OVERHEAD_BYTES =
@@ -168,7 +164,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     int maxSizePerPartition = config.maxSize / this.numberOfPartitions;
     long maxRamBytesUsedPerPartition = config.maxRamBytesUsed / this.numberOfPartitions;
     this.maxRamBytesPerQuery =
-        Math.round(maxRamBytesUsedPerPartition * MAX_PARTITION_RAM_FRACTION_PER_QUERY);
+        Math.round(maxRamBytesUsedPerPartition * config.maxRamFractionPerQuery);
     for (int i = 0; i < numberOfPartitions; i++) {
       lruQueryCachePartition[i] =
           new LRUQueryCachePartition(maxSizePerPartition, maxRamBytesUsedPerPartition);
@@ -1412,6 +1408,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     private final Predicate<LeafReaderContext> leavesToCache;
     private final float skipCacheFactor;
     private final int numberOfPartitions;
+    private final double maxRamFractionPerQuery;
     private final CacheCleanUpParameters cacheCleanUpParameters;
 
     private Config(Builder builder, int numberOfPartitions) {
@@ -1420,6 +1417,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       this.leavesToCache = builder.leavesToCache;
       this.skipCacheFactor = builder.skipCacheFactor;
       this.numberOfPartitions = numberOfPartitions;
+      this.maxRamFractionPerQuery = builder.maxRamFractionPerQuery;
       this.cacheCleanUpParameters = builder.cacheCleanUpParameters;
     }
 
@@ -1442,6 +1440,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       private float skipCacheFactor = 10;
       private int numberOfPartitions;
       private boolean numberOfPartitionsSet;
+      private double maxRamFractionPerQuery = 0.2;
       private CacheCleanUpParameters cacheCleanUpParameters;
 
       private Builder(long maxRamBytesUsed) {
@@ -1488,6 +1487,18 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       public Builder numberOfPartitions(int numberOfPartitions) {
         this.numberOfPartitions = numberOfPartitions;
         this.numberOfPartitionsSet = true;
+        return this;
+      }
+
+      /**
+       * The most RAM one query's entries can use, summed over all segments, as a fraction of its
+       * partition's RAM. All of a query's entries live in one partition, so this keeps a single
+       * dense query from pushing everything else out of it. Entries past the limit aren't cached.
+       * Must be greater than 0 and at most 1. Defaults to 0.2. Use 1 to only limit a query by its
+       * partition's RAM.
+       */
+      public Builder maxRamFractionPerQuery(double maxRamFractionPerQuery) {
+        this.maxRamFractionPerQuery = maxRamFractionPerQuery;
         return this;
       }
 
@@ -1542,6 +1553,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
         if (skipCacheFactor >= 1 == false) { // NaN >= 1 evaluates false
           throw new IllegalArgumentException(
               "skipCacheFactor must be at least 1, got " + skipCacheFactor);
+        }
+        if ((maxRamFractionPerQuery > 0 && maxRamFractionPerQuery <= 1) == false) { // also NaN
+          throw new IllegalArgumentException(
+              "maxRamFractionPerQuery must be in (0, 1], got " + maxRamFractionPerQuery);
         }
         return new Config(this, numberOfPartitions);
       }
