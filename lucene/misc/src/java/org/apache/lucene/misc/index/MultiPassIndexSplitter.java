@@ -105,13 +105,13 @@ public class MultiPassIndexSplitter {
           }
         }
       }
-      IndexWriter w =
-          new IndexWriter(outputs[i], new IndexWriterConfig(null).setOpenMode(OpenMode.CREATE));
-      System.err.println("Writing part " + (i + 1) + " ...");
-      // pass the subreaders directly, as our wrapper's numDocs/hasDeletetions are not up-to-date
-      final List<? extends FakeDeleteLeafIndexReader> sr = input.getSequentialSubReadersWrapper();
-      w.addIndexes(sr.toArray(CodecReader[]::new)); // TODO: maybe take List<IR> here?
-      w.close();
+      try (IndexWriter w =
+          new IndexWriter(outputs[i], new IndexWriterConfig(null).setOpenMode(OpenMode.CREATE))) {
+        System.err.println("Writing part " + (i + 1) + " ...");
+        // pass the subreaders directly, as our wrapper's numDocs/hasDeletetions are not up-to-date
+        final List<? extends FakeDeleteLeafIndexReader> sr = input.getSequentialSubReadersWrapper();
+        w.addIndexes(sr.toArray(CodecReader[]::new)); // TODO: maybe take List<IR> here?
+      }
     }
     System.err.println("Done.");
   }

@@ -287,9 +287,34 @@ public class DirectoryTaxonomyWriter implements TaxonomyWriter {
   @Override
   public synchronized void close() throws IOException {
     if (!isClosed) {
-      commit();
-      indexWriter.close();
-      doClose();
+      Throwable primary = null;
+      try {
+        commit();
+      } catch (IOException | RuntimeException | Error e) {
+        primary = e;
+        throw e;
+      } finally {
+        try {
+          indexWriter.close();
+        } catch (IOException | RuntimeException | Error e) {
+          if (primary != null) {
+            primary.addSuppressed(e);
+          } else {
+            primary = e;
+            throw e;
+          }
+        } finally {
+          try {
+            doClose();
+          } catch (IOException | RuntimeException | Error e) {
+            if (primary != null) {
+              primary.addSuppressed(e);
+            } else {
+              throw e;
+            }
+          }
+        }
+      }
     }
   }
 

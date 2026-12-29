@@ -16,13 +16,17 @@
  */
 package org.apache.lucene.analysis.icu.segmentation;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.lucene.analysis.Tokenizer;
 import org.apache.lucene.tests.analysis.BaseTokenStreamTestCase;
 import org.apache.lucene.util.ClasspathResourceLoader;
+import org.apache.lucene.util.ResourceLoader;
 
 /** basic tests for {@link ICUTokenizerFactory} * */
 public class TestICUTokenizerFactory extends BaseTokenStreamTestCase {
@@ -136,5 +140,39 @@ public class TestICUTokenizerFactory extends BaseTokenStreamTestCase {
                   });
             });
     assertTrue(expected.getMessage().contains("Unknown parameters"));
+  }
+
+  public void testParseRulesClosesStreamOnReadError() throws Exception {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    InputStream failingStream =
+        new InputStream() {
+          @Override
+          public int read() throws IOException {
+            throw new IOException("injected read failure");
+          }
+
+          @Override
+          public void close() {
+            closed.set(true);
+          }
+        };
+    ResourceLoader loader =
+        new ResourceLoader() {
+          @Override
+          public InputStream openResource(String resource) {
+            assertEquals("test.rbbi", resource);
+            return failingStream;
+          }
+
+          @Override
+          public <T> Class<? extends T> findClass(String cname, Class<T> expectedType) {
+            throw new UnsupportedOperationException();
+          }
+        };
+    Map<String, String> args = new HashMap<>();
+    args.put(ICUTokenizerFactory.RULEFILES, "Latn:test.rbbi");
+    ICUTokenizerFactory factory = new ICUTokenizerFactory(args);
+    expectThrows(IOException.class, () -> factory.inform(loader));
+    assertTrue("rule resource stream should be closed on parse failure", closed.get());
   }
 }

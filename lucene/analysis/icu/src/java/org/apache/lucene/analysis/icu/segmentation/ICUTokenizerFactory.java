@@ -22,7 +22,6 @@ import com.ibm.icu.text.BreakIterator;
 import com.ibm.icu.text.RuleBasedBreakIterator;
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -136,17 +135,17 @@ public class ICUTokenizerFactory extends TokenizerFactory implements ResourceLoa
 
   private BreakIterator parseRules(String filename, ResourceLoader loader) throws IOException {
     StringBuilder rules = new StringBuilder();
-    InputStream rulesStream = loader.openResource(filename);
-    BufferedReader reader =
-        new BufferedReader(IOUtils.getDecodingReader(rulesStream, StandardCharsets.UTF_8));
-    String line = null;
-    while ((line = reader.readLine()) != null) {
-      if (!line.startsWith("#")) {
-        rules.append(line);
+    try (BufferedReader reader =
+        new BufferedReader(
+            IOUtils.getDecodingReader(loader.openResource(filename), StandardCharsets.UTF_8))) {
+      String line = null;
+      while ((line = reader.readLine()) != null) {
+        if (!line.startsWith("#")) {
+          rules.append(line);
+        }
+        rules.append('\n');
       }
-      rules.append('\n');
     }
-    reader.close();
     return new RuleBasedBreakIterator(rules.toString());
   }
 

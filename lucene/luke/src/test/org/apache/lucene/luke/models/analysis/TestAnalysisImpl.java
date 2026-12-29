@@ -17,6 +17,7 @@
 
 package org.apache.lucene.luke.models.analysis;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.lucene.analysis.Analyzer;
+import org.apache.lucene.analysis.Tokenizer;
 import org.apache.lucene.analysis.custom.CustomAnalyzer;
 import org.apache.lucene.luke.models.LukeException;
 import org.apache.lucene.tests.util.LuceneTestCase;
@@ -167,5 +169,38 @@ public class TestAnalysisImpl extends LuceneTestCase {
     // FIXME check each namedTokensList
     assertEquals("keyword", result.getNamedTokens().get(0).getName());
     assertEquals("lowercase", result.getNamedTokens().get(1).getName());
+  }
+
+  public void testAnalyzeClosesTokenStreamOnError() {
+    AnalysisImpl analysis = new AnalysisImpl();
+    ThrowingAnalyzer analyzer =
+        (ThrowingAnalyzer) analysis.createAnalyzerFromClassName(ThrowingAnalyzer.class.getName());
+    expectThrows(LukeException.class, () -> analysis.analyze("anything"));
+    assertTrue("token stream should be closed when analysis fails", analyzer.tokenizer.closed);
+  }
+
+  public static class ThrowingAnalyzer extends Analyzer {
+    ThrowingTokenizer tokenizer;
+
+    @Override
+    protected TokenStreamComponents createComponents(String fieldName) {
+      tokenizer = new ThrowingTokenizer();
+      return new TokenStreamComponents(tokenizer);
+    }
+  }
+
+  public static final class ThrowingTokenizer extends Tokenizer {
+    volatile boolean closed;
+
+    @Override
+    public final boolean incrementToken() throws IOException {
+      throw new IOException("injected failure");
+    }
+
+    @Override
+    public void close() throws IOException {
+      closed = true;
+      super.close();
+    }
   }
 }

@@ -45,17 +45,16 @@ public class RBBIRuleCompiler {
 
   static String getRules(Path ruleFile) throws IOException {
     StringBuilder rules = new StringBuilder();
-    InputStream in = Files.newInputStream(ruleFile);
-    BufferedReader cin = new BufferedReader(new InputStreamReader(in, UTF_8));
-    String line;
-    while ((line = cin.readLine()) != null) {
-      if (!line.startsWith("#")) {
-        rules.append(line);
+    try (InputStream in = Files.newInputStream(ruleFile);
+        BufferedReader cin = new BufferedReader(new InputStreamReader(in, UTF_8))) {
+      String line;
+      while ((line = cin.readLine()) != null) {
+        if (!line.startsWith("#")) {
+          rules.append(line);
+        }
+        rules.append('\n');
       }
-      rules.append('\n');
     }
-    cin.close();
-    in.close();
     return rules.toString();
   }
 
