@@ -118,7 +118,6 @@ import org.apache.lucene.util.RoaringDocIdSet;
  */
 public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
-  // see Config.Builder#maxRamFractionPerQuery
   private final long maxRamBytesPerQuery;
   private final Predicate<LeafReaderContext> leavesToCache;
   private volatile float skipCacheFactor;
@@ -485,7 +484,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
                   + i);
         }
 
-        // per-query entry bytes must match their entries and stay under the cap
         Map<Query, Long> recomputedEntryBytes = new HashMap<>();
         for (Map.Entry<QueryCacheKey, CacheAndCount> e :
             this.lruQueryCachePartition[i].cache.entrySet()) {
@@ -1009,7 +1007,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       return perEntryBytes + HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
     }
 
-    // ref is null if the query has no entries yet
     private boolean fitsUnderQueryCap(QueryRef ref, long entryBytes) {
       long used = ref == null ? 0 : ref.entryBytes;
       return used + entryBytes <= maxRamBytesPerQuery;
@@ -1070,10 +1067,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           onHit(readerKey, record.query);
           return cached;
         }
-        // both maps change together, so a hit always has a record
         assert cached == null : "cache and uniqueCacheKeys out of sync";
         onMiss(readerKey, record == null ? key : record.query);
-        // tell the caller how much the query already uses
         QueryRef ref = uniqueQueries.get(key);
         return ref == null ? Miss.NO_ENTRIES : new Miss(ref.entryBytes);
       } finally {
@@ -1103,7 +1098,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           return;
         }
 
-        // over the query's cap, nothing to undo yet
         QueryRef ref = uniqueQueries.get(query);
         if (fitsUnderQueryCap(ref, entryBytes) == false) {
           return;

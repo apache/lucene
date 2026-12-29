@@ -102,7 +102,6 @@ public class TestLRUQueryCache extends LuceneTestCase {
         .build();
   }
 
-  // one partition, so tests can reason about its budget
   private static LRUQueryCache.Config onePartition(int maxSize, long maxRamBytesUsed) {
     return LRUQueryCache.Config.builder(maxRamBytesUsed)
         .maxSize(maxSize)
@@ -1626,11 +1625,21 @@ public class TestLRUQueryCache extends LuceneTestCase {
     // at its cap, nothing gets built and results still cover every segment
     assertEquals(8000, (int) searcher.search(red, DummyTotalHitCountCollector.createManager()));
     assertEquals(3, builds.get());
+    assertEquals(3, queryCache.getHitCount());
 
     // another query gets its own 3 entries without evicting the first one's
     searcher.search(new ConstantScoreQuery(new TermQuery(new Term("shape", "round"))), 1);
     assertEquals(6, queryCache.getCacheSize());
     assertEquals(0, queryCache.getEvictionCount());
+    assertEquals(6, builds.get());
+
+    // clearing a segment gives red room for one more
+    queryCache.clearCoreCacheKey(reader.leaves().get(0).reader().getCoreCacheHelper().getKey());
+    queryCache.cleanUp();
+    assertEquals(4, queryCache.getCacheSize());
+    searcher.search(red, 1);
+    assertEquals(5, queryCache.getCacheSize());
+    assertEquals(7, builds.get());
     queryCache.assertConsistent();
     IOUtils.close(w, reader, dir, queryCache);
   }
@@ -1727,13 +1736,22 @@ public class TestLRUQueryCache extends LuceneTestCase {
     DirectoryReader reader = DirectoryReader.open(w);
     // one byte short of fitting a dense entry for this segment
     long maxRamBytesUsed = 5 * (LRUQueryCache.worstCaseEntryBytes(1000) - 1);
-    LRUQueryCache queryCache = new LRUQueryCache(onePartition(1000, maxRamBytesUsed));
+    AtomicInteger builds = new AtomicInteger();
+    LRUQueryCache queryCache =
+        new LRUQueryCache(onePartition(1000, maxRamBytesUsed)) {
+          @Override
+          protected CacheAndCount cacheImpl(BulkScorer scorer, int maxDoc) throws IOException {
+            builds.incrementAndGet();
+            return super.cacheImpl(scorer, maxDoc);
+          }
+        };
     IndexSearcher searcher = new IndexSearcher(reader);
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
     searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
     assertEquals(0, queryCache.getCacheCount());
+    assertEquals(0, builds.get());
     IOUtils.close(w, reader, dir, queryCache);
   }
 
@@ -1757,6 +1775,9 @@ public class TestLRUQueryCache extends LuceneTestCase {
     assertEquals(1, queryCache.getCacheSize());
     // a query with no matches gets an EMPTY entry, which fits too
     searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "green"))), 1);
+    assertEquals(2, queryCache.getCacheSize());
+    // but a dense one doesn't
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "blue"))), 1);
     assertEquals(2, queryCache.getCacheSize());
     queryCache.assertConsistent();
     IOUtils.close(w, reader, dir, queryCache);
@@ -1785,17 +1806,24 @@ public class TestLRUQueryCache extends LuceneTestCase {
           };
       IndexReader.CacheHelper h0 = reader.leaves().get(0).reader().getCoreCacheHelper();
       for (int maxDoc : new int[] {100_000, 10_000_000}) {
-        for (int matches : new int[] {0, 1, 100, 1_000, maxDoc / 101}) {
-          // spread out, so they hit as many blocks as possible
-          RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(maxDoc);
-          for (int i = 0; i < matches; i++) {
-            builder.add((int) ((long) i * maxDoc / matches));
+        for (int matches : new int[] {0, 1, 100, 1_000, 5_000, maxDoc / 101}) {
+          if (matches * 100L >= maxDoc) {
+            continue;
           }
-          Query query = new TermQuery(new Term("f", maxDoc + "_" + matches));
-          queryCache.putIfAbsent(
-              query, new LRUQueryCache.CacheAndCount(builder.build(), matches), h0);
-          long estimate = LRUQueryCache.estimatedEntryBytes(matches, maxDoc);
-          assertTrue(estimate + " < " + actual.get(), estimate >= actual.get());
+          for (boolean clustered : new boolean[] {false, true}) {
+            // spread out, or every other doc so full blocks become bit sets
+            RoaringDocIdSet.Builder builder = new RoaringDocIdSet.Builder(maxDoc);
+            for (int i = 0; i < matches; i++) {
+              builder.add(clustered ? 2 * i : (int) ((long) i * maxDoc / matches));
+            }
+            Query query = new TermQuery(new Term("f", maxDoc + "_" + matches + "_" + clustered));
+            actual.set(-1);
+            queryCache.putIfAbsent(
+                query, new LRUQueryCache.CacheAndCount(builder.build(), matches), h0);
+            long estimate = LRUQueryCache.estimatedEntryBytes(matches, maxDoc);
+            assertTrue("not cached", actual.get() > 0);
+            assertTrue(estimate + " < " + actual.get(), estimate >= actual.get());
+          }
         }
       }
     }
