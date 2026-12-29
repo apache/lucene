@@ -10,10 +10,6 @@ holidays==0.109
 ics==0.7.3
 # terminal processing in releaseWizard
 console-menu==0.8.0
-# pull request processing in githubPRs
-PyGithub==2.10.0
-# JIRA processing in githubPRs
-jira==3.10.5
 # type-checking in "make lint"
 ty==0.0.109
 # linting in "make lint"
