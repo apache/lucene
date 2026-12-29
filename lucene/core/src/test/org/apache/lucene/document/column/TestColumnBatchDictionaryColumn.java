@@ -34,6 +34,7 @@ import org.apache.lucene.document.NumericDocValuesField;
 import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.document.SortedSetDocValuesField;
 import org.apache.lucene.document.StoredValue;
+import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.DocValuesType;
@@ -522,6 +523,196 @@ public class TestColumnBatchDictionaryColumn extends LuceneTestCase {
     assertEquals(2, searcher.count(new TermQuery(new Term("tag", "blue"))));
     assertEquals(1, searcher.count(new TermQuery(new Term("tag", "red"))));
     assertEquals(0, searcher.count(new TermQuery(new Term("tag", "green"))));
+
+    r.close();
+    w.close();
+    dir.close();
+  }
+
+  /**
+   * A caller may hand the same list instance to later batches after changing its entries. Term IDs
+   * cached for the earlier batch must not be reused, or docs would be posted under stale terms.
+   */
+  public void testInvertedDictionaryListReusedAcrossBatches() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig());
+
+    FieldType stringType = new FieldType();
+    stringType.setIndexOptions(IndexOptions.DOCS);
+    stringType.setOmitNorms(true);
+    stringType.setTokenized(false);
+    stringType.freeze();
+
+    List<BytesRef> dict = new ArrayList<>(List.of(new BytesRef("blue"), new BytesRef("red")));
+    w.addBatch(
+        simpleBatch(
+            2,
+            new ArrayDictionaryColumn(
+                "tag", stringType, dict, new int[] {0, 1}, new int[] {0, 1})));
+
+    // Same list instance, same size, different entries.
+    dict.set(0, new BytesRef("green"));
+    dict.set(1, new BytesRef("blue"));
+    w.addBatch(
+        simpleBatch(
+            2,
+            new ArrayDictionaryColumn(
+                "tag", stringType, dict, new int[] {0, 1}, new int[] {0, 1})));
+
+    DirectoryReader r = DirectoryReader.open(w);
+    IndexSearcher searcher = new IndexSearcher(r);
+    assertEquals(1, searcher.count(new TermQuery(new Term("tag", "green"))));
+    assertEquals(2, searcher.count(new TermQuery(new Term("tag", "blue"))));
+    assertEquals(1, searcher.count(new TermQuery(new Term("tag", "red"))));
+
+    r.close();
+    w.close();
+    dir.close();
+  }
+
+  private static FieldType docsOnlyStringType() {
+    FieldType t = new FieldType();
+    t.setIndexOptions(IndexOptions.DOCS);
+    t.setOmitNorms(true);
+    t.setTokenized(false);
+    t.freeze();
+    return t;
+  }
+
+  private static int[] iota(int n) {
+    int[] out = new int[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = i;
+    }
+    return out;
+  }
+
+  /**
+   * One ArrayList instance reused for every batch while it shrinks, grows, keeps a prefix and gets
+   * reordered. Each batch must post its docs under the entries the list holds at that moment, so
+   * the term-ID cache has to start empty for every batch.
+   */
+  public void testInvertedDictionaryListReusedShrinkGrowReorder() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig());
+    FieldType type = docsOnlyStringType();
+    ArrayList<BytesRef> dict = new ArrayList<>();
+
+    // Batch 1: [a, b, c], one doc per entry.
+    dict.addAll(List.of(new BytesRef("a"), new BytesRef("b"), new BytesRef("c")));
+    w.addBatch(simpleBatch(3, new ArrayDictionaryColumn("tag", type, dict, iota(3), iota(3))));
+
+    // Batch 2: shrink to [d].
+    dict.clear();
+    dict.add(new BytesRef("d"));
+    w.addBatch(simpleBatch(1, new ArrayDictionaryColumn("tag", type, dict, iota(1), iota(1))));
+
+    // Batch 3: grow, keeping "d" at slot 0 (looks append-only) then new entries.
+    dict.addAll(List.of(new BytesRef("e"), new BytesRef("f")));
+    w.addBatch(simpleBatch(3, new ArrayDictionaryColumn("tag", type, dict, iota(3), iota(3))));
+
+    // Batch 4: same size as batch 3, reordered and with one entry swapped out.
+    dict.set(0, new BytesRef("f"));
+    dict.set(1, new BytesRef("g"));
+    dict.set(2, new BytesRef("d"));
+    w.addBatch(
+        simpleBatch(3, new ArrayDictionaryColumn("tag", type, dict, iota(3), new int[] {0, 1, 1})));
+
+    DirectoryReader r = DirectoryReader.open(w);
+    IndexSearcher searcher = new IndexSearcher(r);
+    String[] tags = {"a", "b", "c", "d", "e", "f", "g"};
+    int[] want = {1, 1, 1, 2, 1, 2, 2};
+    for (int i = 0; i < tags.length; i++) {
+      assertEquals(
+          "tag=" + tags[i], want[i], searcher.count(new TermQuery(new Term("tag", tags[i]))));
+    }
+    assertEquals(10, r.numDocs());
+
+    r.close();
+    w.close();
+    dir.close();
+  }
+
+  /**
+   * Randomized: one list instance rewritten before every batch with a random mix of terms, with
+   * flushes in between. Per-term doc counts must match what each batch actually held.
+   */
+  public void testInvertedDictionaryListReusedRandomized() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig());
+    FieldType type = docsOnlyStringType();
+    ArrayList<BytesRef> dict = new ArrayList<>();
+    String[] pool = new String[20];
+    for (int i = 0; i < pool.length; i++) {
+      pool[i] = "t" + i;
+    }
+    int[] expected = new int[pool.length];
+    int totalDocs = 0;
+
+    int numBatches = atLeast(20);
+    for (int b = 0; b < numBatches; b++) {
+      dict.clear();
+      int dictSize = TestUtil.nextInt(random(), 1, 8);
+      int[] poolIdx = new int[dictSize];
+      for (int i = 0; i < dictSize; i++) {
+        // Duplicates are allowed in a dictionary.
+        poolIdx[i] = random().nextInt(pool.length);
+        dict.add(new BytesRef(pool[poolIdx[i]]));
+      }
+      int numDocs = TestUtil.nextInt(random(), 1, 10);
+      int[] ords = new int[numDocs];
+      for (int d = 0; d < numDocs; d++) {
+        ords[d] = random().nextInt(dictSize);
+        expected[poolIdx[ords[d]]]++;
+      }
+      w.addBatch(
+          simpleBatch(numDocs, new ArrayDictionaryColumn("tag", type, dict, iota(numDocs), ords)));
+      totalDocs += numDocs;
+      if (random().nextInt(5) == 0) {
+        w.commit();
+      }
+    }
+
+    DirectoryReader r = DirectoryReader.open(w);
+    IndexSearcher searcher = new IndexSearcher(r);
+    for (int i = 0; i < pool.length; i++) {
+      assertEquals(
+          "tag=" + pool[i], expected[i], searcher.count(new TermQuery(new Term("tag", pool[i]))));
+    }
+    assertEquals(totalDocs, r.numDocs());
+
+    r.close();
+    w.close();
+    dir.close();
+  }
+
+  /**
+   * An update whose id column reuses the previous batch's list with new entries. With a stale cache
+   * the new docs would be posted under the old ids, so the delete would miss the wrong docs and the
+   * old ids would look duplicated.
+   */
+  public void testUpdateDocumentsReusingDictionaryList() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig());
+    FieldType idType = new FieldType(StringField.TYPE_NOT_STORED);
+    idType.freeze();
+
+    ArrayList<BytesRef> dict = new ArrayList<>(List.of(new BytesRef("1"), new BytesRef("2")));
+    w.addBatch(simpleBatch(2, new ArrayDictionaryColumn("id", idType, dict, iota(2), iota(2))));
+
+    dict.set(0, new BytesRef("3"));
+    dict.set(1, new BytesRef("4"));
+    w.updateDocuments(
+        new Term("id", "1"),
+        simpleBatch(2, new ArrayDictionaryColumn("id", idType, dict, iota(2), iota(2))));
+
+    DirectoryReader r = DirectoryReader.open(w);
+    IndexSearcher searcher = new IndexSearcher(r);
+    assertEquals(0, searcher.count(new TermQuery(new Term("id", "1"))));
+    assertEquals(1, searcher.count(new TermQuery(new Term("id", "2"))));
+    assertEquals(1, searcher.count(new TermQuery(new Term("id", "3"))));
+    assertEquals(1, searcher.count(new TermQuery(new Term("id", "4"))));
+    assertEquals(3, r.numDocs());
 
     r.close();
     w.close();

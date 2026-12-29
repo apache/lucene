@@ -19,10 +19,12 @@ package org.apache.lucene.index;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayBinaryColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayDenseFloatVectorColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayDenseLongColumn;
+import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayDictionaryColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayFloatVectorColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ArrayLongColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ThrowingBinaryColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ThrowingDenseLongColumn;
+import static org.apache.lucene.document.column.ColumnBatchTestUtil.ThrowingDictionaryColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ThrowingFloatVectorColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.ThrowingLongColumn;
 import static org.apache.lucene.document.column.ColumnBatchTestUtil.floatVectorType;
@@ -33,7 +35,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import org.apache.lucene.document.BinaryDocValuesField;
@@ -1922,6 +1926,331 @@ public class TestColumnBatchIndexing extends LuceneTestCase {
         assertEquals(1, s.count(new TermQuery(new Term("id", "1"))));
 
         assertEquals(2, r.numDocs());
+      }
+    }
+    dir.close();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Update and delete coverage for ids that come from a DictionaryColumn (term-ID cache path).
+  // ---------------------------------------------------------------------------------------------
+
+  private static FieldType idFieldType() {
+    FieldType idType = new FieldType(StringField.TYPE_NOT_STORED);
+    idType.freeze();
+    return idType;
+  }
+
+  private static List<BytesRef> terms(String... values) {
+    List<BytesRef> out = new ArrayList<>(values.length);
+    for (String v : values) {
+      out.add(new BytesRef(v));
+    }
+    return out;
+  }
+
+  private static int[] range(int n) {
+    int[] out = new int[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = i;
+    }
+    return out;
+  }
+
+  /** Builds an id column for {@code ids}, either as a dictionary column or a binary column. */
+  private static Column idColumn(boolean dictionary, String... ids) {
+    if (dictionary) {
+      return new ArrayDictionaryColumn(
+          "id", idFieldType(), terms(ids), range(ids.length), range(ids.length));
+    }
+    BytesRef[] values = terms(ids).toArray(new BytesRef[0]);
+    return new ArrayBinaryColumn("id", idFieldType(), range(ids.length), values);
+  }
+
+  private static Column valueColumn(long... values) {
+    return new ArrayLongColumn("value", NumericDocValuesField.TYPE, range(values.length), values);
+  }
+
+  private static int countId(IndexSearcher s, String id) throws IOException {
+    return s.count(new TermQuery(new Term("id", id)));
+  }
+
+  private static List<Long> sortedValues(DirectoryReader r) throws IOException {
+    List<Long> values = new ArrayList<>();
+    for (LeafReaderContext ctx : r.leaves()) {
+      NumericDocValues dv = ctx.reader().getNumericDocValues("value");
+      if (dv == null) {
+        continue;
+      }
+      Bits live = ctx.reader().getLiveDocs();
+      while (dv.nextDoc() != DocIdSetIterator.NO_MORE_DOCS) {
+        if (live == null || live.get(dv.docID())) {
+          values.add(dv.longValue());
+        }
+      }
+    }
+    Collections.sort(values);
+    return values;
+  }
+
+  public void testAddBatchWithDeletesDictionaryId() throws IOException {
+    Directory dir = newDirectory();
+    try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      w.addBatch(simpleBatch(4, idColumn(true, "a", "b", "c", "d")));
+
+      w.deleteDocuments(new Term("id", "b"));
+      w.deleteDocuments(new TermQuery(new Term("id", "d")));
+
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        assertEquals(1, countId(s, "a"));
+        assertEquals(0, countId(s, "b"));
+        assertEquals(1, countId(s, "c"));
+        assertEquals(0, countId(s, "d"));
+        assertEquals(2, r.numDocs());
+      }
+    }
+    dir.close();
+  }
+
+  public void testUpdateDocumentsByTermDictionaryId() throws IOException {
+    Directory dir = newDirectory();
+    try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      w.addBatch(simpleBatch(2, idColumn(true, "1", "2"), valueColumn(100, 200)));
+      w.updateDocuments(new Term("id", "1"), simpleBatch(1, idColumn(true, "3"), valueColumn(300)));
+
+      w.forceMerge(1);
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        assertEquals(0, countId(s, "1"));
+        assertEquals(1, countId(s, "2"));
+        assertEquals(1, countId(s, "3"));
+        assertEquals(2, r.numDocs());
+        assertEquals(List.of(200L, 300L), sortedValues(r));
+      }
+    }
+    dir.close();
+  }
+
+  public void testUpdateDocumentsByQueryDictionaryId() throws IOException {
+    Directory dir = newDirectory();
+    try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      w.addBatch(simpleBatch(2, idColumn(true, "1", "2"), valueColumn(100, 200)));
+      w.updateDocuments(
+          new TermQuery(new Term("id", "2")),
+          simpleBatch(1, idColumn(true, "3"), valueColumn(300)));
+
+      w.forceMerge(1);
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        assertEquals(1, countId(s, "1"));
+        assertEquals(0, countId(s, "2"));
+        assertEquals(1, countId(s, "3"));
+        assertEquals(2, r.numDocs());
+        assertEquals(List.of(100L, 300L), sortedValues(r));
+      }
+    }
+    dir.close();
+  }
+
+  /**
+   * An update's delete applies only to docs added before the batch. A new doc in the batch whose id
+   * equals the delete term must survive, both in RAM and after the old doc was flushed.
+   */
+  public void testUpdateDeleteTermMatchesDocInSameBatch() throws IOException {
+    for (boolean dictionary : new boolean[] {false, true}) {
+      Directory dir = newDirectory();
+      try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+        w.addBatch(simpleBatch(1, idColumn(dictionary, "1"), valueColumn(100)));
+
+        // Old doc still in RAM.
+        w.updateDocuments(
+            new Term("id", "1"),
+            simpleBatch(2, idColumn(dictionary, "1", "2"), valueColumn(101, 200)));
+        try (DirectoryReader r = DirectoryReader.open(w)) {
+          IndexSearcher s = new IndexSearcher(r);
+          assertEquals("dictionary=" + dictionary, 1, countId(s, "1"));
+          assertEquals(1, countId(s, "2"));
+          assertEquals(List.of(101L, 200L), sortedValues(r));
+        }
+
+        // Old doc already flushed to its own segment.
+        w.commit();
+        w.updateDocuments(
+            new TermQuery(new Term("id", "1")),
+            simpleBatch(1, idColumn(dictionary, "1"), valueColumn(102)));
+        w.forceMerge(1);
+        try (DirectoryReader r = DirectoryReader.open(w)) {
+          IndexSearcher s = new IndexSearcher(r);
+          assertEquals("dictionary=" + dictionary, 1, countId(s, "1"));
+          assertEquals(1, countId(s, "2"));
+          assertEquals(2, r.numDocs());
+          assertEquals(List.of(102L, 200L), sortedValues(r));
+        }
+      }
+      dir.close();
+    }
+  }
+
+  /**
+   * When the batch of an update fails, its delete must not be applied: the old docs stay, the
+   * failed docs are not visible, and later updates still work.
+   */
+  public void testFailedUpdateBatchDoesNotApplyDelete() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(new TieredMergePolicy());
+    iwc.setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH);
+    try (IndexWriter w = new IndexWriter(dir, iwc)) {
+      w.addBatch(simpleBatch(2, idColumn(true, "1", "2"), valueColumn(100, 200)));
+
+      IllegalStateException byTerm = new IllegalStateException("boom-dict-term");
+      RuntimeException actual =
+          expectThrows(
+              RuntimeException.class,
+              () ->
+                  w.updateDocuments(
+                      new Term("id", "1"),
+                      simpleBatch(
+                          2,
+                          new ThrowingDictionaryColumn(
+                              "id", idFieldType(), terms("3", "4"), range(2), range(2), 1, byTerm),
+                          valueColumn(300, 400))));
+      assertSame(byTerm, actual);
+
+      IllegalStateException byQuery = new IllegalStateException("boom-binary-query");
+      actual =
+          expectThrows(
+              RuntimeException.class,
+              () ->
+                  w.updateDocuments(
+                      new TermQuery(new Term("id", "2")),
+                      simpleBatch(
+                          2,
+                          new ThrowingBinaryColumn(
+                              "id",
+                              idFieldType(),
+                              range(2),
+                              new BytesRef[] {newBytesRef("5"), newBytesRef("6")},
+                              1,
+                              byQuery),
+                          valueColumn(500, 600))));
+      assertSame(byQuery, actual);
+
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        assertEquals(1, countId(s, "1"));
+        assertEquals(1, countId(s, "2"));
+        for (String id : new String[] {"3", "4", "5", "6"}) {
+          assertEquals("id=" + id, 0, countId(s, id));
+        }
+        assertEquals(2, r.numDocs());
+        assertEquals(List.of(100L, 200L), sortedValues(r));
+      }
+
+      // The writer is still usable and a later update applies its delete.
+      w.updateDocuments(new Term("id", "1"), simpleBatch(1, idColumn(true, "7"), valueColumn(700)));
+      w.forceMerge(1);
+      try (DirectoryReader r = DirectoryReader.open(w)) {
+        IndexSearcher s = new IndexSearcher(r);
+        assertEquals(0, countId(s, "1"));
+        assertEquals(1, countId(s, "2"));
+        assertEquals(1, countId(s, "7"));
+        assertEquals(2, r.numDocs());
+        assertEquals(List.of(200L, 700L), sortedValues(r));
+      }
+    }
+    dir.close();
+  }
+
+  /**
+   * Deletes and updates on dictionary ids spread across several flushed segments, some buffered
+   * before a flush and some after, with merges in between. The same dictionary list instance is
+   * reused for every batch.
+   */
+  public void testDeletesAndUpdatesAcrossFlushesAndMerges() throws IOException {
+    Directory dir = newDirectory();
+    // Merge factor 10 keeps the 6 flushed segments apart until forceMerge.
+    LogDocMergePolicy mp = new LogDocMergePolicy();
+    mp.setMergeFactor(10);
+    IndexWriterConfig iwc = newIndexWriterConfig().setMergePolicy(mp);
+    iwc.setMaxBufferedDocs(IndexWriterConfig.DISABLE_AUTO_FLUSH);
+    iwc.setRAMBufferSizeMB(IndexWriterConfig.DEFAULT_RAM_BUFFER_SIZE_MB);
+    Map<String, Long> expected = new HashMap<>();
+    List<String> gone = new ArrayList<>();
+    List<BytesRef> dict = new ArrayList<>();
+    final int perRound = 5;
+    final int rounds = 6;
+    try (IndexWriter w = new IndexWriter(dir, iwc)) {
+      for (int round = 0; round < rounds; round++) {
+        dict.clear();
+        long[] values = new long[perRound];
+        for (int i = 0; i < perRound; i++) {
+          String id = "r" + round + "-" + i;
+          dict.add(new BytesRef(id));
+          values[i] = round * 100L + i;
+          expected.put(id, values[i]);
+        }
+        w.addBatch(
+            simpleBatch(
+                perRound,
+                new ArrayDictionaryColumn(
+                    "id", idFieldType(), dict, range(perRound), range(perRound)),
+                valueColumn(values)));
+
+        // Buffered delete against this round's docs, still in RAM.
+        String inRam = "r" + round + "-0";
+        w.deleteDocuments(new Term("id", inRam));
+        expected.remove(inRam);
+        gone.add(inRam);
+
+        if (round >= 1) {
+          // Delete by query against a doc in an already flushed segment.
+          String flushed = "r" + (round - 1) + "-1";
+          w.deleteDocuments(new TermQuery(new Term("id", flushed)));
+          expected.remove(flushed);
+          gone.add(flushed);
+        }
+        if (round >= 2) {
+          // Update a doc two rounds back, reusing the same dictionary list.
+          String old = "r" + (round - 2) + "-2";
+          String replacement = "u" + round;
+          dict.clear();
+          dict.add(new BytesRef(replacement));
+          w.updateDocuments(
+              new Term("id", old),
+              simpleBatch(
+                  1,
+                  new ArrayDictionaryColumn("id", idFieldType(), dict, range(1), range(1)),
+                  valueColumn(10_000L + round)));
+          expected.remove(old);
+          gone.add(old);
+          expected.put(replacement, 10_000L + round);
+        }
+        w.commit();
+      }
+
+      for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) {
+          w.forceMerge(1);
+        }
+        try (DirectoryReader r = DirectoryReader.open(w)) {
+          if (pass == 0) {
+            assertTrue("expected several segments before forceMerge", r.leaves().size() > 1);
+          } else {
+            assertEquals(1, r.leaves().size());
+          }
+          IndexSearcher s = new IndexSearcher(r);
+          for (String id : expected.keySet()) {
+            assertEquals("pass=" + pass + " id=" + id, 1, countId(s, id));
+          }
+          for (String id : gone) {
+            assertEquals("pass=" + pass + " id=" + id, 0, countId(s, id));
+          }
+          assertEquals(expected.size(), r.numDocs());
+          List<Long> want = new ArrayList<>(expected.values());
+          Collections.sort(want);
+          assertEquals(want, sortedValues(r));
+        }
       }
     }
     dir.close();
