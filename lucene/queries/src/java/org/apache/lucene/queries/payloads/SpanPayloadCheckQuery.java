@@ -96,7 +96,7 @@ public class SpanPayloadCheckQuery extends SpanQuery {
       PayloadType payloadType,
       MatchOperation operation) {
     this.match = match;
-    // copy so the caller changing the list later can't change this query's hashCode/equals
+    // copy so later changes to the caller's list can't change hashCode/equals
     this.payloadToMatch = Collections.unmodifiableList(new ArrayList<>(payloadToMatch));
     this.payloadType = payloadType;
     this.operation = operation;

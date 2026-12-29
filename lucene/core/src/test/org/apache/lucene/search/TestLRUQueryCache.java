@@ -102,7 +102,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
         .build();
   }
 
-  // a single partition, so tests can reason about one partition's budget
+  // one partition, so tests can reason about its budget
   private static LRUQueryCache.Config onePartition(int maxSize, long maxRamBytesUsed) {
     return LRUQueryCache.Config.builder(maxRamBytesUsed)
         .maxSize(maxSize)
@@ -1623,7 +1623,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     assertEquals(3, queryCache.getCacheSize());
     assertEquals(3, builds.get());
 
-    // at its cap, so nothing gets built, and results still cover every segment
+    // at its cap, nothing gets built and results still cover every segment
     assertEquals(8000, (int) searcher.search(red, DummyTotalHitCountCollector.createManager()));
     assertEquals(3, builds.get());
 
@@ -1649,7 +1649,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     }
     DirectoryReader reader = DirectoryReader.open(w);
     assertEquals(8, reader.leaves().size());
-    // room for 15 entries, so half of it fits 7 of the 8 segments, and all of it fits all 8
+    // room for 15 entries: half fits 7 of the 8 segments, all of it fits all 8
     long maxRamBytesUsed = 15 * LRUQueryCache.worstCaseEntryBytes(1000);
     Query red = new ConstantScoreQuery(new TermQuery(new Term("color", "red")));
     for (double fraction : new double[] {0.5, 1}) {

@@ -67,7 +67,8 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * entry is keyed by a composite of (segment, query), and entries are routed to a partition by the
  * query alone, so all entries for a given query reside in the same partition. Each partition
  * enforces its share of the maximum size and RAM budget and evicts its own least-recently-used
- * entries. A single query's entries may use at most a fifth of their partition's RAM.
+ * entries. A query's entries can only use part of their partition's RAM, see {@link
+ * Config.Builder#maxRamFractionPerQuery(double)}.
  *
  * <p>Each cache entry holds the matching documents of one segment, so this cache works best with
  * {@link QueryCachingPolicy caching policies} that only cache on "large" segments, and it is
@@ -141,7 +142,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           + HASHTABLE_RAM_BYTES_PER_ENTRY
           + CacheAndCount.BASE_RAM_BYTES_USED;
 
-  // A bit set's objects besides its long[], also the biggest wrapper Roaring puts on a block
+  // BitDocIdSet + FixedBitSet, also the biggest wrapper Roaring puts on a block
   private static final long BIT_SET_OBJECTS_BYTES =
       RamUsageEstimator.shallowSizeOfInstance(BitDocIdSet.class)
           + RamUsageEstimator.shallowSizeOfInstance(FixedBitSet.class);
@@ -348,7 +349,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     return cached instanceof Miss ? null : cached;
   }
 
-  // Like get, but a miss comes back as a Miss instead of null
+  // Like get, but returns a Miss instead of null
   private CacheAndCount lookup(Query key, IndexReader.CacheHelper cacheHelper) {
     assert key instanceof BoostQuery == false;
     assert key instanceof ConstantScoreQuery == false;
@@ -405,9 +406,8 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
                 + (long) FixedBitSet.bits2words(maxDoc) * Long.BYTES);
   }
 
-  // Upper bound on what the default cacheImpl builds, so we don't build a set putIfAbsent refuses.
-  // A bit set if at least 1% of docs match, otherwise Roaring: up to 2 bytes per doc plus a little
-  // per 64K-doc block.
+  // Upper bound on what the default cacheImpl builds: a bit set if at least 1% of docs match,
+  // otherwise Roaring at up to 2 bytes per doc plus a bit per 64K-doc block.
   // pkg-private for testing
   static long estimatedEntryBytes(long cost, int maxDoc) {
     long matches = Math.max(0, Math.min(cost, maxDoc));
@@ -951,8 +951,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       final Query canonical;
       final long queryBytes;
       int refCount;
-      // Sum of entryBytes() over its entries, checked against maxRamBytesPerQuery. Leaves out the
-      // query itself so big queries (e.g. TermInSetQuery) can still be cached.
+      // Sum of entryBytes() over its entries. Leaves out the query so big ones can still be cached.
       long entryBytes;
 
       QueryRef(Query canonical, long queryBytes) {
@@ -1071,10 +1070,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           onHit(readerKey, record.query);
           return cached;
         }
-        // both maps change together under the write lock, so a hit always has a record
+        // both maps change together, so a hit always has a record
         assert cached == null : "cache and uniqueCacheKeys out of sync";
         onMiss(readerKey, record == null ? key : record.query);
-        // say how much the query's entries already use, so the caller can check room for one more
+        // tell the caller how much the query already uses
         QueryRef ref = uniqueQueries.get(key);
         return ref == null ? Miss.NO_ENTRIES : new Miss(ref.entryBytes);
       } finally {
@@ -1104,7 +1103,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           return;
         }
 
-        // Over the query's cap, don't cache. Nothing to undo yet.
+        // over the query's cap, nothing to undo yet
         QueryRef ref = uniqueQueries.get(query);
         if (fitsUnderQueryCap(ref, entryBytes) == false) {
           return;
@@ -1309,8 +1308,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     }
   }
 
-  // What a lookup returns instead of null when nothing is cached, along with how many bytes the
-  // query's entries already use in its partition. Never stored in the cache.
+  // A miss, with how many bytes the query's entries already use. Never stored in the cache.
   private static final class Miss extends CacheAndCount {
     static final Miss NO_ENTRIES = new Miss(0);
     final long queryEntryBytes;
@@ -1491,11 +1489,9 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       }
 
       /**
-       * The most RAM one query's entries can use, summed over all segments, as a fraction of its
-       * partition's RAM. All of a query's entries live in one partition, so this keeps a single
-       * dense query from pushing everything else out of it. Entries past the limit aren't cached.
-       * Must be greater than 0 and at most 1. Defaults to 0.2. Use 1 to only limit a query by its
-       * partition's RAM.
+       * The most RAM one query's entries can use, summed over segments, as a fraction of its
+       * partition's RAM. This keeps one dense query from pushing everything else out of its
+       * partition. Entries past it aren't cached. Must be in (0, 1]. Defaults to 0.2.
        */
       public Builder maxRamFractionPerQuery(double maxRamFractionPerQuery) {
         this.maxRamFractionPerQuery = maxRamFractionPerQuery;
