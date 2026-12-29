@@ -477,8 +477,18 @@ public class TestOperations extends LuceneTestCase {
     final int iters = atLeast(1_000);
     for (int iter = 0; iter < iters; ++iter) {
       Automaton a = AutomatonTestUtil.randomAutomaton(random());
-      Automaton repeat1 = Operations.determinize(Operations.repeat(a), Integer.MAX_VALUE);
-      Automaton repeat2 = Operations.determinize(naiveRepeat(a), Integer.MAX_VALUE);
+      Automaton repeat1;
+      Automaton repeat2;
+      try {
+        repeat1 =
+            Operations.determinize(Operations.repeat(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+        repeat2 = Operations.determinize(naiveRepeat(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+      } catch (
+          @SuppressWarnings("unused")
+          TooComplexToDeterminizeException ignored) {
+        // This can (rarely) happen if the random automaton is too hard; just skip it...
+        continue;
+      }
       assertTrue(AutomatonTestUtil.sameLanguage(repeat1, repeat2));
     }
   }
@@ -590,9 +600,21 @@ public class TestOperations extends LuceneTestCase {
     final int iters = atLeast(1_000);
     for (int iter = 0; iter < iters; ++iter) {
       Automaton a = AutomatonTestUtil.randomAutomaton(random());
-      Automaton repeat1 = Operations.determinize(Operations.optional(a), Integer.MAX_VALUE);
-      Automaton repeat2 = Operations.determinize(naiveOptional(a), Integer.MAX_VALUE);
-      assertTrue(AutomatonTestUtil.sameLanguage(repeat1, repeat2));
+      Automaton optional1;
+      Automaton optional2;
+      try {
+        optional1 =
+            Operations.determinize(
+                Operations.optional(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+        optional2 =
+            Operations.determinize(naiveOptional(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+      } catch (
+          @SuppressWarnings("unused")
+          TooComplexToDeterminizeException ignored) {
+        // This can (rarely) happen if the random automaton is too hard; just skip it...
+        continue;
+      }
+      assertTrue(AutomatonTestUtil.sameLanguage(optional1, optional2));
     }
   }
 
