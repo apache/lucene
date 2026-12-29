@@ -700,17 +700,24 @@ Use `LRUQueryCache.Config` instead
 ```java
 LRUQueryCache cache =
     new LRUQueryCache(
-        LRUQueryCache.Config.builder(maxSize, maxRamBytesUsed)
+        LRUQueryCache.Config.builder(maxRamBytesUsed)
+            .maxSize(maxSize)
             .leavesToCache(leavesToCache)
             .skipCacheFactor(skipCacheFactor)
             .build());
 ```
 
-`maxSize` must be positive
-([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
+`maxSize` is optional in the builder and is not limited by default, so the cache
+is bounded by `maxRamBytesUsed` alone. It now counts cache entries, one per
+segment-query pair, rather than queries, so a value tuned for 10.x caches fewer
+queries than before.
+
+`maxSize` and `maxRamBytesUsed` must be positive
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056),
+[GITHUB#17187](https://github.com/apache/lucene/pull/17187)). To turn caching
 off, call `IndexSearcher#setQueryCache(null)` instead. When you set
 `numberOfPartitions` yourself, it must be a power of two and no greater than
-`maxSize`.
+`maxSize` if you set it.
 
 `clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
 queue them, and the entries are removed when `cleanUp()` runs, or on a schedule

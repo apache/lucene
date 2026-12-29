@@ -80,7 +80,8 @@ public class TestUsageTrackingFilterCachingPolicy extends LuceneTestCase {
     UsageTrackingQueryCachingPolicy policy = new UsageTrackingQueryCachingPolicy(31);
     LRUQueryCache cache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(10, Long.MAX_VALUE)
+            LRUQueryCache.Config.builder(Long.MAX_VALUE)
+                .maxSize(10)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)

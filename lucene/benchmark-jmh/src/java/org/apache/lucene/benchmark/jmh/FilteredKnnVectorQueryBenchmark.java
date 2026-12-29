@@ -169,7 +169,8 @@ public class FilteredKnnVectorQueryBenchmark {
     filter = new TermQuery(new Term(FILTER_FIELD, YES));
     queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(256, 64L * 1024 * 1024)
+            LRUQueryCache.Config.builder(64L * 1024 * 1024)
+                .maxSize(256)
                 .leavesToCache(context -> context.reader() != null)
                 .skipCacheFactor(1f)
                 .build());

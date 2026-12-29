@@ -2720,7 +2720,8 @@ public abstract sealed class LuceneTestCaseParent extends Assert
 
   private static LRUQueryCache newTestQueryCache() {
     return new LRUQueryCache(
-        LRUQueryCache.Config.builder(100, 1024 * 1024)
+        LRUQueryCache.Config.builder(1024 * 1024)
+            .maxSize(100)
             .leavesToCache(_ -> true)
             .skipCacheFactor(1f)
             .build());

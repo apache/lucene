@@ -40,7 +40,8 @@ final class SetupAndRestoreQueryCache implements BeforeAfterCallback {
 
     cache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(10000, 1 << 25)
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(10000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .build());

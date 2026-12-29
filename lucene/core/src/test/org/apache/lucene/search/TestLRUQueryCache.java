@@ -94,7 +94,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
       long maxRamBytesUsed,
       Predicate<LeafReaderContext> leavesToCache,
       float skipCacheFactor) {
-    return LRUQueryCache.Config.builder(maxSize, maxRamBytesUsed)
+    return LRUQueryCache.Config.builder(maxRamBytesUsed)
+        .maxSize(maxSize)
         .leavesToCache(leavesToCache)
         .skipCacheFactor(skipCacheFactor)
         .build();
@@ -269,7 +270,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       try (DirectoryReader reader = w.getReader();
           LRUQueryCache queryCache =
               new LRUQueryCache(
-                  LRUQueryCache.Config.builder(Integer.MAX_VALUE, Long.MAX_VALUE)
+                  LRUQueryCache.Config.builder(Long.MAX_VALUE)
                       .leavesToCache(_ -> true)
                       .skipCacheFactor(Float.POSITIVE_INFINITY)
                       .numberOfPartitions(4)
@@ -387,7 +388,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(segmentCount * 2, 100000)
+            LRUQueryCache.Config.builder(100000)
+                .maxSize(segmentCount * 2)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
@@ -884,7 +886,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(1000, 10000000)
+            LRUQueryCache.Config.builder(10000000)
+                .maxSize(1000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(1)
                 .numberOfPartitions(1)
@@ -1030,7 +1033,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         new LRUQueryCache.CacheCleanUpParameters(10000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(10000, 10000000)
+            LRUQueryCache.Config.builder(10000000)
+                .maxSize(10000)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(1)
                 .numberOfPartitions(1)
@@ -1731,7 +1735,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(2 * reader.leaves().size(), 100000)
+            LRUQueryCache.Config.builder(100000)
+                .maxSize(2 * reader.leaves().size())
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
@@ -2280,7 +2285,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     // 160 so that each partition(total 16 by default) can hold 10 keys at max.
     LRUQueryCache cache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(160, 10000)
+            LRUQueryCache.Config.builder(10000)
+                .maxSize(160)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
@@ -2739,7 +2745,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
         new LRUQueryCache.CacheCleanUpParameters(1000000, scheduledThreadPoolExecutor);
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(segmentCount * 2, 100000)
+            LRUQueryCache.Config.builder(100000)
+                .maxSize(segmentCount * 2)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(Float.POSITIVE_INFINITY)
                 .numberOfPartitions(1)
@@ -2780,7 +2787,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
       try (DirectoryReader reader = w.getReader();
           LRUQueryCache queryCache =
               new LRUQueryCache(
-                  LRUQueryCache.Config.builder(1000, 1024 * 1024)
+                  LRUQueryCache.Config.builder(1024 * 1024)
+                      .maxSize(1000)
                       .leavesToCache(_ -> true)
                       .cacheCleanUpParameters(new LRUQueryCache.CacheCleanUpParameters(1, executor))
                       .build()) {
@@ -2814,7 +2822,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
           expectThrows(
               IllegalArgumentException.class,
               () ->
-                  LRUQueryCache.Config.builder(1000, 10000)
+                  LRUQueryCache.Config.builder(10000)
                       .numberOfPartitions(numberOfPartitions)
                       .build());
       assertTrue(e.getMessage(), e.getMessage().contains("power of two"));
@@ -2825,10 +2833,10 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IllegalArgumentException e =
         expectThrows(
             IllegalArgumentException.class,
-            () -> LRUQueryCache.Config.builder(15, 10000).numberOfPartitions(16).build());
+            () -> LRUQueryCache.Config.builder(10000).maxSize(15).numberOfPartitions(16).build());
     assertTrue(e.getMessage(), e.getMessage().contains("maxSize must be at least"));
     // exactly one entry per partition is allowed
-    LRUQueryCache.Config.builder(16, 10000).numberOfPartitions(16).build();
+    LRUQueryCache.Config.builder(10000).maxSize(16).numberOfPartitions(16).build();
   }
 
   public void testInvalidSkipCacheFactor() {
@@ -2836,10 +2844,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
       IllegalArgumentException e =
           expectThrows(
               IllegalArgumentException.class,
-              () ->
-                  LRUQueryCache.Config.builder(1000, 10000)
-                      .skipCacheFactor(skipCacheFactor)
-                      .build());
+              () -> LRUQueryCache.Config.builder(10000).skipCacheFactor(skipCacheFactor).build());
       assertTrue(e.getMessage(), e.getMessage().contains("skipCacheFactor"));
     }
   }
@@ -2848,7 +2853,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     for (int maxSize : new int[] {0, -1, Integer.MIN_VALUE}) {
       List<ThrowingRunnable> constructors =
           List.of(
-              () -> LRUQueryCache.Config.builder(maxSize, 10000).build(),
+              () -> LRUQueryCache.Config.builder(10000).maxSize(maxSize).build(),
               () -> new LRUQueryCache(maxSize, 10000));
       for (ThrowingRunnable constructor : constructors) {
         IllegalArgumentException e = expectThrows(IllegalArgumentException.class, constructor);
@@ -2858,14 +2863,31 @@ public class TestLRUQueryCache extends LuceneTestCase {
       }
     }
     // the smallest valid cache still works
-    new LRUQueryCache(LRUQueryCache.Config.builder(1, 10000).build());
+    new LRUQueryCache(LRUQueryCache.Config.builder(10000).maxSize(1).build());
+  }
+
+  public void testNonPositiveMaxRamBytesUsedIsRejected() {
+    for (long maxRamBytesUsed : new long[] {0, -1, Long.MIN_VALUE}) {
+      List<ThrowingRunnable> constructors =
+          List.of(
+              () -> LRUQueryCache.Config.builder(maxRamBytesUsed).build(),
+              () -> new LRUQueryCache(1000, maxRamBytesUsed));
+      for (ThrowingRunnable constructor : constructors) {
+        IllegalArgumentException e = expectThrows(IllegalArgumentException.class, constructor);
+        assertTrue(e.getMessage(), e.getMessage().contains("maxRamBytesUsed must be positive"));
+        assertTrue(e.getMessage(), e.getMessage().contains("setQueryCache(null)"));
+      }
+    }
+    // the smallest budget that passes validation, even though it is too small to hold an entry
+    new LRUQueryCache(LRUQueryCache.Config.builder(1).build());
   }
 
   public void testConfigDefaults() throws IOException {
-    // The 2-arg constructor is a shortcut for the builder defaults.
+    // The 2-arg constructor is a shortcut for the builder defaults, and maxSize is optional.
     List<LRUQueryCache> caches =
         List.of(
-            new LRUQueryCache(LRUQueryCache.Config.builder(1000, 1024 * 1024).build()),
+            new LRUQueryCache(LRUQueryCache.Config.builder(1024 * 1024).build()),
+            new LRUQueryCache(LRUQueryCache.Config.builder(1024 * 1024).maxSize(1000).build()),
             new LRUQueryCache(1000, 1024 * 1024));
 
     // The default leaf filter caches the 10,000-doc segment and skips the 9,999-doc one.
@@ -2902,8 +2924,54 @@ public class TestLRUQueryCache extends LuceneTestCase {
     };
     for (int[] testCase : maxSizeToPartitions) {
       LRUQueryCache cache =
-          new LRUQueryCache(LRUQueryCache.Config.builder(testCase[0], 10000).build());
+          new LRUQueryCache(LRUQueryCache.Config.builder(10000).maxSize(testCase[0]).build());
       assertEquals("maxSize=" + testCase[0], testCase[1], cache.getLruQueryCacheSegments().length);
+    }
+    // without maxSize, the default is not capped
+    LRUQueryCache cache = new LRUQueryCache(LRUQueryCache.Config.builder(10000).build());
+    assertEquals(16, cache.getLruQueryCacheSegments().length);
+  }
+
+  public void testNumberOfPartitionsWithoutMaxSize() {
+    // without maxSize, numberOfPartitions is only bounded by being a power of two
+    LRUQueryCache cache =
+        new LRUQueryCache(LRUQueryCache.Config.builder(10000).numberOfPartitions(64).build());
+    assertEquals(64, cache.getLruQueryCacheSegments().length);
+  }
+
+  public void testEvictsOnRamBytesUsedWithoutMaxSize() throws IOException {
+    final long maxRamBytesUsed = 10_000;
+    try (Directory dir = newDirectory();
+        RandomIndexWriter w = new RandomIndexWriter(random(), dir)) {
+      final int numDocs = atLeast(100);
+      for (int i = 0; i < numDocs; ++i) {
+        w.addDocument(new Document());
+      }
+      try (DirectoryReader reader = w.getReader();
+          LRUQueryCache queryCache =
+              new LRUQueryCache(
+                  LRUQueryCache.Config.builder(maxRamBytesUsed)
+                      .leavesToCache(_ -> true)
+                      .skipCacheFactor(Float.POSITIVE_INFINITY)
+                      .numberOfPartitions(1)
+                      .build())) {
+        IndexSearcher searcher = new IndexSearcher(reader);
+        searcher.setQueryCache(queryCache);
+        searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+        // every query adds one entry per segment, so 100 of them overflow a 10 KB budget
+        final int numQueries = atLeast(100);
+        for (int i = 0; i < numQueries; ++i) {
+          searcher.search(new ConstantScoreQuery(new DummyQuery()), 1);
+          assertTrue(queryCache.ramBytesUsed() <= maxRamBytesUsed);
+        }
+        assertTrue(queryCache.getCacheSize() > 0);
+        assertTrue(queryCache.getEvictionCount() > 0);
+        assertEquals(
+            queryCache.getCacheCount(), queryCache.getCacheSize() + queryCache.getEvictionCount());
+        // the cache fills up to its byte budget rather than stopping at an entry count
+        assertTrue(queryCache.ramBytesUsed() > maxRamBytesUsed / 2);
+      }
     }
   }
 
@@ -2919,7 +2987,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     // (manual cleanUp calls instead).
     final LRUQueryCache queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(2, 10000000)
+            LRUQueryCache.Config.builder(10000000)
+                .maxSize(2)
                 .leavesToCache(_ -> true)
                 .skipCacheFactor(1)
                 .numberOfPartitions(1)
@@ -3401,7 +3470,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
 
     QueryCallbackRecordingCache(int maxSize, int numberOfPartitions) {
       super(
-          Config.builder(maxSize, 100_000_000)
+          Config.builder(100_000_000)
+              .maxSize(maxSize)
               .leavesToCache(_ -> true)
               .skipCacheFactor(Float.POSITIVE_INFINITY)
               .numberOfPartitions(numberOfPartitions)

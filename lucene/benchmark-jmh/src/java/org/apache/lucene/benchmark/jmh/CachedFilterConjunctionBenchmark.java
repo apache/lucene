@@ -184,7 +184,8 @@ public class CachedFilterConjunctionBenchmark {
 
     queryCache =
         new LRUQueryCache(
-            LRUQueryCache.Config.builder(256, 32L * 1024 * 1024)
+            LRUQueryCache.Config.builder(32L * 1024 * 1024)
+                .maxSize(256)
                 .leavesToCache(context -> context.reader() != null)
                 .skipCacheFactor(1f)
                 .build());

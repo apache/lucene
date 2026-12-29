@@ -77,11 +77,11 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * like this:
  *
  * <pre><code class="language-java">
- *   final int maxNumberOfCachedQueries = 256;
  *   final long maxRamBytesUsed = 50 * 1024L * 1024L; // 50MB
  *   // these cache and policy instances can be shared across several queries and readers
  *   // it is fine to eg. store them into static variables
- *   final QueryCache queryCache = new LRUQueryCache(maxNumberOfCachedQueries, maxRamBytesUsed);
+ *   final QueryCache queryCache =
+ *       new LRUQueryCache(LRUQueryCache.Config.builder(maxRamBytesUsed).build());
  *   final QueryCachingPolicy defaultCachingPolicy = new UsageTrackingQueryCachingPolicy();
  *   indexSearcher.setQueryCache(queryCache);
  *   indexSearcher.setQueryCachingPolicy(defaultCachingPolicy);
@@ -136,7 +136,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   /**
    * Create a new instance from the given {@link Config}.
    *
-   * @see Config#builder(int, long)
+   * @see Config#builder(long)
    */
   public LRUQueryCache(Config config) {
     this.maxRamBytesUsed = config.maxRamBytesUsed;
@@ -169,11 +169,11 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   /**
    * Create a new instance that will cache at most <code>maxSize</code> cache entries (each entry
    * being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory, using
-   * the default settings of {@link Config#builder(int, long)}. Use {@link #LRUQueryCache(Config)}
-   * to change them.
+   * the default settings of {@link Config#builder(long)}. Use {@link #LRUQueryCache(Config)} to
+   * change them.
    */
   public LRUQueryCache(int maxSize, long maxRamBytesUsed) {
-    this(Config.builder(maxSize, maxRamBytesUsed).build());
+    this(Config.builder(maxRamBytesUsed).maxSize(maxSize).build());
   }
 
   public LRUQueryCachePartition[] getLruQueryCacheSegments() {
@@ -1287,7 +1287,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   }
 
   /**
-   * Configuration for an {@link LRUQueryCache}, created through {@link #builder(int, long)}.
+   * Configuration for an {@link LRUQueryCache}, created through {@link #builder(long)}.
    *
    * @lucene.experimental
    */
@@ -1299,42 +1299,48 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     private final int numberOfPartitions;
     private final CacheCleanUpParameters cacheCleanUpParameters;
 
-    private Config(Builder builder) {
+    private Config(Builder builder, int numberOfPartitions) {
       this.maxSize = builder.maxSize;
       this.maxRamBytesUsed = builder.maxRamBytesUsed;
       this.leavesToCache = builder.leavesToCache;
       this.skipCacheFactor = builder.skipCacheFactor;
-      this.numberOfPartitions = builder.numberOfPartitions;
+      this.numberOfPartitions = numberOfPartitions;
       this.cacheCleanUpParameters = builder.cacheCleanUpParameters;
     }
 
     /**
-     * Returns a builder for a cache that holds at most {@code maxSize} cache entries (each entry
-     * being a segment-query pair) with at most {@code maxRamBytesUsed} bytes of memory. {@code
-     * maxSize} must be positive. To turn caching off, use {@link
+     * Returns a builder for a cache that uses at most {@code maxRamBytesUsed} bytes of memory.
+     * {@code maxRamBytesUsed} must be positive. To turn caching off, use {@link
      * IndexSearcher#setQueryCache(QueryCache)} with {@code null} instead.
      */
-    public static Builder builder(int maxSize, long maxRamBytesUsed) {
-      return new Builder(maxSize, maxRamBytesUsed);
+    public static Builder builder(long maxRamBytesUsed) {
+      return new Builder(maxRamBytesUsed);
     }
 
     /** Builder for {@link Config}. */
     public static final class Builder {
       private static final int DEFAULT_NUMBER_OF_PARTITIONS = 16;
 
-      private final int maxSize;
       private final long maxRamBytesUsed;
+      private int maxSize = Integer.MAX_VALUE;
       private Predicate<LeafReaderContext> leavesToCache = new MinSegmentSizePredicate(10000);
       private float skipCacheFactor = 10;
       private int numberOfPartitions;
+      private boolean numberOfPartitionsSet;
       private CacheCleanUpParameters cacheCleanUpParameters;
 
-      private Builder(int maxSize, long maxRamBytesUsed) {
-        this.maxSize = maxSize;
+      private Builder(long maxRamBytesUsed) {
         this.maxRamBytesUsed = maxRamBytesUsed;
-        // Capped so that every partition can hold at least one entry.
-        this.numberOfPartitions =
-            Integer.highestOneBit(Math.clamp(maxSize, 1, DEFAULT_NUMBER_OF_PARTITIONS));
+      }
+
+      /**
+       * The maximum number of cache entries, each entry being a segment-query pair. Must be
+       * positive. By default, the number of entries is not limited and only {@code maxRamBytesUsed}
+       * bounds the cache.
+       */
+      public Builder maxSize(int maxSize) {
+        this.maxSize = maxSize;
+        return this;
       }
 
       /**
@@ -1361,11 +1367,12 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       /**
        * The number of partitions the cache is split into to reduce lock contention. {@code maxSize}
        * and {@code maxRamBytesUsed} are divided evenly across partitions, rounding down. Must be a
-       * power of two and no greater than {@code maxSize}. Defaults to 16, or to the largest power
-       * of two that is at most {@code maxSize} if {@code maxSize} is smaller.
+       * power of two, and no greater than {@code maxSize} if it is set. Defaults to 16, or to the
+       * largest power of two that is at most {@code maxSize} if {@code maxSize} is set and smaller.
        */
       public Builder numberOfPartitions(int numberOfPartitions) {
         this.numberOfPartitions = numberOfPartitions;
+        this.numberOfPartitionsSet = true;
         return this;
       }
 
@@ -1383,6 +1390,12 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
       /** Builds the {@link Config}, validating its settings. */
       public Config build() {
+        if (maxRamBytesUsed <= 0) {
+          throw new IllegalArgumentException(
+              "maxRamBytesUsed must be positive, got "
+                  + maxRamBytesUsed
+                  + ". To disable query caching, use IndexSearcher#setQueryCache(null) instead.");
+        }
         // A cache with maxSize=0 would build every entry and then evict it right away. If you
         // don't want caching, turn the cache off instead.
         if (maxSize <= 0) {
@@ -1390,6 +1403,14 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
               "maxSize must be positive, got "
                   + maxSize
                   + ". To disable query caching, use IndexSearcher#setQueryCache(null) instead.");
+        }
+        final int numberOfPartitions;
+        if (numberOfPartitionsSet) {
+          numberOfPartitions = this.numberOfPartitions;
+        } else {
+          // Capped so that every partition can hold at least one entry.
+          numberOfPartitions =
+              Integer.highestOneBit(Math.min(maxSize, DEFAULT_NUMBER_OF_PARTITIONS));
         }
         if (numberOfPartitions <= 0 || Integer.bitCount(numberOfPartitions) != 1) {
           throw new IllegalArgumentException(
@@ -1407,7 +1428,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           throw new IllegalArgumentException(
               "skipCacheFactor must be at least 1, got " + skipCacheFactor);
         }
-        return new Config(this);
+        return new Config(this, numberOfPartitions);
       }
     }
   }

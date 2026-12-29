@@ -264,7 +264,8 @@ API Changes
   10.6.2. Use advanceExact and binaryValue instead. (Martijn van Groningen)
 
 * GITHUB#17187: Add a builder-based LRUQueryCache.Config and remove the LRUQueryCache
-  constructor that takes leavesToCache and skipCacheFactor. (Eugene Rizhkov)
+  constructor that takes leavesToCache and skipCacheFactor. LRUQueryCache now throws on
+  maxRamBytesUsed <= 0. (Eugene Rizhkov)
 
 New Features
 ---------------------
