@@ -297,7 +297,12 @@ public class TestBooleanScorer extends LuceneTestCase {
 
     IndexSearcher searcher = new IndexSearcher(reader);
     LRUQueryCache queryCache =
-        new LRUQueryCache(16, 1 << 25, context -> context.reader() != null, 1f);
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(16)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(
         new QueryCachingPolicy() {
@@ -394,7 +399,12 @@ public class TestBooleanScorer extends LuceneTestCase {
 
     IndexSearcher searcher = new IndexSearcher(reader);
     LRUQueryCache queryCache =
-        new LRUQueryCache(16, 1 << 25, context -> context.reader() != null, 1f);
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(16)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(
         new QueryCachingPolicy() {
