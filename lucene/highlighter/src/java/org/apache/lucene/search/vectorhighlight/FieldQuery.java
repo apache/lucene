@@ -278,13 +278,13 @@ public class FieldQuery {
     while (query instanceof BoostQuery) {
       query = ((BoostQuery) query).getQuery();
     }
-    if (query instanceof TermQuery) return ((TermQuery) query).getTerm().field();
-    else if (query instanceof PhraseQuery pq) {
-      Term[] terms = pq.getTerms();
-      return terms[0].field();
-    } else if (query instanceof MultiTermQuery) {
-      return ((MultiTermQuery) query).getField();
-    } else throw new RuntimeException("query \"" + query.toString() + "\" must be flatten first.");
+    return switch (query) {
+      case TermQuery tq -> tq.getTerm().field();
+      case PhraseQuery pq -> pq.getTerms()[0].field();
+      case MultiTermQuery mtq -> mtq.getField();
+      default ->
+          throw new RuntimeException("query \"" + query.toString() + "\" must be flatten first.");
+    };
   }
 
   /*
@@ -315,16 +315,20 @@ public class FieldQuery {
         query = ((BoostQuery) query).getQuery();
       }
       Set<String> termSet = getTermSet(query);
-      if (query instanceof TermQuery) termSet.add(((TermQuery) query).getTerm().text());
-      else if (query instanceof PhraseQuery) {
-        for (Term term : ((PhraseQuery) query).getTerms()) termSet.add(term.text());
-      } else if (query instanceof MultiTermQuery && searcher != null) {
-        BooleanQuery mtqTerms = (BooleanQuery) query.rewrite(searcher);
-        for (BooleanClause clause : mtqTerms) {
-          termSet.add(((TermQuery) clause.query()).getTerm().text());
+      switch (query) {
+        case TermQuery tq -> termSet.add(tq.getTerm().text());
+        case PhraseQuery pq -> {
+          for (Term term : pq.getTerms()) termSet.add(term.text());
         }
-      } else
-        throw new RuntimeException("query \"" + query.toString() + "\" must be flatten first.");
+        case MultiTermQuery mtq when searcher != null -> {
+          BooleanQuery mtqTerms = (BooleanQuery) mtq.rewrite(searcher);
+          for (BooleanClause clause : mtqTerms) {
+            termSet.add(((TermQuery) clause.query()).getTerm().text());
+          }
+        }
+        default ->
+            throw new RuntimeException("query \"" + query.toString() + "\" must be flatten first.");
+      }
     }
   }
 

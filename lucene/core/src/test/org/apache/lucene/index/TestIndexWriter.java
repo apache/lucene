@@ -2344,12 +2344,11 @@ public class TestIndexWriter extends LuceneTestCase {
 
       IndexWriterConfig iwc = newIndexWriterConfig(new MockAnalyzer(random()));
       int mode = i / 2;
-      if (mode == 0) {
-        iwc.setOpenMode(OpenMode.CREATE);
-      } else if (mode == 1) {
-        iwc.setOpenMode(OpenMode.APPEND);
-      } else if (mode == 2) {
-        iwc.setOpenMode(OpenMode.CREATE_OR_APPEND);
+      switch (mode) {
+        case 0 -> iwc.setOpenMode(OpenMode.CREATE);
+        case 1 -> iwc.setOpenMode(OpenMode.APPEND);
+        case 2 -> iwc.setOpenMode(OpenMode.CREATE_OR_APPEND);
+        default -> {}
       }
 
       if (VERBOSE) {
