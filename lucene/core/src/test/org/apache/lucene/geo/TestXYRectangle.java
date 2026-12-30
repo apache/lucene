@@ -23,25 +23,25 @@ import org.apache.lucene.tests.util.TestUtil;
 public class TestXYRectangle extends LuceneTestCase {
 
   /** maxX must be gte minX */
-  public void tesInvalidMinMaxX() {
+  public void testInvalidMinMaxX() {
     IllegalArgumentException expected =
         expectThrows(
             IllegalArgumentException.class,
             () -> {
               new XYRectangle(5, 4, 3, 4);
             });
-    assertTrue(expected.getMessage().contains("5 > 4"));
+    assertTrue(expected.getMessage().contains("5.0 > 4.0"));
   }
 
   /** maxY must be gte minY */
-  public void tesInvalidMinMaxY() {
+  public void testInvalidMinMaxY() {
     IllegalArgumentException expected =
         expectThrows(
             IllegalArgumentException.class,
             () -> {
               new XYRectangle(4, 5, 5, 4);
             });
-    assertTrue(expected.getMessage().contains("5 > 4"));
+    assertTrue(expected.getMessage().contains("5.0 > 4.0"));
   }
 
   /** rectangle values cannot be NaN */

@@ -578,7 +578,7 @@ public class TestOperations extends LuceneTestCase {
     assertTrue(AutomatonTestUtil.sameLanguage(expected, actual));
   }
 
-  public void TestOptionalOptionalAcceptsState0() {
+  public void testOptionalOptionalAcceptsState0() {
     Automaton expected = new Automaton();
     expected.createState();
     expected.createState();
