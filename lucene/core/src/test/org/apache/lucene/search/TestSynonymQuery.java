@@ -34,9 +34,12 @@ import org.apache.lucene.index.ImpactsEnum;
 import org.apache.lucene.index.ImpactsSource;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.MultiReader;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.CheckHits;
@@ -538,5 +541,91 @@ public class TestSynonymQuery extends LuceneTestCase {
     q = new SynonymQuery.Builder("f").addTerm(new Term("f"), 1f).addTerm(new Term("f"), 1f).build();
     assertEquals(q.getTerms().size(), 2);
     assertEquals(searcher.rewrite(q), q);
+  }
+
+  public void testSingleTermInSegmentExposesImpacts() throws IOException {
+    try (Directory dir = newDirectory();
+        DirectoryReader reader = indexSingleTermBlocks(dir)) {
+      IndexSearcher searcher = newSearcher(reader);
+      // The pseudo term gets the stats of "a", so BM25 scores both queries the same way
+      searcher.setSimilarity(new BM25Similarity());
+      LeafReaderContext context = searcher.getIndexReader().leaves().get(0);
+      // "b" is not indexed, so "a" is the only synonym in the segment
+      Query query =
+          new SynonymQuery.Builder("f")
+              .addTerm(new Term("f", "a"))
+              .addTerm(new Term("f", "b"))
+              .build();
+      // Weight#scorer doesn't mark the scorer as top-level, like for a clause of a BooleanQuery
+      Scorer scorer =
+          searcher.createWeight(searcher.rewrite(query), ScoreMode.TOP_SCORES, 1f).scorer(context);
+      Scorer termScorer =
+          searcher
+              .createWeight(new TermQuery(new Term("f", "a")), ScoreMode.TOP_SCORES, 1f)
+              .scorer(context);
+      int upTo = -1;
+      do {
+        int target = upTo + 1;
+        upTo = termScorer.advanceShallow(target);
+        assertEquals(upTo, scorer.advanceShallow(target));
+        assertEquals(termScorer.getMaxScore(upTo), scorer.getMaxScore(upTo), 0f);
+      } while (upTo != DocIdSetIterator.NO_MORE_DOCS);
+    }
+  }
+
+  public void testSingleTermInSegmentSkipsNonCompetitiveBlocks() throws IOException {
+    try (Directory dir = newDirectory();
+        DirectoryReader reader = indexSingleTermBlocks(dir)) {
+      IndexSearcher searcher = newSearcher(reader);
+      searcher.setSimilarity(new BM25Similarity());
+      LeafReaderContext context = searcher.getIndexReader().leaves().get(0);
+      int docFreq = context.reader().docFreq(new Term("f", "a"));
+      // A boost below 1 wraps the term scorer in FreqBoostTermScorer
+      for (float boost : new float[] {1f, 0.5f}) {
+        Query query =
+            new SynonymQuery.Builder("f")
+                .addTerm(new Term("f", "a"), boost)
+                .addTerm(new Term("f", "b"))
+                .build();
+        Weight weight = searcher.createWeight(searcher.rewrite(query), ScoreMode.TOP_SCORES, 1f);
+        ScorerSupplier supplier = weight.scorerSupplier(context);
+        supplier.setTopLevelScoringClause();
+        Scorer scorer = supplier.get(Long.MAX_VALUE);
+        DocIdSetIterator iterator = scorer.iterator();
+        assertEquals(0, iterator.nextDoc());
+        // Doc 0 has the top score, so the blocks where every doc has "a" once can't compete
+        scorer.setMinCompetitiveScore(Math.nextUp(scorer.score()));
+        int numVisited = 1;
+        while (iterator.nextDoc() != DocIdSetIterator.NO_MORE_DOCS) {
+          numVisited++;
+        }
+        assertTrue("visited " + numVisited + " of " + docFreq + " docs", numVisited < docFreq);
+
+        CheckHits.checkTopScores(random(), query, searcher);
+      }
+    }
+  }
+
+  // The 2048 docs that contain "a" make 8 full postings blocks with the default codec. The first
+  // 10 docs contain "a" 10 times and all others once, so only the first block has top hits.
+  private static DirectoryReader indexSingleTermBlocks(Directory dir) throws IOException {
+    // Without norms, scores only depend on the frequency of "a"
+    FieldType ft = new FieldType(TextField.TYPE_NOT_STORED);
+    ft.setOmitNorms(true);
+    // The default codec writes impacts for every block, unlike some random postings formats.
+    // LogMergePolicy keeps docs in insertion order when merging down to one segment.
+    IndexWriterConfig iwc =
+        newIndexWriterConfig()
+            .setCodec(TestUtil.getDefaultCodec())
+            .setMergePolicy(newLogMergePolicy());
+    try (IndexWriter w = new IndexWriter(dir, iwc)) {
+      for (int i = 0; i < 2048; ++i) {
+        Document doc = new Document();
+        doc.add(new Field("f", i < 10 ? "a ".repeat(10) : "a", ft));
+        w.addDocument(doc);
+      }
+      w.forceMerge(1);
+    }
+    return DirectoryReader.open(dir);
   }
 }
