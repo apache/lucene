@@ -769,6 +769,9 @@ Bug Fixes
 
 * GITHUB#17204: Fix ByteBuffersDataOutput.writeLongString splitting a surrogate pair. (neoremind)
 
+* GITHUB#17216: Fix Polygon.fromGeoJSON decoding of unicode escapes in JSON strings, and throw
+  ParseException when an escape is malformed. (Mahendra M R)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes

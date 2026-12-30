@@ -172,6 +172,31 @@ public class TestPolygon extends LuceneTestCase {
         polygons[0]);
   }
 
+  public void testGeoJSONUnicodeEscapes() throws Exception {
+    // each escape is one UTF-16 code unit, in keys and in values, with upper or lower case digits
+    String json =
+        """
+        {
+          "t\\u0079pe": "\\u0050olygon",
+          "c\\u006Fordin\\u0061tes": [[[0, 0], [1, 0], [0, 1], [0, 0]]],
+          "name": "\\u00e9\\uD83D\\uDE00"
+        }
+        """;
+
+    Polygon[] polygons = Polygon.fromGeoJSON(json);
+    assertEquals(1, polygons.length);
+    assertEquals(new Polygon(new double[] {0, 0, 1, 0}, new double[] {0, 1, 0, 0}), polygons[0]);
+  }
+
+  public void testIllegalGeoJSONUnicodeEscape() throws Exception {
+    // the last two are accepted by Integer.parseInt, but a sign is not a hex digit
+    for (String digits : new String[] {"00zz", "+079", "-079"}) {
+      String json = "{\"t\\u" + digits + "pe\": \"Polygon\"}";
+      Exception e = expectThrows(ParseException.class, () -> Polygon.fromGeoJSON(json));
+      assertTrue(e.getMessage(), e.getMessage().contains("invalid unicode escape \\u" + digits));
+    }
+  }
+
   // make sure Polygon inside a type: Feature also works
   public void testGeoJSONPolygonFeature() throws Exception {
     StringBuilder b = new StringBuilder();
