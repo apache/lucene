@@ -1037,57 +1037,64 @@ public final class FST<T> implements Accountable {
     // System.out.println("fta label=" + (char) labelToMatch);
 
     byte flags = arc.nodeFlags = in.readByte();
-    if (flags == ARCS_FOR_DIRECT_ADDRESSING) {
-      arc.numArcs = in.readVInt(); // This is in fact the label range.
-      arc.bytesPerArc = in.readVInt();
-      readPresenceBytes(arc, in);
-      arc.firstLabel = readLabel(in);
-      arc.posArcsStart = in.getPosition();
+    switch (flags) {
+      case ARCS_FOR_DIRECT_ADDRESSING -> {
+        arc.numArcs = in.readVInt(); // This is in fact the label range.
+        arc.bytesPerArc = in.readVInt();
+        readPresenceBytes(arc, in);
+        arc.firstLabel = readLabel(in);
+        arc.posArcsStart = in.getPosition();
 
-      int arcIndex = labelToMatch - arc.firstLabel();
-      if (arcIndex < 0 || arcIndex >= arc.numArcs()) {
-        return null; // Before or after label range.
-      } else if (!BitTable.isBitSet(arcIndex, arc, in)) {
-        return null; // Arc missing in the range.
-      }
-      return readArcByDirectAddressing(arc, in, arcIndex);
-    } else if (flags == ARCS_FOR_BINARY_SEARCH) {
-      arc.numArcs = in.readVInt();
-      arc.bytesPerArc = in.readVInt();
-      arc.posArcsStart = in.getPosition();
-
-      // Array is sparse; do binary search:
-      int low = 0;
-      int high = arc.numArcs() - 1;
-      while (low <= high) {
-        // System.out.println("    cycle");
-        int mid = (low + high) >>> 1;
-        // +1 to skip over flags
-        in.setPosition(arc.posArcsStart() - (arc.bytesPerArc() * mid + 1));
-        int midLabel = readLabel(in);
-        final int cmp = midLabel - labelToMatch;
-        if (cmp < 0) {
-          low = mid + 1;
-        } else if (cmp > 0) {
-          high = mid - 1;
-        } else {
-          arc.arcIdx = mid - 1;
-          // System.out.println("    found!");
-          return readNextRealArc(arc, in);
+        int arcIndex = labelToMatch - arc.firstLabel();
+        if (arcIndex < 0 || arcIndex >= arc.numArcs()) {
+          return null; // Before or after label range.
+        } else if (!BitTable.isBitSet(arcIndex, arc, in)) {
+          return null; // Arc missing in the range.
         }
+        return readArcByDirectAddressing(arc, in, arcIndex);
       }
-      return null;
-    } else if (flags == ARCS_FOR_CONTINUOUS) {
-      arc.numArcs = in.readVInt();
-      arc.bytesPerArc = in.readVInt();
-      arc.firstLabel = readLabel(in);
-      arc.posArcsStart = in.getPosition();
-      int arcIndex = labelToMatch - arc.firstLabel();
-      if (arcIndex < 0 || arcIndex >= arc.numArcs()) {
-        return null; // Before or after label range.
+      case ARCS_FOR_BINARY_SEARCH -> {
+        arc.numArcs = in.readVInt();
+        arc.bytesPerArc = in.readVInt();
+        arc.posArcsStart = in.getPosition();
+
+        // Array is sparse; do binary search:
+        int low = 0;
+        int high = arc.numArcs() - 1;
+        while (low <= high) {
+          // System.out.println("    cycle");
+          int mid = (low + high) >>> 1;
+          // +1 to skip over flags
+          in.setPosition(arc.posArcsStart() - (arc.bytesPerArc() * mid + 1));
+          int midLabel = readLabel(in);
+          final int cmp = midLabel - labelToMatch;
+          if (cmp < 0) {
+            low = mid + 1;
+          } else if (cmp > 0) {
+            high = mid - 1;
+          } else {
+            arc.arcIdx = mid - 1;
+            // System.out.println("    found!");
+            return readNextRealArc(arc, in);
+          }
+        }
+        return null;
       }
-      arc.arcIdx = arcIndex - 1;
-      return readNextRealArc(arc, in);
+      case ARCS_FOR_CONTINUOUS -> {
+        arc.numArcs = in.readVInt();
+        arc.bytesPerArc = in.readVInt();
+        arc.firstLabel = readLabel(in);
+        arc.posArcsStart = in.getPosition();
+        int arcIndex = labelToMatch - arc.firstLabel();
+        if (arcIndex < 0 || arcIndex >= arc.numArcs()) {
+          return null; // Before or after label range.
+        }
+        arc.arcIdx = arcIndex - 1;
+        return readNextRealArc(arc, in);
+      }
+      default -> {
+        // Fall through to the linear scan below.
+      }
     }
 
     // Linear scan

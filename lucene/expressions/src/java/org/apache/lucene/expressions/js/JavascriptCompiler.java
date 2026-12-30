@@ -814,24 +814,29 @@ public final class JavascriptCompiler {
     boolean inDoubleQuotes = false;
     for (int i = 0; i < text.length(); ++i) {
       char c = text.charAt(i);
-      if (c == '\\') {
-        c = text.charAt(++i);
-        if (c == '\\') {
-          out.append('\\'); // re-escape the backslash
+      switch (c) {
+        case '\\' -> {
+          c = text.charAt(++i);
+          if (c == '\\') {
+            out.append('\\'); // re-escape the backslash
+          }
+          // no escape for double quote
         }
-        // no escape for double quote
-      } else if (c == '\'') {
-        if (inDoubleQuotes) {
-          // escape in output
-          out.append('\\');
-        } else {
-          int j = findSingleQuoteStringEnd(text, i);
-          out.append(text, i, j); // copy up to end quote (leave end for append below)
-          i = j;
+        case '\'' -> {
+          if (inDoubleQuotes) {
+            // escape in output
+            out.append('\\');
+          } else {
+            int j = findSingleQuoteStringEnd(text, i);
+            out.append(text, i, j); // copy up to end quote (leave end for append below)
+            i = j;
+          }
         }
-      } else if (c == '"') {
-        c = '\''; // change beginning/ending doubles to singles
-        inDoubleQuotes = !inDoubleQuotes;
+        case '"' -> {
+          c = '\''; // change beginning/ending doubles to singles
+          inDoubleQuotes = !inDoubleQuotes;
+        }
+        default -> {}
       }
       out.append(c);
     }

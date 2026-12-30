@@ -153,49 +153,52 @@ class SimpleTextDocValuesReader extends DocValuesProducer {
         field.maxValueCount = -1;
       }
 
-      if (dvType == DocValuesType.NUMERIC) {
-        assert startsWith(ORIGIN)
-            : "got " + scratch.get().utf8ToString() + " field=" + fieldName + " ext=" + ext;
-        field.origin = Long.parseLong(stripPrefix(ORIGIN));
-        readLine();
-        assert startsWith(PATTERN);
-        field.pattern = stripPrefix(PATTERN);
-        field.dataStartFilePointer = data.getFilePointer();
-        data.seek(data.getFilePointer() + (1 + field.pattern.length() + 2) * (long) maxDoc);
-        field.skipIntervals = readSkipData();
-      } else if (dvType == DocValuesType.BINARY || dvType == DocValuesType.SORTED_NUMERIC) {
-        assert startsWith(MAXLENGTH);
-        field.maxLength = Integer.parseInt(stripPrefix(MAXLENGTH));
-        readLine();
-        assert startsWith(PATTERN);
-        field.pattern = stripPrefix(PATTERN);
-        field.dataStartFilePointer = data.getFilePointer();
-        data.seek(
-            data.getFilePointer()
-                + (9 + field.pattern.length() + field.maxLength + 2) * (long) maxDoc);
-        if (dvType == DocValuesType.SORTED_NUMERIC) {
+      switch (dvType) {
+        case NUMERIC -> {
+          assert startsWith(ORIGIN)
+              : "got " + scratch.get().utf8ToString() + " field=" + fieldName + " ext=" + ext;
+          field.origin = Long.parseLong(stripPrefix(ORIGIN));
+          readLine();
+          assert startsWith(PATTERN);
+          field.pattern = stripPrefix(PATTERN);
+          field.dataStartFilePointer = data.getFilePointer();
+          data.seek(data.getFilePointer() + (1 + field.pattern.length() + 2) * (long) maxDoc);
           field.skipIntervals = readSkipData();
         }
-      } else if (dvType == DocValuesType.SORTED || dvType == DocValuesType.SORTED_SET) {
-        assert startsWith(NUMVALUES);
-        field.numValues = Long.parseLong(stripPrefix(NUMVALUES));
-        readLine();
-        assert startsWith(MAXLENGTH);
-        field.maxLength = Integer.parseInt(stripPrefix(MAXLENGTH));
-        readLine();
-        assert startsWith(PATTERN);
-        field.pattern = stripPrefix(PATTERN);
-        readLine();
-        assert startsWith(ORDPATTERN);
-        field.ordPattern = stripPrefix(ORDPATTERN);
-        field.dataStartFilePointer = data.getFilePointer();
-        data.seek(
-            data.getFilePointer()
-                + (9 + field.pattern.length() + field.maxLength) * field.numValues
-                + (1 + field.ordPattern.length()) * (long) maxDoc);
-        field.skipIntervals = readSkipData();
-      } else {
-        throw new AssertionError();
+        case BINARY, SORTED_NUMERIC -> {
+          assert startsWith(MAXLENGTH);
+          field.maxLength = Integer.parseInt(stripPrefix(MAXLENGTH));
+          readLine();
+          assert startsWith(PATTERN);
+          field.pattern = stripPrefix(PATTERN);
+          field.dataStartFilePointer = data.getFilePointer();
+          data.seek(
+              data.getFilePointer()
+                  + (9 + field.pattern.length() + field.maxLength + 2) * (long) maxDoc);
+          if (dvType == DocValuesType.SORTED_NUMERIC) {
+            field.skipIntervals = readSkipData();
+          }
+        }
+        case SORTED, SORTED_SET -> {
+          assert startsWith(NUMVALUES);
+          field.numValues = Long.parseLong(stripPrefix(NUMVALUES));
+          readLine();
+          assert startsWith(MAXLENGTH);
+          field.maxLength = Integer.parseInt(stripPrefix(MAXLENGTH));
+          readLine();
+          assert startsWith(PATTERN);
+          field.pattern = stripPrefix(PATTERN);
+          readLine();
+          assert startsWith(ORDPATTERN);
+          field.ordPattern = stripPrefix(ORDPATTERN);
+          field.dataStartFilePointer = data.getFilePointer();
+          data.seek(
+              data.getFilePointer()
+                  + (9 + field.pattern.length() + field.maxLength) * field.numValues
+                  + (1 + field.ordPattern.length()) * (long) maxDoc);
+          field.skipIntervals = readSkipData();
+        }
+        case NONE -> throw new AssertionError();
       }
     }
 

@@ -240,14 +240,12 @@ public final class SlowCodecReaderWrapper {
       }
 
       static SegmentReader unwrapSegmentReader(LeafReader reader) {
-        if (reader instanceof SegmentReader sr) {
-          return sr;
-        } else if (reader instanceof final FilterLeafReader fReader) {
-          return unwrapSegmentReader(FilterLeafReader.unwrap(fReader));
-        } else if (reader instanceof final FilterCodecReader fReader) {
-          return unwrapSegmentReader(FilterCodecReader.unwrap(fReader));
-        }
-        return null;
+        return switch (reader) {
+          case SegmentReader sr -> sr;
+          case FilterLeafReader fReader -> unwrapSegmentReader(FilterLeafReader.unwrap(fReader));
+          case FilterCodecReader fReader -> unwrapSegmentReader(FilterCodecReader.unwrap(fReader));
+          case null, default -> null;
+        };
       }
 
       @Override
