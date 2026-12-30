@@ -207,6 +207,14 @@ public class TestRegExpParsing extends LuceneTestCase {
 
     Automaton actual = re.toAutomaton();
     AutomatonTestUtil.assertMinimalDFA(actual);
+
+    Automaton expected =
+        Operations.union(
+            List.of(
+                Automata.makeCharRange(0, 'a' - 1),
+                Automata.makeChar('b'),
+                Automata.makeCharRange('e', Integer.MAX_VALUE)));
+    assertSameLanguage(expected, actual);
   }
 
   public void testCharRange() {
@@ -241,6 +249,43 @@ public class TestRegExpParsing extends LuceneTestCase {
         Operations.union(
             List.of(
                 Automata.makeCharRange(0, 'a'), Automata.makeCharRange('e', Integer.MAX_VALUE)));
+    assertSameLanguage(expected, actual);
+  }
+
+  public void testCaseInsensitiveNegatedChar() {
+    RegExp re = new RegExp("[^c]", RegExp.NONE, RegExp.CASE_INSENSITIVE);
+
+    Automaton actual = re.toAutomaton();
+    AutomatonTestUtil.assertMinimalDFA(actual);
+
+    Automaton expected =
+        Operations.union(
+            List.of(
+                Automata.makeCharRange(0, 'B'),
+                Automata.makeCharRange('D', 'b'),
+                Automata.makeCharRange('d', Integer.MAX_VALUE)));
+    assertSameLanguage(expected, actual);
+  }
+
+  // the class contains the first and the last code point
+  public void testNegatedCharClassNonDigit() {
+    RegExp re = new RegExp("[^\\D]");
+
+    Automaton actual = re.toAutomaton();
+    AutomatonTestUtil.assertMinimalDFA(actual);
+
+    Automaton expected = Automata.makeCharRange('0', '9');
+    assertSameLanguage(expected, actual);
+  }
+
+  // the class contains every code point
+  public void testNegatedCharClassMatchesNothing() {
+    RegExp re = new RegExp("[^\\s\\S]");
+
+    Automaton actual = re.toAutomaton();
+    AutomatonTestUtil.assertMinimalDFA(actual);
+
+    Automaton expected = Automata.makeEmpty();
     assertSameLanguage(expected, actual);
   }
 

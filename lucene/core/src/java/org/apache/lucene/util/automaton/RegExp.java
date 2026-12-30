@@ -679,7 +679,7 @@ public class RegExp {
         // we don't support arbitrary complement, just "negated character class"
         // this is just a list of characters (e.g. "a") or ranges (e.g. "b-d")
         a = exp1.toAutomaton(automata, automaton_provider);
-        a = Operations.complement(a, Integer.MAX_VALUE);
+        a = complementCharClass(a);
         break;
       case REGEXP_CHAR:
         if (check(CASE_INSENSITIVE)) {
@@ -732,6 +732,34 @@ public class RegExp {
         break;
     }
     return a;
+  }
+
+  /**
+   * Returns an automaton accepting every code point not accepted by the given character class.
+   *
+   * @param charClass a flat automaton accepting only single code points, e.g. from {@link
+   *     Automata#makeCharClass}
+   */
+  private static Automaton complementCharClass(Automaton charClass) {
+    IntArrayList starts = new IntArrayList();
+    IntArrayList ends = new IntArrayList();
+    // the transitions are sorted and do not overlap, so the complement is the gaps between them
+    int gapStart = Character.MIN_CODE_POINT;
+    Transition t = new Transition();
+    int count = charClass.initTransition(0, t);
+    for (int i = 0; i < count; i++) {
+      charClass.getNextTransition(t);
+      if (t.min > gapStart) {
+        starts.add(gapStart);
+        ends.add(t.min - 1);
+      }
+      gapStart = t.max + 1;
+    }
+    if (gapStart <= Character.MAX_CODE_POINT) {
+      starts.add(gapStart);
+      ends.add(Character.MAX_CODE_POINT);
+    }
+    return Automata.makeCharClass(starts.toArray(), ends.toArray());
   }
 
   /**

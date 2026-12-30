@@ -51,8 +51,8 @@ public class TestDeterminism extends LuceneTestCase {
 
     // complement(complement(a)) = a
     Automaton equivalent =
-        Operations.complement(
-            Operations.complement(a, DEFAULT_DETERMINIZE_WORK_LIMIT),
+        AutomatonTestUtil.complement(
+            AutomatonTestUtil.complement(a, DEFAULT_DETERMINIZE_WORK_LIMIT),
             DEFAULT_DETERMINIZE_WORK_LIMIT);
     assertTrue(AutomatonTestUtil.sameLanguage(a, equivalent));
 

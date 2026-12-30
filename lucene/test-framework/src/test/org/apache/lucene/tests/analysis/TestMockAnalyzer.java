@@ -158,7 +158,7 @@ public class TestMockAnalyzer extends BaseTokenStreamTestCase {
   public void testKeep() throws Exception {
     CharacterRunAutomaton keepWords =
         new CharacterRunAutomaton(
-            Operations.complement(
+            AutomatonTestUtil.complement(
                 Operations.union(
                     Arrays.asList(Automata.makeString("foo"), Automata.makeString("bar"))),
                 DEFAULT_DETERMINIZE_WORK_LIMIT));

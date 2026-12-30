@@ -329,7 +329,7 @@ public class TestAutomaton extends LuceneTestCase {
 
   public void testComplement() throws Exception {
     Automaton a = Automata.makeString("zee");
-    Automaton a2 = Operations.complement(a, DEFAULT_DETERMINIZE_WORK_LIMIT);
+    Automaton a2 = AutomatonTestUtil.complement(a, DEFAULT_DETERMINIZE_WORK_LIMIT);
     AutomatonTestUtil.assertMinimalDFA(a2);
 
     assertTrue(Operations.run(a2, ""));

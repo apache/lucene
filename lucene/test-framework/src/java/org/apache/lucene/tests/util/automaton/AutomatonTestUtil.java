@@ -56,8 +56,8 @@ public class AutomatonTestUtil extends Assert {
    * Returns an automaton that accepts the difference of the languages of the given automata.
    *
    * <p>This is a test utility method that wraps {@link Operations#intersection} and {@link
-   * Operations#complement}. It is provided here for testing purposes as the minus operation can be
-   * slow and is not recommended for production use.
+   * #complement}. It is provided here for testing purposes as the minus operation can be slow and
+   * is not recommended for production use.
    *
    * @param a1 the first automaton
    * @param a2 the second automaton
@@ -71,7 +71,65 @@ public class AutomatonTestUtil extends Assert {
     if (Operations.isEmpty(a2)) {
       return a1;
     }
-    return Operations.intersection(a1, Operations.complement(a2, determinizeWorkLimit));
+    return Operations.intersection(a1, complement(a2, determinizeWorkLimit));
+  }
+
+  /**
+   * Returns a (deterministic) automaton that accepts the complement of the language of the given
+   * automaton.
+   *
+   * <p>Complexity: linear in number of states if already deterministic and exponential otherwise.
+   *
+   * @param a the automaton
+   * @param determinizeWorkLimit maximum effort to spend determinizing the automaton
+   * @return automaton accepting the complement
+   */
+  public static Automaton complement(Automaton a, int determinizeWorkLimit) {
+    a = totalize(Operations.determinize(a, determinizeWorkLimit));
+    int numStates = a.getNumStates();
+    for (int p = 0; p < numStates; p++) {
+      a.setAccept(p, !a.isAccept(p));
+    }
+    return Operations.removeDeadStates(a);
+  }
+
+  /**
+   * Returns a new automaton accepting the same language with added transitions to a dead state so
+   * that from every state and every label there is a transition.
+   */
+  private static Automaton totalize(Automaton a) {
+    Automaton result = new Automaton();
+    int numStates = a.getNumStates();
+    for (int i = 0; i < numStates; i++) {
+      result.createState();
+      result.setAccept(i, a.isAccept(i));
+    }
+
+    int deadState = result.createState();
+    result.addTransition(deadState, deadState, Character.MIN_CODE_POINT, Character.MAX_CODE_POINT);
+
+    Transition t = new Transition();
+    for (int i = 0; i < numStates; i++) {
+      int maxi = Character.MIN_CODE_POINT;
+      int count = a.initTransition(i, t);
+      for (int j = 0; j < count; j++) {
+        a.getNextTransition(t);
+        result.addTransition(i, t.dest, t.min, t.max);
+        if (t.min > maxi) {
+          result.addTransition(i, deadState, maxi, t.min - 1);
+        }
+        if (t.max + 1 > maxi) {
+          maxi = t.max + 1;
+        }
+      }
+
+      if (maxi <= Character.MAX_CODE_POINT) {
+        result.addTransition(i, deadState, maxi, Character.MAX_CODE_POINT);
+      }
+    }
+
+    result.finishState();
+    return result;
   }
 
   /** Returns random string, including full unicode range. */
@@ -286,7 +344,7 @@ public class AutomatonTestUtil extends Assert {
         Automaton a1 =
             new RegExp(AutomatonTestUtil.randomRegexp(random), RegExp.NONE).toAutomaton();
         if (random.nextBoolean()) {
-          a1 = Operations.complement(a1, DEFAULT_MAX_DETERMINIZED_STATES);
+          a1 = complement(a1, DEFAULT_MAX_DETERMINIZED_STATES);
         }
         return a1;
       } catch (TooComplexToDeterminizeException _) {
