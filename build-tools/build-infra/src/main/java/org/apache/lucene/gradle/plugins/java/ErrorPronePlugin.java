@@ -471,7 +471,7 @@ public class ErrorPronePlugin extends LuceneGradlePlugin {
     "IdentityBinaryExpression:OFF",
     "IdentityHashMapBoxing:ERROR",
     "IdentityHashMapUsage:OFF", // noisy
-    "IfChainToSwitch:OFF", // TODO: there are problems (new hits with errorprone 2.54.0)
+    "IfChainToSwitch:WARN",
     "IgnoredPureGetter:OFF", // we don't use these annotations
     "Immutable:OFF", // we don't use this annotation
     "ImmutableAnnotationChecker:OFF", // we don't use this annotation
