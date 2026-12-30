@@ -1602,8 +1602,10 @@ public class TestLRUQueryCache extends LuceneTestCase {
     }
     DirectoryReader reader = DirectoryReader.open(w);
     assertEquals(8, reader.leaves().size());
-    // the per-query cap fits 3 of the 8 segments
-    long maxRamBytesUsed = 5 * 3 * LRUQueryCache.worstCaseEntryBytes(1000);
+    TermQuery redTerm = new TermQuery(new Term("color", "red"));
+    // the per-query cap fits the query plus 3 of the 8 segments
+    long maxRamBytesUsed =
+        5 * (3 * LRUQueryCache.worstCaseEntryBytes(1000) + RamUsageEstimator.sizeOf(redTerm, 32));
     AtomicInteger builds = new AtomicInteger();
     LRUQueryCache queryCache =
         new LRUQueryCache(onePartition(1000, maxRamBytesUsed)) {
@@ -1617,7 +1619,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
-    Query red = new ConstantScoreQuery(new TermQuery(new Term("color", "red")));
+    Query red = new ConstantScoreQuery(redTerm);
     searcher.search(red, 1);
     assertEquals(3, queryCache.getCacheSize());
     assertEquals(3, builds.get());
@@ -1644,6 +1646,57 @@ public class TestLRUQueryCache extends LuceneTestCase {
     IOUtils.close(w, reader, dir, queryCache);
   }
 
+  /** An Accountable query that reports a fixed number of bytes. */
+  private static class SizedAccountableQuery extends DummyQuery implements Accountable {
+    private final long bytes;
+
+    SizedAccountableQuery(long bytes) {
+      this.bytes = bytes;
+    }
+
+    @Override
+    public long ramBytesUsed() {
+      return bytes;
+    }
+  }
+
+  public void testQueryBiggerThanItsCapIsNotCached() throws IOException {
+    Directory dir = newDirectory();
+    IndexWriter w = new IndexWriter(dir, new IndexWriterConfig());
+    Document doc = new Document();
+    doc.add(new StringField("color", "red", Store.NO));
+    for (int i = 0; i < 1000; i++) {
+      w.addDocument(doc);
+    }
+    DirectoryReader reader = DirectoryReader.open(w);
+    long maxRamBytesUsed = 2 * LRUQueryCache.worstCaseEntryBytes(1000);
+    // no per-query cap beyond the partition itself
+    LRUQueryCache queryCache =
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(maxRamBytesUsed)
+                .maxSize(1000)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(Float.POSITIVE_INFINITY)
+                .numberOfPartitions(1)
+                .maxRamFractionPerQuery(1)
+                .build());
+    IndexSearcher searcher = new IndexSearcher(reader);
+    searcher.setQueryCache(queryCache);
+    searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+
+    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    assertEquals(1, queryCache.getCacheSize());
+
+    // its entry is tiny, but the query alone is bigger than the partition, so it isn't cached and
+    // doesn't flush the partition
+    searcher.search(new ConstantScoreQuery(new SizedAccountableQuery(maxRamBytesUsed)), 1);
+    assertEquals(1, queryCache.getCacheSize());
+    assertEquals(1, queryCache.getCacheCount());
+    assertEquals(0, queryCache.getEvictionCount());
+    queryCache.assertConsistent();
+    IOUtils.close(w, reader, dir, queryCache);
+  }
+
   public void testMaxRamFractionPerQuery() throws IOException {
     Directory dir = newDirectory();
     IndexWriter w =
@@ -1658,26 +1711,32 @@ public class TestLRUQueryCache extends LuceneTestCase {
     }
     DirectoryReader reader = DirectoryReader.open(w);
     assertEquals(8, reader.leaves().size());
-    // room for 15 entries: half fits 7 of the 8 segments, all of it fits all 8
-    long maxRamBytesUsed = 15 * LRUQueryCache.worstCaseEntryBytes(1000);
-    Query red = new ConstantScoreQuery(new TermQuery(new Term("color", "red")));
-    for (double fraction : new double[] {0.5, 1}) {
-      LRUQueryCache queryCache =
-          new LRUQueryCache(
-              LRUQueryCache.Config.builder(maxRamBytesUsed)
-                  .maxSize(1000)
-                  .leavesToCache(_ -> true)
-                  .skipCacheFactor(Float.POSITIVE_INFINITY)
-                  .numberOfPartitions(1)
-                  .maxRamFractionPerQuery(fraction)
-                  .build());
-      IndexSearcher searcher = new IndexSearcher(reader);
-      searcher.setQueryCache(queryCache);
-      searcher.setQueryCachingPolicy(ALWAYS_CACHE);
-      searcher.search(red, 1);
-      assertEquals(fraction == 1 ? 8 : 7, queryCache.getCacheSize());
-      queryCache.assertConsistent();
-      queryCache.close();
+    TermQuery redTerm = new TermQuery(new Term("color", "red"));
+    Query red = new ConstantScoreQuery(redTerm);
+    // each partition has room for 15 entries and the query twice: half fits 7 of the 8 segments,
+    // all of it fits all 8. With 4 partitions half the whole cache would fit all 8, so this also
+    // checks the cap comes from the partition.
+    long partitionRamBytesUsed =
+        15 * LRUQueryCache.worstCaseEntryBytes(1000) + 2 * RamUsageEstimator.sizeOf(redTerm, 32);
+    for (int numberOfPartitions : new int[] {1, 4}) {
+      for (double fraction : new double[] {0.5, 1}) {
+        LRUQueryCache queryCache =
+            new LRUQueryCache(
+                LRUQueryCache.Config.builder(numberOfPartitions * partitionRamBytesUsed)
+                    .maxSize(1000)
+                    .leavesToCache(_ -> true)
+                    .skipCacheFactor(Float.POSITIVE_INFINITY)
+                    .numberOfPartitions(numberOfPartitions)
+                    .maxRamFractionPerQuery(fraction)
+                    .build());
+        IndexSearcher searcher = new IndexSearcher(reader);
+        searcher.setQueryCache(queryCache);
+        searcher.setQueryCachingPolicy(ALWAYS_CACHE);
+        searcher.search(red, 1);
+        assertEquals(fraction == 1 ? 8 : 7, queryCache.getCacheSize());
+        queryCache.assertConsistent();
+        queryCache.close();
+      }
     }
     IOUtils.close(w, reader, dir);
   }
@@ -1764,14 +1823,16 @@ public class TestLRUQueryCache extends LuceneTestCase {
       w.addDocument(doc);
     }
     DirectoryReader reader = DirectoryReader.open(w);
-    // one byte short of a dense entry on this segment, plenty for a 10-doc sparse one
-    long cap = LRUQueryCache.worstCaseEntryBytes(2_000) - 1;
+    TermQuery red = new TermQuery(new Term("color", "red"));
+    // the query plus one byte short of a dense entry on this segment, plenty for a 10-doc sparse
+    // one
+    long cap = RamUsageEstimator.sizeOf(red, 32) + LRUQueryCache.worstCaseEntryBytes(2_000) - 1;
     LRUQueryCache queryCache = new LRUQueryCache(onePartition(1000, 5 * cap));
     IndexSearcher searcher = new IndexSearcher(reader);
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
-    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    searcher.search(new ConstantScoreQuery(red), 1);
     assertEquals(1, queryCache.getCacheSize());
     // a query with no matches gets an EMPTY entry, which fits too
     searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "green"))), 1);
