@@ -765,6 +765,10 @@ Bug Fixes
 
 * GITHUB#17204: Fix ByteBuffersDataOutput.writeLongString splitting a surrogate pair. (neoremind)
 
+* GITHUB#17226: Fix merges that reuse an HNSW graph leaving the entry node cut off from the rest
+  of the graph when deletions removed all of its neighbors, which could make searches on the
+  merged segment return fewer than k hits. (Jianliang Qi)
+
 ======================= Lucene 10.6.1 =======================
 
 Bug Fixes
