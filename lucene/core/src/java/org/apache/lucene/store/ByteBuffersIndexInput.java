@@ -25,12 +25,19 @@ import java.util.Set;
  * An {@link IndexInput} implementing {@link RandomAccessInput} and backed by a {@link
  * ByteBuffersDataInput}.
  */
-public final class ByteBuffersIndexInput extends IndexInput implements RandomAccessInput {
+public final class ByteBuffersIndexInput extends IndexInput
+    implements RandomAccessInput, PrefetchableIndexInput {
   private ByteBuffersDataInput in;
 
   public ByteBuffersIndexInput(ByteBuffersDataInput in, String resourceDescription) {
     super(resourceDescription);
     this.in = in;
+  }
+
+  @Override
+  public boolean prefetchWithStatus(long offset, long length) {
+    // IndexInput.prefetch is a no-op for this input.
+    return false;
   }
 
   @Override

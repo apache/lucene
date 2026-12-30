@@ -29,6 +29,7 @@ import org.apache.lucene.store.FilterDirectory;
 import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
+import org.apache.lucene.store.PrefetchableIndexInput;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 
 // See: https://issues.apache.org/jira/browse/SOLR-12028 Tests cannot remove files on Windows
@@ -51,6 +52,26 @@ public class TestMockDirectoryWrapper extends BaseDirectoryTestCase {
   @Nightly
   public void testThreadSafetyInListAll() throws Exception {
     super.testThreadSafetyInListAll();
+  }
+
+  public void testPrefetchWithStatus() throws IOException {
+    try (MockDirectoryWrapper dir =
+        new MockDirectoryWrapper(random(), new ByteBuffersDirectory())) {
+      try (IndexOutput out = dir.createOutput("data", IOContext.DEFAULT)) {
+        out.writeInt(42);
+      }
+      for (boolean hideStatus : new boolean[] {false, true}) {
+        dir.hidePrefetchStatus = hideStatus;
+        try (IndexInput input = dir.openInput("data", IOContext.DEFAULT)) {
+          // ByteBuffersDirectory never requests I/O, so only an unknown status defers the seek.
+          assertEquals(hideStatus, PrefetchableIndexInput.prefetchWithStatus(input, 0, 1));
+          assertEquals(hideStatus, PrefetchableIndexInput.prefetchWithStatus(input.clone(), 0, 1));
+          assertEquals(
+              hideStatus,
+              PrefetchableIndexInput.prefetchWithStatus(input.slice("slice", 1, 2), 0, 1));
+        }
+      }
+    }
   }
 
   public void testDiskFull() throws IOException {

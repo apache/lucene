@@ -503,27 +503,7 @@ final class SegmentTermsEnum extends BaseTermsEnum {
           return null;
         }
 
-        if (prefetch) {
-          currentFrame.prefetchBlock();
-        }
-
-        return () -> {
-          currentFrame.loadBlock();
-
-          final SeekStatus result = currentFrame.scanToTerm(target, true);
-          if (result == SeekStatus.FOUND) {
-            // if (DEBUG) {
-            //   System.out.println("  return FOUND term=" + term.utf8ToString() + " " + term);
-            // }
-            return true;
-          } else {
-            // if (DEBUG) {
-            //   System.out.println("  got " + result + "; return NOT_FOUND term=" +
-            // ToStringUtils.bytesRefToString(term));
-            // }
-            return false;
-          }
-        };
+        return prepareBlockSeek(target, prefetch);
       } else {
         // Follow this arc
         arc = nextArc;
@@ -564,28 +544,21 @@ final class SegmentTermsEnum extends BaseTermsEnum {
       return null;
     }
 
-    if (prefetch) {
-      currentFrame.prefetchBlock();
+    return prepareBlockSeek(target, prefetch);
+  }
+
+  private IOBooleanSupplier prepareBlockSeek(BytesRef target, boolean prefetch) throws IOException {
+    if (prefetch && currentFrame.prefetchBlock()) {
+      return () -> seekInBlock(target);
     }
+    // With no prefetch to wait for, report a missing term immediately so that a required
+    // TermQuery can rule out this segment before other clauses are built.
+    return seekInBlock(target) ? () -> true : null;
+  }
 
-    return () -> {
-      currentFrame.loadBlock();
-
-      final SeekStatus result = currentFrame.scanToTerm(target, true);
-      if (result == SeekStatus.FOUND) {
-        // if (DEBUG) {
-        //   System.out.println("  return FOUND term=" + term.utf8ToString() + " " + term);
-        // }
-        return true;
-      } else {
-        // if (DEBUG) {
-        //   System.out.println("  got result " + result + "; return NOT_FOUND term=" +
-        // term.utf8ToString());
-        // }
-
-        return false;
-      }
-    };
+  private boolean seekInBlock(BytesRef target) throws IOException {
+    currentFrame.loadBlock();
+    return currentFrame.scanToTerm(target, true) == SeekStatus.FOUND;
   }
 
   @Override

@@ -27,6 +27,8 @@ import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.FieldInvertState;
 import org.apache.lucene.index.FilterDirectoryReader;
 import org.apache.lucene.index.FilterLeafReader;
+import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.MultiReader;
 import org.apache.lucene.index.NoMergePolicy;
@@ -35,8 +37,15 @@ import org.apache.lucene.index.TermState;
 import org.apache.lucene.index.TermStates;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.index.TermsEnum;
+import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.similarities.Similarity;
+import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
+import org.apache.lucene.store.FilterIndexInput;
+import org.apache.lucene.store.IOContext;
+import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.store.PrefetchableIndexInput;
 import org.apache.lucene.tests.index.RandomIndexWriter;
 import org.apache.lucene.tests.search.DummyTotalHitCountCollector;
 import org.apache.lucene.tests.search.QueryUtils;
@@ -47,6 +56,75 @@ import org.apache.lucene.util.IOBooleanSupplier;
 import org.apache.lucene.util.IOUtils;
 
 public class TestTermQuery extends LuceneTestCase {
+
+  public void testAbsentRequiredTermWithPrefetch() throws IOException {
+    for (boolean pendingIO : new boolean[] {false, true}) {
+      // Simulate a warm or cold terms dictionary independently of the OS page cache.
+      class TestInput extends FilterIndexInput implements PrefetchableIndexInput {
+        TestInput(IndexInput in) {
+          super("test", in);
+        }
+
+        @Override
+        public boolean prefetchWithStatus(long offset, long length) {
+          return pendingIO;
+        }
+
+        @Override
+        public IndexInput clone() {
+          return new TestInput(in.clone());
+        }
+      }
+      try (Directory dir =
+          new FilterDirectory(new ByteBuffersDirectory()) {
+            @Override
+            public IndexInput openInput(String name, IOContext context) throws IOException {
+              return new TestInput(super.openInput(name, context));
+            }
+          }) {
+        // TestInput does not wrap slices, so a compound file would bypass its prefetch status.
+        IndexWriterConfig config =
+            new IndexWriterConfig().setCodec(TestUtil.getDefaultCodec()).setUseCompoundFile(false);
+        try (IndexWriter writer = new IndexWriter(dir, config)) {
+          // Keep the missing terms inside the segment's min/max bounds.
+          for (String id : new String[] {"a", "d"}) {
+            Document doc = new Document();
+            doc.add(new StringField("id", id, Store.NO));
+            doc.add(new StringField("tag", "x", Store.NO));
+            writer.addDocument(doc);
+          }
+        }
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+          IndexSearcher searcher = new IndexSearcher(reader);
+          searcher.setQueryCache(null);
+          Query missing = new TermQuery(new Term("id", "b"));
+          Query missingDisjunction =
+              new BooleanQuery.Builder()
+                  .add(missing, Occur.SHOULD)
+                  .add(new TermQuery(new Term("id", "c")), Occur.SHOULD)
+                  .build();
+          for (Query required : new Query[] {missing, missingDisjunction}) {
+            Query query =
+                new BooleanQuery.Builder()
+                    .add(required, Occur.FILTER)
+                    .add(new TermQuery(new Term("tag", "x")), Occur.FILTER)
+                    .build();
+            Weight weight =
+                searcher.createWeight(searcher.rewrite(query), ScoreMode.COMPLETE_NO_SCORES, 1);
+            ScorerSupplier supplier = weight.scorerSupplier(reader.leaves().get(0));
+            if (pendingIO) {
+              assertNotNull(supplier);
+              assertEquals(0, supplier.cost());
+            } else {
+              assertNull(supplier);
+            }
+          }
+          Query present = new TermQuery(new Term("id", "a"));
+          assertEquals(1, searcher.search(present, 2, Sort.INDEXORDER).scoreDocs.length);
+        }
+      }
+    }
+  }
 
   public void testEquals() throws IOException {
     QueryUtils.checkEqual(
