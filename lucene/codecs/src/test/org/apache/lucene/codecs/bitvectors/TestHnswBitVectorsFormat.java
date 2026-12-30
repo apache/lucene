@@ -58,7 +58,9 @@ public class TestHnswBitVectorsFormat extends BaseIndexFileFormatTestCase {
       doc.add(new KnnFloatVectorField("f", new float[4], VectorSimilarityFunction.DOT_PRODUCT));
       IllegalArgumentException e =
           expectThrows(IllegalArgumentException.class, () -> w.addDocument(doc));
-      e.getMessage().contains("HnswBitVectorsFormat only supports BYTE encoding");
+      assertTrue(
+          e.getMessage(),
+          e.getMessage().contains("HnswBitVectorsFormat only supports BYTE encoding"));
     }
   }
 

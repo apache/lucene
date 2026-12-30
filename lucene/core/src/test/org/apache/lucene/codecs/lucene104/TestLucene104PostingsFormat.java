@@ -154,6 +154,7 @@ public class TestLucene104PostingsFormat extends BasePostingsFormatTestCase {
         for (int i = 0; i < impactBuffer.size; ++i) {
           impacts2.add(new Impact(impactBuffer.freqs[i], impactBuffer.norms[i]));
         }
+        assertEquals(impacts, impacts2);
       }
     }
   }
