@@ -21,6 +21,21 @@ import org.apache.lucene.tests.search.similarities.BaseSimilarityTestCase;
 
 public class TestLMDirichletSimilarity extends BaseSimilarityTestCase {
 
+  public void testDocumentLengthTerm() {
+    var stats = new LMSimilarity.LMStats("field", 1.5);
+    stats.setCollectionProbability(0.001);
+    for (float mu : new float[] {2000f, 37.5f}) {
+      var similarity = new LMDirichletSimilarity(mu);
+      for (double length : new double[] {1, 23, 23.5, 248, 255, 256, 264, 1024}) {
+        double expected =
+            stats.getBoost()
+                * (Math.log(1 + 2 / (mu * stats.getCollectionProbability()))
+                    + Math.log(mu / (length + mu)));
+        assertEquals(expected, similarity.score(stats, 2, length), 0d);
+      }
+    }
+  }
+
   @Override
   protected final Similarity getSimilarity(Random random) {
     // smoothing parameter mu, unbounded
