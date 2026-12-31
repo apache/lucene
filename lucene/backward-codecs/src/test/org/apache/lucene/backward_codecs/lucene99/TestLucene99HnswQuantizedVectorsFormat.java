@@ -17,6 +17,9 @@
 package org.apache.lucene.backward_codecs.lucene99;
 
 import static java.lang.String.format;
+import static org.hamcrest.Matchers.arrayWithSize;
+import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.oneOf;
 
@@ -210,6 +213,48 @@ public class TestLucene99HnswQuantizedVectorsFormat extends BaseKnnVectorsFormat
         for (ScoreDoc scoreDoc : topDocs.scoreDocs) {
           assertTrue(scoreDoc.score >= 0f);
         }
+      }
+    }
+  }
+
+  /**
+   * A segment with a single vector whose components are all equal has equal lower and upper
+   * quantiles, so its quantized bytes hold no information. Search and vector reads on that segment
+   * must use the raw vectors.
+   */
+  public void testSingleVectorWithEqualComponents() throws Exception {
+    VectorSimilarityFunction similarityFunction = randomSimilarity();
+    int dim = 2 * (random().nextInt(32) + 1);
+    float[] vector = new float[dim];
+    Arrays.fill(vector, (float) (1 / Math.sqrt(dim)));
+    float[] query = randomVector(dim);
+    VectorUtil.l2normalize(query);
+
+    try (Directory dir = newDirectory();
+        IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+      Document doc = new Document();
+      doc.add(new KnnFloatVectorField("f", vector, similarityFunction));
+      w.addDocument(doc);
+      w.commit();
+      try (IndexReader reader = DirectoryReader.open(w)) {
+        LeafReader r = getOnlyLeafReader(reader);
+        if (r instanceof CodecReader codecReader
+            && codecReader.getVectorReader().unwrapReaderForField("f")
+                instanceof Lucene99HnswVectorsReader hnswReader) {
+          assertThat(hnswReader.getQuantizationState("f").isDegenerate(), is(true));
+        } else {
+          fail("reader is not a Lucene99HnswVectorsReader");
+        }
+
+        // this should return the raw vector values, as the quantizer is degenerate
+        FloatVectorValues vectorValues = r.getFloatVectorValues("f");
+        assertThat(vectorValues.vectorValue(0), equalTo(vector));
+
+        TopDocs topDocs = newSearcher(reader).search(new KnnFloatVectorQuery("f", query, 1), 1);
+        assertThat(topDocs.scoreDocs, arrayWithSize(1));
+        assertThat(
+            (double) topDocs.scoreDocs[0].score,
+            closeTo(similarityFunction.compare(query, vector), 1e-5));
       }
     }
   }

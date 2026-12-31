@@ -233,6 +233,10 @@ public final class Lucene99ScalarQuantizedVectorsReader extends FlatVectorsReade
       throws IOException {
     final FieldEntry fieldEntry = getFieldEntry(field);
     final FloatVectorValues rawVectorValues = rawValues.get();
+    if (rawVectorValues.size() > 0 && fieldEntry.scalarQuantizer.isDegenerate()) {
+      // quantization is degenerate, have to use the original raw vectors anyway
+      return rawVectorValues;
+    }
 
     OffHeapQuantizedByteVectorValues quantizedByteVectorValues =
         OffHeapQuantizedByteVectorValues.load(
@@ -325,7 +329,7 @@ public final class Lucene99ScalarQuantizedVectorsReader extends FlatVectorsReade
   @Override
   public RandomVectorScorer getRandomVectorScorer(String field, float[] target) throws IOException {
     final FieldEntry fieldEntry = getFieldEntry(field);
-    if (fieldEntry.scalarQuantizer == null) {
+    if (fieldEntry.scalarQuantizer == null || fieldEntry.scalarQuantizer.isDegenerate()) {
       return rawVectorsReader.getRandomVectorScorer(field, target);
     }
     OffHeapQuantizedByteVectorValues vectorValues =
