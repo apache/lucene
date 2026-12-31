@@ -100,16 +100,22 @@ public class LRUQueryCacheBenchmark {
             new ScheduledThreadPoolExecutor(1, new DefaultCleanUpThreadFactory()));
     queryCache =
         new LRUQueryCache(
-            MAX_SIZE * SEGMENTS * 16,
-            MAX_SIZE_IN_BYTES * 16,
-            _ -> true,
-            100000,
-            numberOfPartitions,
-            cacheCleanUpParameters);
+            LRUQueryCache.Config.builder(MAX_SIZE_IN_BYTES * 16)
+                .maxSize(MAX_SIZE * SEGMENTS * 16)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(100000)
+                .numberOfPartitions(numberOfPartitions)
+                .cacheCleanUpParameters(cacheCleanUpParameters)
+                .build());
 
     evictingCache =
         new LRUQueryCache(
-            MAX_SIZE, EVICTING_MAX_RAM_BYTES, _ -> true, 100000, numberOfPartitions, null);
+            LRUQueryCache.Config.builder(EVICTING_MAX_RAM_BYTES)
+                .maxSize(MAX_SIZE)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(100000)
+                .numberOfPartitions(numberOfPartitions)
+                .build());
 
     this.queries = new Query[MAX_SIZE];
     for (int i = 0; i < MAX_SIZE; i++) {

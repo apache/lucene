@@ -36,14 +36,14 @@ The constructor `HnswGraphSearcher(NeighborQueue, BitSet)` is now
 `VisitedSet`. This interface has the `set`, `getAndSet` and `clear` methods of `BitSet`; create one
 with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
 
+## Migration from Lucene 10.x to Lucene 11.0
+
 ### Merges with several merge workers read vectors through copy() (GITHUB#16871)
 
 With `numMergeWorkers > 1`, `Lucene104HnswScalarQuantizedVectorsFormat` now also computes the
 centroid and quantizes the merged vectors on its merge workers. Each worker reads the vectors of
 the merged segments through `KnnVectorValues#copy()`, so a reader that wraps vector values, such as
 a `FilterCodecReader`, must implement `copy()`. Merges with one worker, the default, do not call it.
-
-## Migration from Lucene 10.x to Lucene 11.0
 
 ### IntervalsSource.maxExtent() is abstract (GITHUB#17084)
 
@@ -56,6 +56,35 @@ Custom `IntervalsSource` subclasses must implement it. If the width of your inte
 bounded, or you are not sure, return `Integer.MAX_VALUE`, which is always safe. Only return a
 value equal to `minExtent()` if every interval your source returns has exactly that width in
 every document, including at the start and end of a field.
+
+### IntervalsSource.pullUpDisjunctions() takes the maximum number of gaps (GITHUB#17148)
+
+`IntervalsSource.pullUpDisjunctions()` has been replaced by the abstract method
+`pullUpDisjunctions(int maxGaps)`. The argument is the maximum number of gaps accepted in an
+interval of the source, or `Integer.MAX_VALUE` if there is no limit. `Intervals.maxgaps()` now
+pushes the limit directly into minimizing ordered and unordered sources, rather than
+filtering the minimal ones afterwards, so a minimal interval that has too many gaps can no longer
+hide a wider interval that has too few. Queries that wrap ordered or unordered intervals in
+`maxgaps` can therefore return correct matches that they used to miss.
+
+Custom `IntervalsSource` subclasses must implement the new method in place of the old one:
+
+- A source that has no disjunctions to pull up, such as a term, can ignore the argument and return
+  `Collections.singleton(this)`, as before.
+- A source that wraps another and returns its intervals unchanged, or only filters them, such as
+  `extend` or `maxwidth`, should pass the argument on to the wrapped source and rebuild itself
+  around each of the results.
+- A source that combines several sources, or that looks at the extent of the intervals it wraps,
+  such as `containing`, should pull them up with `Integer.MAX_VALUE`, because the gaps inside a
+  sub-source count as part of its width. If it reports the gaps of a sub-source, it then pulls each
+  result for that source up again with the limit, which applies the limit without expanding
+  anything further.
+
+Two other behaviours have changed. `notContainedBy` now excludes an interval that is contained by
+any alternative of a disjunction in `big`. Before, if the alternatives had different widths, an
+interval was only excluded if every alternative contained it. And if expanding the disjunctions of
+a source would make more sources than `IndexSearcher.getMaxClauseCount()`, they are now left
+grouped, which can miss matches, rather than failing with an `IllegalArgumentException`.
 
 ### Monitor's QueryTree subclasses implement collectTerms(TermCollector) (GITHUB#16997)
 
@@ -663,7 +692,7 @@ public Terms terms(String field) {
 }
 ```
 
-### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056)
+### `LRUQueryCache` changes (GITHUB#15558, GITHUB#17056, GITHUB#17187)
 
 [GITHUB#15558](https://github.com/apache/lucene/pull/15558)
 ([GITHUB#14222](https://github.com/apache/lucene/issues/14222)) splits the
@@ -674,15 +703,35 @@ takes `IndexReader.CacheKey` instead of `Object`:
 cache.clearCoreCacheKey(reader.getCoreCacheHelper().getKey());
 ```
 
-The constructors now reject `maxSize <= 0`
-([GITHUB#17056](https://github.com/apache/lucene/pull/17056)). To turn caching
-off, call `IndexSearcher#setQueryCache(null)` instead. When you pass
+The constructor that takes `leavesToCache` and `skipCacheFactor` has been removed.
+Use `LRUQueryCache.Config` instead
+([GITHUB#17187](https://github.com/apache/lucene/pull/17187)):
+
+```java
+LRUQueryCache cache =
+    new LRUQueryCache(
+        LRUQueryCache.Config.builder(maxRamBytesUsed)
+            .maxSize(maxSize)
+            .leavesToCache(leavesToCache)
+            .skipCacheFactor(skipCacheFactor)
+            .build());
+```
+
+`maxSize` is optional in the builder and is not limited by default, so the cache
+is bounded by `maxRamBytesUsed` alone. It now counts cache entries, one per
+segment-query pair, rather than queries, so a value tuned for 10.x caches fewer
+queries than before.
+
+`maxSize` and `maxRamBytesUsed` must be positive
+([GITHUB#17056](https://github.com/apache/lucene/pull/17056),
+[GITHUB#17187](https://github.com/apache/lucene/pull/17187)). To turn caching
+off, call `IndexSearcher#setQueryCache(null)` instead. When you set
 `numberOfPartitions` yourself, it must be a power of two and no greater than
-`maxSize`.
+`maxSize` if you set it.
 
 `clearCoreCacheKey` and `clearQuery` no longer remove entries right away. They
 queue them, and the entries are removed when `cleanUp()` runs, or on a schedule
-if you pass `CacheCleanUpParameters` with an executor.
+if you set `Config.Builder#cacheCleanUpParameters` with an executor.
 
 The stats callbacks fire as often as in 10.x. `onQueryCache` and
 `onQueryEviction` fire once per distinct query, and `onDocIdSetCache` and
@@ -904,6 +953,12 @@ default `1`). Old `-fast` is the default (`1`); old `-slow` is `-level 3`.
 ### `IndexSearcher.search()` requires a `CollectorManager` (GITHUB#16085)
 
 The search methods that accepted `Collector` have been removed. Collectors must be rewritten to be thread safe and provided by a wrapping `CollectorManager.newCollector()`. The manager will generally need to merge results from multiple Collectors in its `reduce()` method.
+
+### BinaryDocValues#binaryValues has been removed (GITHUB#16286)
+
+`BinaryDocValues#binaryValues`, added in 10.6.0 and deprecated in 10.6.2, has been removed. Read
+values one by one with `advanceExact(doc)` and `binaryValue()` instead, and copy a value with
+`BytesRef.deepCopyOf` if it must outlive the next call.
 
 ## Migration from Lucene 10.5 to Lucene 10.6
 

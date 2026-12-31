@@ -1334,7 +1334,10 @@ public abstract class BaseTokenStreamTestCase extends LuceneTestCase {
             while (ts.incrementToken()) {}
             fail("did not hit exception");
           } catch (RuntimeException re) {
-            assertTrue(MockReaderWrapper.isMyEvilException(re));
+            if (!MockReaderWrapper.isMyEvilException(re)) {
+              // Not the exception we injected: rethrow so that the real failure is reported.
+              throw re;
+            }
           }
           try {
             ts.end();

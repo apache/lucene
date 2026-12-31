@@ -41,6 +41,7 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
+import org.apache.lucene.tests.mockfile.HandleLimitFS;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.RandomLongValues;
 import org.apache.lucene.tests.util.TestUtil;
@@ -48,6 +49,9 @@ import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOUtils;
 
+// Doc-values updates keep one producer (up to three open files) per live generation of each updated
+// field, so open handles scale with segments x updated fields x generations x stale readers.
+@HandleLimitFS.MaxOpenHandles(limit = HandleLimitFS.MaxOpenHandles.MAX_OPEN_FILES * 4)
 public class TestMixedDocValuesUpdates extends LuceneTestCase {
 
   public void testManyReopensAndFields() throws Exception {
@@ -203,6 +207,10 @@ public class TestMixedDocValuesUpdates extends LuceneTestCase {
       }
       writer.addDocument(doc);
     }
+
+    // Cap the segment count: the updates below touch every segment, and each segment keeps
+    // several files open per live doc-values generation of each updated field.
+    writer.forceMerge(4);
 
     final CountDownLatch done = new CountDownLatch(numThreads);
     final AtomicInteger numUpdates = new AtomicInteger(atLeast(100));

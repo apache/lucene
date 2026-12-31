@@ -729,12 +729,11 @@ public class TestDeletionPolicy extends LuceneTestCase {
           searcher = newSearcher(reader);
           hits = searcher.search(query, 1000).scoreDocs;
           assertEquals(expectedCount, hits.length);
-          if (expectedCount == 0) {
-            expectedCount = 16;
-          } else if (expectedCount == 16) {
-            expectedCount = 17;
-          } else if (expectedCount == 17) {
-            expectedCount = 0;
+          switch (expectedCount) {
+            case 0 -> expectedCount = 16;
+            case 16 -> expectedCount = 17;
+            case 17 -> expectedCount = 0;
+            default -> {}
           }
           reader.close();
           if (i == N) {

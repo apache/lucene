@@ -38,7 +38,13 @@ final class SetupAndRestoreQueryCache implements BeforeAfterCallback {
     previousCache = IndexSearcher.getDefaultQueryCache();
     previousPolicy = IndexSearcher.getDefaultQueryCachingPolicy();
 
-    cache = new LRUQueryCache(10000, 1 << 25, _ -> true, Float.POSITIVE_INFINITY);
+    cache =
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(10000)
+                .leavesToCache(_ -> true)
+                .skipCacheFactor(Float.POSITIVE_INFINITY)
+                .build());
     IndexSearcher.setDefaultQueryCache(cache);
     IndexSearcher.setDefaultQueryCachingPolicy(LuceneTestCaseParent.MAYBE_CACHE_POLICY);
   }

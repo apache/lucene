@@ -1,4 +1,4 @@
-// Generated from lithuanian.sbl by Snowball 3.0.0 - https://snowballstem.org/
+// Generated from lithuanian.sbl by Snowball 3.2.1 - https://snowballstem.org/
 
 package org.tartarus.snowball.ext;
 
@@ -7,12 +7,10 @@ import org.tartarus.snowball.Among;
 /**
  * This class implements the stemming algorithm defined by a snowball script.
  *
- * <p>Generated from lithuanian.sbl by Snowball 3.0.0 - https://snowballstem.org/
+ * <p>Generated from lithuanian.sbl by Snowball 3.2.1 - https://snowballstem.org/
  */
 @SuppressWarnings("unused")
 public class LithuanianStemmer extends org.tartarus.snowball.SnowballStemmer {
-
-  private static final long serialVersionUID = 1L;
 
   private static final Among[] a_0 = {
     new Among("a", -1, -1),
@@ -296,88 +294,6 @@ public class LithuanianStemmer extends org.tartarus.snowball.SnowballStemmer {
     0, 0, 0, 4, 4
   };
 
-  private int I_p1;
-
-  private boolean r_step1() {
-    if (cursor < I_p1) {
-      return false;
-    }
-    int v_1 = limit_backward;
-    limit_backward = I_p1;
-    ket = cursor;
-    if (find_among_b(a_0) == 0) {
-      limit_backward = v_1;
-      return false;
-    }
-    bra = cursor;
-    limit_backward = v_1;
-    slice_del();
-    return true;
-  }
-
-  private boolean r_step2() {
-    while (true) {
-      int v_1 = limit - cursor;
-      lab0:
-      {
-        if (cursor < I_p1) {
-          break lab0;
-        }
-        int v_2 = limit_backward;
-        limit_backward = I_p1;
-        ket = cursor;
-        if (find_among_b(a_1) == 0) {
-          limit_backward = v_2;
-          break lab0;
-        }
-        bra = cursor;
-        limit_backward = v_2;
-        slice_del();
-        continue;
-      }
-      cursor = limit - v_1;
-      break;
-    }
-    return true;
-  }
-
-  private boolean r_fix_conflicts() {
-    int among_var;
-    ket = cursor;
-    among_var = find_among_b(a_2);
-    if (among_var == 0) {
-      return false;
-    }
-    bra = cursor;
-    switch (among_var) {
-      case 1:
-        slice_from("ait\u0117");
-        break;
-      case 2:
-        slice_from("uot\u0117");
-        break;
-      case 3:
-        slice_from("\u0117jimas");
-        break;
-      case 4:
-        slice_from("esys");
-        break;
-      case 5:
-        slice_from("asys");
-        break;
-      case 6:
-        slice_from("avimas");
-        break;
-      case 7:
-        slice_from("ojimas");
-        break;
-      case 8:
-        slice_from("okat\u0117");
-        break;
-    }
-    return true;
-  }
-
   private boolean r_fix_chdz() {
     int among_var;
     ket = cursor;
@@ -397,18 +313,10 @@ public class LithuanianStemmer extends org.tartarus.snowball.SnowballStemmer {
     return true;
   }
 
-  private boolean r_fix_gd() {
-    ket = cursor;
-    if (!(eq_s_b("gd"))) {
-      return false;
-    }
-    bra = cursor;
-    slice_from("g");
-    return true;
-  }
-
   @Override
   public boolean stem() {
+    int among_var;
+    int I_p1;
     I_p1 = limit;
     int v_1 = cursor;
     lab0:
@@ -420,7 +328,7 @@ public class LithuanianStemmer extends org.tartarus.snowball.SnowballStemmer {
           cursor = v_2;
           break lab1;
         }
-        if (length <= 6) {
+        if (length < 7) {
           cursor = v_2;
           break lab1;
         }
@@ -439,23 +347,110 @@ public class LithuanianStemmer extends org.tartarus.snowball.SnowballStemmer {
     limit_backward = cursor;
     cursor = limit;
     int v_3 = limit - cursor;
-    r_fix_conflicts();
+    lab2:
+    {
+      ket = cursor;
+      among_var = find_among_b(a_2);
+      if (among_var == 0) {
+        break lab2;
+      }
+      bra = cursor;
+      switch (among_var) {
+        case 1:
+          slice_from("ait\u0117");
+          break;
+        case 2:
+          slice_from("uot\u0117");
+          break;
+        case 3:
+          slice_from("\u0117jimas");
+          break;
+        case 4:
+          slice_from("esys");
+          break;
+        case 5:
+          slice_from("asys");
+          break;
+        case 6:
+          slice_from("avimas");
+          break;
+        case 7:
+          slice_from("ojimas");
+          break;
+        case 8:
+          slice_from("okat\u0117");
+          break;
+      }
+    }
     cursor = limit - v_3;
     int v_4 = limit - cursor;
-    r_step1();
+    lab3:
+    {
+      if (cursor < I_p1) {
+        break lab3;
+      }
+      int v_5 = limit_backward;
+      limit_backward = I_p1;
+      ket = cursor;
+      if (find_among_b(a_0) == 0) {
+        limit_backward = v_5;
+        break lab3;
+      }
+      bra = cursor;
+      limit_backward = v_5;
+      slice_del();
+    }
     cursor = limit - v_4;
-    int v_5 = limit - cursor;
-    r_fix_chdz();
-    cursor = limit - v_5;
     int v_6 = limit - cursor;
-    r_step2();
+    r_fix_chdz();
     cursor = limit - v_6;
     int v_7 = limit - cursor;
-    r_fix_chdz();
+    lab4:
+    {
+      while (true) {
+        int v_8 = limit - cursor;
+        lab5:
+        {
+          if (cursor < I_p1) {
+            break lab5;
+          }
+          int v_9 = limit_backward;
+          limit_backward = I_p1;
+          ket = cursor;
+          if (find_among_b(a_1) == 0) {
+            limit_backward = v_9;
+            break lab5;
+          }
+          bra = cursor;
+          limit_backward = v_9;
+          slice_del();
+          continue;
+        }
+        cursor = limit - v_8;
+        break;
+      }
+    }
     cursor = limit - v_7;
-    int v_8 = limit - cursor;
-    r_fix_gd();
-    cursor = limit - v_8;
+    int v_10 = limit - cursor;
+    r_fix_chdz();
+    cursor = limit - v_10;
+    int v_11 = limit - cursor;
+    lab6:
+    {
+      ket = cursor;
+      if (!(eq_s_b("gd"))) {
+        break lab6;
+      }
+      bra = cursor;
+      slice_from("g");
+    }
+    cursor = limit - v_11;
+    ket = cursor;
+    if (!(eq_s_b("'"))) {
+      return false;
+    }
+    bra = cursor;
+    slice_del();
     cursor = limit_backward;
     return true;
   }

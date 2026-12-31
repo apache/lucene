@@ -60,7 +60,7 @@ class MinimumShouldMatchIntervalsSource extends IntervalsSource {
     if (iterators.size() < minShouldMatch) {
       return null;
     }
-    return new MinimumShouldMatchIntervalIterator(iterators, minShouldMatch, () -> {});
+    return new MinimumShouldMatchIntervalIterator(iterators, minShouldMatch, _ -> true);
   }
 
   @Override
@@ -120,7 +120,7 @@ class MinimumShouldMatchIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     return Collections.singleton(this);
   }
 
@@ -234,13 +234,14 @@ class MinimumShouldMatchIntervalsSource extends IntervalsSource {
         return start = end = IntervalIterator.NO_MORE_INTERVALS;
       // then, minimize it
       do {
-        onMatch.onMatch();
         start = proximityQueue.top().start();
         end = queueEnd;
         slop = width();
         for (IntervalIterator it : proximityQueue) {
           slop -= it.width();
         }
+        // there is no limit on gaps, so every candidate is accepted
+        onMatch.onMatch(slop);
         if (proximityQueue.top().end() == end) {
           return start;
         }

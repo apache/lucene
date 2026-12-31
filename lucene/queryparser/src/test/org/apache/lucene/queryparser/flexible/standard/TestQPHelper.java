@@ -1297,18 +1297,23 @@ public class TestQPHelper extends LuceneTestCase {
       if (upto == 4) {
         return false;
       }
-      if (upto == 0) {
-        posIncr.setPositionIncrement(1);
-        term.setEmpty().append("a");
-      } else if (upto == 1) {
-        posIncr.setPositionIncrement(1);
-        term.setEmpty().append("b");
-      } else if (upto == 2) {
-        posIncr.setPositionIncrement(0);
-        term.setEmpty().append("c");
-      } else {
-        posIncr.setPositionIncrement(0);
-        term.setEmpty().append("d");
+      switch (upto) {
+        case 0 -> {
+          posIncr.setPositionIncrement(1);
+          term.setEmpty().append("a");
+        }
+        case 1 -> {
+          posIncr.setPositionIncrement(1);
+          term.setEmpty().append("b");
+        }
+        case 2 -> {
+          posIncr.setPositionIncrement(0);
+          term.setEmpty().append("c");
+        }
+        default -> {
+          posIncr.setPositionIncrement(0);
+          term.setEmpty().append("d");
+        }
       }
       upto++;
       return true;

@@ -219,13 +219,22 @@ public class TestBooleanScorer extends LuceneTestCase {
   }
 
   public void testConstantScoreScorerSupplierUsesIntoBitSet() throws IOException {
-    int[] docs = {1, 2, 4097, 5000, 8195};
+    // 104 docs out of 9000: dense enough for the scorer supplier to pick ConstantScoreBulkScorer
+    // (cost >= maxDoc / 128) but too sparse for DenseConjunctionBulkScorer (cost < maxDoc / 32).
+    int[] docs = new int[104];
+    docs[0] = 1;
+    docs[1] = 2;
+    for (int i = 0; i < 100; ++i) {
+      docs[2 + i] = 4097 + i;
+    }
+    docs[102] = 5000;
+    docs[103] = 8195;
     CountingDocIdSetIterator iterator = new CountingDocIdSetIterator(docs);
 
     FixedBitSet liveDocs = new FixedBitSet(9000);
     liveDocs.set(0, 9000);
     liveDocs.clear(2);
-    liveDocs.clear(4097);
+    liveDocs.clear(4097, 4197);
     liveDocs.clear(5000);
 
     int[] collected = new int[docs.length];
@@ -253,6 +262,7 @@ public class TestBooleanScorer extends LuceneTestCase {
     BulkScorer bulkScorer =
         ConstantScoreScorerSupplier.fromIterator(iterator, 1f, ScoreMode.COMPLETE_NO_SCORES, 9000)
             .bulkScorer();
+    assertThat(bulkScorer, instanceOf(ConstantScoreBulkScorer.class));
     assertEquals(DocIdSetIterator.NO_MORE_DOCS, bulkScorer.score(collector, liveDocs, 0, 9000));
     assertArrayEquals(new int[] {1, 8195}, Arrays.copyOf(collected, count[0]));
     assertEquals(3, iterator.intoBitSetCalls);
@@ -287,7 +297,12 @@ public class TestBooleanScorer extends LuceneTestCase {
 
     IndexSearcher searcher = new IndexSearcher(reader);
     LRUQueryCache queryCache =
-        new LRUQueryCache(16, 1 << 25, context -> context.reader() != null, 1f);
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(16)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(
         new QueryCachingPolicy() {
@@ -384,7 +399,12 @@ public class TestBooleanScorer extends LuceneTestCase {
 
     IndexSearcher searcher = new IndexSearcher(reader);
     LRUQueryCache queryCache =
-        new LRUQueryCache(16, 1 << 25, context -> context.reader() != null, 1f);
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(1 << 25)
+                .maxSize(16)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(
         new QueryCachingPolicy() {

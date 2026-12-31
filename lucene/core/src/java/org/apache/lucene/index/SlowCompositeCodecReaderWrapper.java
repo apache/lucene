@@ -304,6 +304,10 @@ final class SlowCompositeCodecReaderWrapper extends CodecReader {
   private record DocValuesSub<T extends KnnVectorValues>(T sub, int docStart, int ordStart) {
     @SuppressWarnings("unchecked")
     DocValuesSub<T> copy() throws IOException {
+      if (sub == null) {
+        // a segment with no vectors for the field: nothing to copy, and the record is immutable
+        return this;
+      }
       return new DocValuesSub<>((T) (sub.copy()), docStart, ordStart);
     }
   }

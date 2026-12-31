@@ -335,6 +335,7 @@ public class ErrorPronePlugin extends LuceneGradlePlugin {
     "ClassName:OFF", // TODO: new, not checked if applicable to Lucene
     "ClassNamedLikeTypeParameter:OFF", // TODO: new, not checked if applicable to Lucene
     "ClassNewInstance:WARN",
+    "ClasspathShadowing:OFF", // not applicable, we use modular paths
     "CloseableProvides:OFF", // we don't use this annotation
     "ClosingStandardOutputStreams:WARN",
     "CollectionIncompatibleType:OFF", // TODO: new, not checked if applicable to Lucene
