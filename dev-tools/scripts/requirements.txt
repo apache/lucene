@@ -11,6 +11,6 @@ ics==0.7.3
 # terminal processing in releaseWizard
 console-menu==0.8.0
 # type-checking in "make lint"
-ty==0.0.109
+ty==1.5.0
 # linting in "make lint"
 ruff==0.17.6
