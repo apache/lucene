@@ -38,7 +38,7 @@ for file in "SnowballStemmer.java" "Among.java" "SnowballProgram.java" "CharArra
   echo "/*" > ${DESTDIR}/${file}
   cat ${SRCDIR}/COPYING >> ${DESTDIR}/${file}
   echo "*/" >> ${DESTDIR}/${file}
-  cat ${SRCDIR}/java/org/tartarus/snowball/${file} | sed 's/public class CharArraySequence/@SuppressWarnings("all") \0/' >> ${DESTDIR}/${file}
+  cat ${SRCDIR}/java/org/tartarus/snowball/${file} | sed 's/public class CharArraySequence/@SuppressWarnings("all") &/' >> ${DESTDIR}/${file}
 done
 
 rm ${DESTDIR}/ext/*Stemmer.java

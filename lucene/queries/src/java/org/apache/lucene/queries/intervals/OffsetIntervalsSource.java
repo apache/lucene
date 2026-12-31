@@ -155,7 +155,12 @@ class OffsetIntervalsSource extends IntervalsSource {
   }
 
   @Override
-  public Collection<IntervalsSource> pullUpDisjunctions() {
+  public int maxExtent() {
+    return 1;
+  }
+
+  @Override
+  public Collection<IntervalsSource> pullUpDisjunctions(int maxGaps) {
     return Collections.singleton(this);
   }
 

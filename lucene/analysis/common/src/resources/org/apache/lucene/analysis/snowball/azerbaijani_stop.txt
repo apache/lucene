@@ -1,0 +1,453 @@
+| From https://snowballstem.org/algorithms/azerbaijani/stop.txt
+| This file is distributed under the BSD License.
+| See https://snowballstem.org/license.html
+| Also see https://opensource.org/licenses/bsd-license.html
+|  - Encoding was converted to UTF-8.
+|  - This notice was added.
+|
+| NOTE: To use this file with StopFilterFactory, you must specify format="snowball"
+
+ | An Azerbaijani stop word list. Comments begin with vertical bar. Each stop
+ | word is at the start of a line.
+
+ | This is a ranked list (commonest to rarest) of stopwords derived from
+ | a dump of the Azerbaijani Wikipedia (2026-12-01). Only function words are
+ | included: postpositions, conjunctions, particles, modal words, pronouns,
+ | the commoner forms of olmaq "to be" and of etmək "to do" (also used as
+ | auxiliary verbs, as in istifadə etmək "to use"), with their passives
+ | olunmaq and edilmək and the causative etdirmək, and a few adverbs and
+ | quantity words.
+
+ | The words are lower-cased the Azerbaijani way, I as ı and İ as i.  Some
+ | generic lower-casing turns İ into i followed by U+0307 (combining dot
+ | above), which needs removing for a word like İndi to match indi.
+
+ | A few function words are omitted because, in a sample from the dump, a
+ | tenth or more of their occurrences were another word, or a name once
+ | lower-cased.  They are left below as comments, with the reason.  Rarer
+ | clashes are noted against the word.
+
+ | The apostrophe (') is not used in any of these words.
+
+və             | and
+ilə            | with; and; also the dative of il "year", as in 1990-cı ilə qədər
+bu             | this
+bir            | one, a
+də             | too, also (after e, ə, i, ö, ü)
+üçün           | for
+olan           | being, which is
+sonra          | after; then, later
+kimi           | like, as; until; whom
+o              | he, she, it; that
+isə            | as for, whereas; if
+da             | too, also (after a, ı, o, u)
+tərəfindən     | by
+onun           | his, her, its; of that
+görə           | because of, according to
+çox            | very, many, much
+ki             | that (conjunction)
+edir           | does
+idi            | was
+ən             | most
+olaraq         | as, being
+həmçinin       | also, as well
+daha           | more; still
+ya             | or (ya ... ya: either ... or)
+qədər          | as much as; until
+olmuşdur       | has been
+edən           | doing, which does
+arasında       | between, among
+etmişdir       | has done
+digər          | other
+öz             | own
+edilmişdir     | has been done
+etdi           | did
+hər            | every, each
+lakin          | but, however
+bütün          | all, whole
+üzrə           | on, by, according to
+aid            | concerning, belonging to
+olub           | has been
+etmək          | to do
+biri           | one (of them)
+olunur         | is (done)
+haqqında       | about
+həmin          | that same
+əsasən         | mainly; according to
+həm            | both, also (həm ... həm: both ... and)
+oldu           | became, was
+var            | there is
+olur           | is, becomes
+qarşı          | against, towards
+belə           | such, so; even
+onların        | their; of those
+edilir         | is done
+zamanı         | during
+burada         | here
+olduğu         | (that) ... is, was
+eyni           | same
+onu            | him, her, it; that
+edib           | has done; having done
+bilər          | can, may
+etdiyi         | (that) ... does, did
+bəzi           | some
+onlar          | they; those
+ona            | to him, her, it; to that
+başqa          | other; except
+olunan         | being (done)
+edilmiş        | done
+yenidən        | again, anew
+yalnız         | only
+neçə           | how many; several
+üzərində       | on, over
+edildi         | was done
+edilən         | being done, which is done
+olduğunu       | (that) ... is, was (object)
+olunmuşdur     | has been (done)
+edirdi         | was doing
+edərək         | doing
+heç            | at all, never (heç bir: none)
+əvvəl          | before; ago
+bundan         | from this
+etmiş          | done; has done
+buna           | to this
+altında        | under
+olunmuş        | (been) done
+vasitəsilə     | by means of
+az             | little, few, less; also AZ, as in postcodes
+deyil          | is not
+artıq          | already; more; also "surplus, excess"
+olmuş          | been
+ancaq          | but; only
+edilməsi       | its being done
+baxmayaraq     | despite
+olmaqla        | including; being
+etməyə         | to doing
+olar           | would be; may
+ərzində        | during
+vardır         | there is
+hazırda        | at present
+olması         | its being, that ... is
+nə             | what
+məsələn        | for example
+ola            | being (ola bilər: may be)
+bununla        | with this
+edilib         | has been done
+barədə         | about
+hələ           | still, yet
+edirlər        | they do
+olunub         | has been (done)
+edə            | doing (edə bilər: can do)
+xüsusilə       | especially
+çünki          | because
+bunun          | of this
+ | doğru          | towards. Omitted because it is also an adjective, "right, correct, true"
+özünü          | himself, herself, itself (object)
+sonradan       | later
+olmayan        | not being, which is not
+yəni           | that is
+hətta          | even
+bəzən          | sometimes
+yoxdur         | there is not
+etibarən       | from, since
+adətən         | usually
+cümlədən       | including (o cümlədən)
+eləcə          | likewise
+biridir        | is one (of them)
+hansı          | which
+onları         | them; those
+özü            | himself, herself, itself
+beləliklə      | thus
+elə            | such, so; just
+dair           | concerning
+amma           | but
+orada          | there
+olundu         | was (done)
+etdilər        | they did
+mümkün         | possible
+əvvəlcə        | at first
+etmişdi        | had done
+onlara         | to them; to those
+olmaq          | to be, become
+əgər           | if
+olsa           | if ... is
+məhz           | exactly, precisely
+ondan          | from him, her, it; than that
+ətrafında      | around
+yanında        | beside, near
+boyunca        | along, throughout
+özünün         | his, her, its own
+bunu           | this (object)
+sonralar       | later on
+çoxlu          | many, a lot of
+etməsi         | its doing
+yox            | no; there is not
+daxilində      | within
+olunurdu       | was being (done)
+nisbətən       | compared to; relatively
+onlardan       | from them; from those
+mən            | I
+birinə         | to one
+edirdilər      | they were doing
+aiddir         | belongs to, concerns
+olunması       | its being (done)
+yaxud          | or
+indi           | now
+necə           | how
+bəri           | since
+ | boyu           | along, throughout. Omitted because it is also "its height, its length" (boy + -u)
+əvvəllər       | formerly
+qarşısında     | in front of
+özünə          | to himself, herself, itself
+edilə          | being done (edilə bilər: can be done)
+xeyli          | a good deal
+olmuşdu        | had been
+ümumiyyətlə    | in general; at all
+edilirdi       | was being done
+etdirir        | makes ... do, keeps doing
+etməklə        | by doing
+sadəcə         | simply, just
+onunla         | with him, her, it
+əslində        | in fact
+lazımdır       | it is necessary
+idilər         | they were
+bunlar         | these
+mümkündür      | it is possible
+olduqca        | quite, rather
+olmasına       | to its being (olmasına baxmayaraq: although ... is)
+özündə         | in himself, herself, itself
+xüsusən        | especially
+edilmişdi      | had been done
+əksər          | most
+çoxu           | most of it, most of them
+bizim          | our
+etdiyini       | (that) ... does, did (object)
+nəhayət        | finally
+birinin        | of one
+içərisində     | inside
+lazım          | necessary
+içində         | inside
+yenə           | again
+biz            | we
+etdirmişdir    | has made ... do
+habelə         | as well as, also
+etməyi         | doing (object)
+birində        | in one
+öncə           | before
+edildiyi       | (that) ... is, was done
+həmişə         | always
+etdirən        | making ... do
+təkcə          | only
+etdikdən       | after doing
+bəziləri       | some of them
+mənim          | my
+ | kim            | who. Omitted because it is also the surname Kim (Kim Çen In)
+vardı          | there was
+bunlardan      | from these
+etmişlər       | they have done
+edərkən        | while doing
+olduğuna       | (that) ... is, was (dative)
+olduğundan     | because ... is, was; than ... is
+olarkən        | while being
+əvəzinə        | instead of
+birini         | one (object)
+ikən           | while
+olmağa         | to being
+edilərək       | being done
+olmadığını     | (that) ... is not (object)
+olmadan        | without being
+olurlar        | they are, become
+olmasını       | its being (object)
+olduqda        | when ... is
+bura           | here, this place
+olunduğu       | (that) ... is, was (done)
+edilməsinə     | to its being done
+hamısı         | all of it, all of them
+etdikləri      | (that) they do, did
+onlarla        | with them; with those
+deyə           | saying; so that
+olacaq         | will be
+onda           | at him, her, it; then
+oluna          | being (done) (oluna bilər: can be done)
+olunmuşdu      | had been (done)
+olurdu         | used to be
+oldular        | they became, were
+bilərlər       | they can, may
+üstündə        | on, above
+olmadığı       | (that) ... is not
+olmaması       | its not being
+etdirdi        | made ... do
+edəcək         | will do
+birindən       | from one
+olsun          | let ... be
+bunların       | of these
+etmişdilər     | they had done
+etsə           | if ... does
+etdirmək       | to make ... do
+bilməz         | cannot
+dək            | until
+haqda          | about
+deyildir       | is not
+olmalıdır      | must be
+başqaları      | others
+bilərdi        | could
+buraya         | to here
+buradan        | from here
+digərləri      | the others
+oradan         | from there
+özlərini       | themselves (object)
+sən            | thou
+üstəlik        | moreover
+bunlara        | to these
+özündən        | from himself, herself, itself
+həqiqətən      | really, indeed
+məni           | me
+odur           | that is it (odur ki: so, therefore)
+bizə           | to us
+özləri         | themselves
+mənə           | to me
+digəri         | the other
+hansısa        | some (one or other)
+istər          | whether (istər ... istərsə də: whether ... or); also "wants"
+bəlkə          | perhaps
+olmaz          | may not; will not be
+sanki          | as if
+bunları        | these (object)
+nəinki         | not only
+özlərinə       | to themselves
+siz            | you
+halbuki        | whereas
+hamı           | everybody
+deməli         | so, therefore
+sənin          | thy
+ | qabaq          | before. Omitted because it is also "front" and "pumpkin, squash"
+niyə           | why
+sizin          | your
+istərsə        | or (istər ... istərsə də)
+kimin          | whose
+ora            | there, that place
+onlarda        | at them; in those
+özlərinin      | their own
+şübhəsiz       | undoubtedly
+səni           | thee
+guya           | supposedly
+sənə           | to thee
+oraya          | to there
+harada         | where
+yəqin          | probably, surely
+yoxsa          | or, otherwise
+bizi           | us
+əlbəttə        | of course
+sizə           | to you
+imiş           | was (reportedly)
+hamısını       | all of it, all of them (object)
+gah            | now (gah ... gah: now ... now)
+ötrü           | for the sake of
+kimsə          | someone
+gərək          | must
+kimə           | to whom
+lap            | quite, very
+bəs            | then, but what about
+sizi           | you (object)
+ | hara           | where (to). Omitted because it is also a name (Hara, O'Hara)
+birisi         | someone
+nəyə           | to what
+doğrudan       | really, indeed
+bunlarla       | with these
+hamının        | of everybody
+nəyin          | of what
+fəqət          | but
+həmən          | that same
+bəli           | yes
+məndən         | from me
+özgə           | other; except
+nəyi           | what (object)
+hamıya         | to everybody
+bunda          | in this
+səndən         | from thee
+nədən          | from what; why
+nəsə           | something
+savayı         | except
+ | sözsüz         | certainly. Omitted because it is also an adjective, "wordless, without lyrics; unquestioning"
+hərçənd        | although
+axı            | after all
+hə             | yes
+özlərindən     | from themselves
+ | xeyr           | no. Omitted because it is also a name (Əbül-Xeyr, Xeyr bəy)
+haradan        | from where
+bizdən         | from us
+özüm           | myself
+hansının       | of which
+özümü          | myself (object)
+ | təkin          | like. Omitted because it is mostly the Turkic title and name Təkin (Alp Təkin)
+hamısına       | to all of it, all of them
+başqası        | another
+bizdə          | at us
+nələr          | what (plural)
+sizdən         | from you
+özün           | thyself
+bunlarda       | in these
+mənimlə        | with me
+ | kaş            | if only. Omitted because it is also a place name (Kaş, in Turkey)
+görəsən        | I wonder
+özlərində      | in themselves
+məndə          | at me
+səninlə        | with thee
+məncə          | in my opinion
+sizinlə        | with you
+ | barı           | at least. Omitted because it is also "fence, wall", and bar "bar (pub); fruit, crop" + -ı
+bizimlə        | with us
+hansılar       | which (plural)
+təki           | like
+özümə          | to myself
+özümüz         | ourselves
+ | filan          | such-and-such. Omitted because it is also a name (Filan, the land of the Filanshahs)
+kimdən         | from whom
+kimlər         | who (plural)
+haradasa       | somewhere
+özünüz         | yourselves
+haraya         | where to
+hansına        | to which
+kimdə          | at whom
+sizdə          | at you
+hansını        | which (object)
+rəğmən         | despite
+hansında       | in which
+səndə          | at thee
+nədə           | in what
+hərgah         | if
+özümün         | my own
+haçan          | when
+hansından      | from which
+haçansa        | sometime
+kaşki          | if only
+yainki         | or else
+
+
+  | some paradigms
+  |
+  | personal pronouns: nominative, genitive, accusative, dative, locative,
+  | ablative, and with -la/-lə (with)
+  |
+  | mən  mənim  məni  mənə  məndə  məndən  mənimlə
+  | sən  sənin  səni  sənə  səndə  səndən  səninlə
+  | o  onun  onu  ona  onda  ondan  onunla
+  | biz  bizim  bizi  bizə  bizdə  bizdən  bizimlə
+  | siz  sizin  sizi  sizə  sizdə  sizdən  sizinlə
+  | onlar  onların  onları  onlara  onlarda  onlardan  onlarla
+  |
+  | demonstrative pronouns: bu (this), o (that, as above)
+  |
+  | bu  bunun  bunu  buna  bunda  bundan  bununla
+  | bunlar  bunların  bunları  bunlara  bunlarda  bunlardan  bunlarla
+  |
+  | interrogative pronouns: kim (who), nə (what), hansı (which)
+  |
+  | kim  kimin  kimi  kimə  kimdə  kimdən
+  | nə  nəyin  nəyi  nəyə  nədə  nədən
+  | hansı  hansının  hansını  hansına  hansında  hansından
+  |
+  | reflexive pronoun öz (self), 3rd person
+  |
+  | özü  özünün  özünü  özünə  özündə  özündən
+  | özləri  özlərinin  özlərini  özlərinə  özlərində  özlərindən

@@ -31,8 +31,7 @@ import org.apache.lucene.util.IOUtils;
 public class TestAssertingLeafReader extends LuceneTestCase {
   public void testAssertBits() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     // Not deleted:
     w.addDocument(new Document());
 

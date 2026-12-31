@@ -669,30 +669,32 @@ public final class Lucene90CompressingStoredFieldsWriter extends StoredFieldsWri
     while (sub != null) {
       assert sub.mappedDocID == docCount : sub.mappedDocID + " != " + docCount;
       final StoredFieldsReader reader = mergeState.storedFieldsReaders[sub.readerIndex];
-      if (sub.mergeStrategy == MergeStrategy.BULK) {
-        final int fromDocID = sub.docID;
-        int toDocID = fromDocID;
-        final CompressingStoredFieldsMergeSub current = sub;
-        while ((sub = docIDMerger.next()) == current) {
-          ++toDocID;
-          assert sub.docID == toDocID;
+      switch (sub.mergeStrategy) {
+        case BULK -> {
+          final int fromDocID = sub.docID;
+          int toDocID = fromDocID;
+          final CompressingStoredFieldsMergeSub current = sub;
+          while ((sub = docIDMerger.next()) == current) {
+            ++toDocID;
+            assert sub.docID == toDocID;
+          }
+          ++toDocID; // exclusive bound
+          copyChunks(mergeState, current, fromDocID, toDocID);
+          docCount += (toDocID - fromDocID);
         }
-        ++toDocID; // exclusive bound
-        copyChunks(mergeState, current, fromDocID, toDocID);
-        docCount += (toDocID - fromDocID);
-      } else if (sub.mergeStrategy == MergeStrategy.DOC) {
-        copyOneDoc((Lucene90CompressingStoredFieldsReader) reader, sub.docID);
-        ++docCount;
-        sub = docIDMerger.next();
-      } else if (sub.mergeStrategy == MergeStrategy.VISITOR) {
-        assert visitors[sub.readerIndex] != null;
-        startDocument();
-        reader.document(sub.docID, visitors[sub.readerIndex]);
-        finishDocument();
-        ++docCount;
-        sub = docIDMerger.next();
-      } else {
-        throw new AssertionError("Unknown merge strategy [" + sub.mergeStrategy + "]");
+        case DOC -> {
+          copyOneDoc((Lucene90CompressingStoredFieldsReader) reader, sub.docID);
+          ++docCount;
+          sub = docIDMerger.next();
+        }
+        case VISITOR -> {
+          assert visitors[sub.readerIndex] != null;
+          startDocument();
+          reader.document(sub.docID, visitors[sub.readerIndex]);
+          finishDocument();
+          ++docCount;
+          sub = docIDMerger.next();
+        }
       }
     }
     finish(docCount);

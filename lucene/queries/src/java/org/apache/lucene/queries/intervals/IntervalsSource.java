@@ -64,11 +64,31 @@ public abstract class IntervalsSource {
   public abstract int minExtent();
 
   /**
+   * Return the maximum possible width of an interval returned by this source, or {@link
+   * Integer#MAX_VALUE} if the width is unbounded
+   *
+   * <p>Sources whose minimum and maximum extents are equal always return intervals of the same
+   * width, which allows disjunctions of them to be combined without risking minimization problems.
+   * Sources that cannot guarantee a bound should return {@code Integer.MAX_VALUE}
+   */
+  public abstract int maxExtent();
+
+  /**
    * Expert: return the set of disjunctions that make up this IntervalsSource
    *
-   * <p>Most implementations can return {@code Collections.singleton(this)}
+   * <p>Sources that minimize their subintervals (for example, ordered and unordered) can miss
+   * matches if the subinterval can vary in width across a document. To avoid this, sources can pull
+   * up the disjunctions of their sub-sources and rewrite themselves so that, for example, {@code
+   * ordered("a", or("b", "c d"))} becomes {@code or(ordered("a", "b"), ordered("a", "c d"))}.
+   *
+   * <p>Sources that combine or wrap other sources should ask them for their disjunctions, and
+   * rebuild themselves around each one. Most other implementations can return {@code
+   * Collections.singleton(this)}
+   *
+   * @param maxGaps the maximum gaps that the parent will accept in an interval of this source, or
+   *     {@link Integer#MAX_VALUE} if it does not limit them
    */
-  public abstract Collection<IntervalsSource> pullUpDisjunctions();
+  public abstract Collection<IntervalsSource> pullUpDisjunctions(int maxGaps);
 
   @Override
   public abstract int hashCode();

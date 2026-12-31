@@ -105,7 +105,10 @@ public class ToParentBlockJoinSortField extends SortField {
    *     {@code null} for default behavior.
    * @param childMissingValue The missing value for child documents that lack the sort field. This
    *     value participates in the min/max selection among siblings. Type constraints are the same
-   *     as for {@code parentMissingValue}. Pass {@code null} to skip children without a value.
+   *     as for {@code parentMissingValue}. Pass {@code null} to skip children without a value. For
+   *     Type.STRING there is no actual missing term, so when a child's missing value is selected,
+   *     the parent is treated as having no value and is sorted according to {@code
+   *     parentMissingValue}, even if that contradicts {@code childMissingValue}.
    * @param parentFilter Filter that identifies the parent documents.
    * @param childFilter Filter that defines which child documents participates in sorting.
    */
@@ -142,7 +145,10 @@ public class ToParentBlockJoinSortField extends SortField {
    *     Integer} for Type.INT). Pass {@code null} for default behavior.
    * @param childMissingValue The missing value for child documents that lack the sort field. This
    *     value participates in the min/max selection among siblings. Type constraints are the same
-   *     as for {@code parentMissingValue}. Pass {@code null} to skip children without a value.
+   *     as for {@code parentMissingValue}. Pass {@code null} to skip children without a value. For
+   *     Type.STRING there is no actual missing term, so when a child's missing value is selected,
+   *     the parent is treated as having no value and is sorted according to {@code
+   *     parentMissingValue}, even if that contradicts {@code childMissingValue}.
    * @param parentFilter Filter that identifies the parent documents.
    * @param childFilter Filter that defines which child documents participates in sorting.
    */
@@ -225,8 +231,14 @@ public class ToParentBlockJoinSortField extends SortField {
         if (children == null) {
           return DocValues.emptySorted();
         }
+        // A null childMissingValue skips children without a value, so sort missing values in the
+        // order that never wins the selection: last for MIN, first for MAX.
+        final boolean childSortMissingLast =
+            childMissingValue == null
+                ? type == BlockJoinSelector.Type.MIN
+                : childMissingValue == STRING_LAST;
         return BlockJoinSelector.wrap(
-            sortedSet, type, parents, toIter(children), childMissingValue == STRING_LAST);
+            sortedSet, type, parents, toIter(children), childSortMissingLast);
       }
     };
   }

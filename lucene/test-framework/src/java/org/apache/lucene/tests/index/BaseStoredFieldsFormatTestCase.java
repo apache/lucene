@@ -815,8 +815,7 @@ public abstract class BaseStoredFieldsFormatTestCase extends BaseIndexFileFormat
         new RandomIndexWriter(
             random(),
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     for (int i = 0; i < numDocs; ++i) {
       Document doc = new Document();
       doc.add(new StringField("id", Integer.toString(i), Store.YES));

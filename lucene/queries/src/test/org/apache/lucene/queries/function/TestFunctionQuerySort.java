@@ -48,7 +48,7 @@ public class TestFunctionQuerySort extends LuceneTestCase {
   public void testOptimizedFieldSourceFunctionSorting() throws IOException {
     // index contents don't matter for this test.
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     RandomIndexWriter writer = new RandomIndexWriter(random(), dir, iwc);
     IndexReader reader = writer.getReader();
     writer.close();
@@ -96,7 +96,7 @@ public class TestFunctionQuerySort extends LuceneTestCase {
 
   public void testSearchAfterWhenSortingByFunctionValues() throws IOException {
     Directory dir = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(null);
+    IndexWriterConfig iwc = newIndexWriterConfig();
     iwc.setMergePolicy(newLogMergePolicy()); // depends on docid order
     RandomIndexWriter writer = new RandomIndexWriter(random(), dir, iwc);
 

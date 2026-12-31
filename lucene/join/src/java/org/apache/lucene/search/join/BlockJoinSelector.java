@@ -91,7 +91,8 @@ public class BlockJoinSelector {
   /**
    * Wraps the provided {@link SortedSetDocValues} in order to only select one value per parent
    * among its {@code children} using the configured {@code selection} type. When a parent has
-   * children with missing values, we sort missing values according to {@code sortMissingLast}.
+   * children with missing values, we sort missing values according to {@code sortMissingLast}. If a
+   * missing value is selected, the parent is reported as having no value.
    */
   public static SortedDocValues wrap(
       SortedSetDocValues sortedSet,
@@ -116,7 +117,8 @@ public class BlockJoinSelector {
   /**
    * Wraps the provided {@link SortedDocValues} in order to only select one value per parent among
    * its {@code children} using the configured {@code selection} type. When a parent has children
-   * with missing values, we sort missing values according to {@code sortMissingLast}.
+   * with missing values, we sort missing values according to {@code sortMissingLast}. If a missing
+   * value is selected, the parent is reported as having no value.
    */
   public static SortedDocValues wrap(
       final SortedDocValues values,

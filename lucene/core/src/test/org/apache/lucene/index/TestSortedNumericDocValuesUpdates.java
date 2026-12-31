@@ -16,8 +16,12 @@
  */
 package org.apache.lucene.index;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.apache.lucene.document.Document;
@@ -25,14 +29,21 @@ import org.apache.lucene.document.Field.Store;
 import org.apache.lucene.document.SortedNumericDocValuesField;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.FieldDoc;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.MatchAllDocsQuery;
+import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.SortedNumericSelector;
 import org.apache.lucene.search.SortedNumericSortField;
+import org.apache.lucene.search.TopFieldDocs;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.IOUtils;
 
 /**
@@ -624,6 +635,191 @@ public class TestSortedNumericDocValuesUpdates extends LuceneTestCase {
     IOUtils.close(writer, dir);
   }
 
+  /**
+   * advanceExact on the doc the iterator is already on must read the doc's values again from the
+   * first one. An update over a multi-valued column is written as a delta overlay on the base
+   * column, so the values of a doc that was not updated come from the multi-valued base.
+   */
+  public void testAdvanceExactSameDocOverMultiValuedBase() throws Exception {
+    Directory dir = newDirectory();
+    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    conf.setMaxDocValuesOverlays(1 + random().nextInt(4)); // write the update as a delta overlay
+    conf.setMergePolicy(NoMergePolicy.INSTANCE); // a merge would fold the overlay away
+    IndexWriter writer = new IndexWriter(dir, conf);
+    Map<String, long[]> expected = new HashMap<>();
+    for (int i = 0; i < 10; i++) {
+      writer.addDocument(doc(i, 100 + i, 200 + i, 300 + i));
+      expected.put("doc-" + i, new long[] {100 + i, 200 + i, 300 + i});
+    }
+    writer.commit();
+    writer.updateSortedNumericDocValue(new Term("id", "doc-5"), "val", 7);
+    expected.put("doc-5", new long[] {7});
+    try (DirectoryReader reader = DirectoryReader.open(writer)) {
+      boolean overlaid = false;
+      for (LeafReaderContext ctx : reader.leaves()) {
+        overlaid |=
+            ctx.reader().getSortedNumericDocValues("val") instanceof OverlaySortedNumericDocValues;
+      }
+      assertTrue("the update should be read through an overlay", overlaid);
+      assertReadsSameDocAgain(reader, expected);
+    }
+    IOUtils.close(writer, dir);
+  }
+
+  /**
+   * Sorting by a multi-valued field reads each doc that can enter the full queue twice: once to
+   * compare it with the bottom of the queue and once more to copy it into the queue. Both reads
+   * must see the doc's values, also after updates were layered over the multi-valued column.
+   */
+  public void testSortOnMultiValuedFieldAfterUpdate() throws Exception {
+    Directory dir = newDirectory();
+    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    conf.setMaxDocValuesOverlays(1 + random().nextInt(4)); // write the updates as delta overlays
+    IndexWriter writer = new IndexWriter(dir, conf);
+    int numDocs = atLeast(20);
+    Map<String, long[]> expected = new HashMap<>();
+    for (int i = 0; i < numDocs; i++) {
+      writer.addDocument(doc(i, 1000 + i, 2000 + i));
+      expected.put("doc-" + i, new long[] {1000 + i, 2000 + i});
+    }
+    writer.commit();
+    // Update a few docs to a single value below or above every other value. All sort values stay
+    // distinct, so the expected top hits are unambiguous.
+    for (int i = 0; i < numDocs; i++) {
+      if (i == 0 || random().nextInt(4) == 0) {
+        long value = random().nextBoolean() ? i : 3000 + i;
+        writer.updateSortedNumericDocValue(new Term("id", "doc-" + i), "val", value);
+        expected.put("doc-" + i, new long[] {value});
+      }
+    }
+    try (DirectoryReader reader = DirectoryReader.open(writer)) {
+      IndexSearcher searcher = newSearcher(reader);
+      for (SortedNumericSelector.Type selector : SortedNumericSelector.Type.values()) {
+        for (boolean reverse : new boolean[] {false, true}) {
+          List<Long> selected = new ArrayList<>();
+          for (long[] values : expected.values()) {
+            selected.add(
+                selector == SortedNumericSelector.Type.MIN ? values[0] : values[values.length - 1]);
+          }
+          selected.sort(reverse ? Comparator.reverseOrder() : Comparator.naturalOrder());
+          int n = TestUtil.nextInt(random(), 1, 5); // fewer than numDocs, so the queue fills up
+
+          Sort sort =
+              new Sort(new SortedNumericSortField("val", SortField.Type.LONG, reverse, selector));
+          TopFieldDocs top = searcher.search(MatchAllDocsQuery.INSTANCE, n, sort);
+          List<Long> actual = new ArrayList<>();
+          for (ScoreDoc hit : top.scoreDocs) {
+            actual.add((Long) ((FieldDoc) hit).fields[0]);
+          }
+          assertEquals(selector + " reverse=" + reverse, selected.subList(0, n), actual);
+        }
+      }
+    }
+    IOUtils.close(writer, dir);
+  }
+
+  /** Random multi-valued docs and updates, every doc read twice through advanceExact. */
+  public void testRandomAdvanceExactSameDocMultiValued() throws Exception {
+    Directory dir = newDirectory();
+    IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));
+    conf.setMaxDocValuesOverlays(1 + random().nextInt(4)); // write the updates as delta overlays
+    IndexWriter writer = new IndexWriter(dir, conf);
+    int numDocs = atLeast(50);
+    Map<String, long[]> expected = new HashMap<>();
+    for (int i = 0; i < numDocs; i++) {
+      long[] vals = new long[1 + random().nextInt(4)];
+      for (int j = 0; j < vals.length; j++) {
+        vals[j] = random().nextInt(1000);
+      }
+      writer.addDocument(doc(i, vals));
+      long[] sorted = vals.clone();
+      Arrays.sort(sorted); // a sorted-numeric column returns its values ascending, keeping dups
+      expected.put("doc-" + i, sorted);
+      if (rarely()) {
+        writer.commit();
+      }
+    }
+    int numUpdates = atLeast(20);
+    for (int u = 0; u < numUpdates; u++) {
+      int id = random().nextInt(numDocs);
+      long v = random().nextInt(1000);
+      writer.updateSortedNumericDocValue(new Term("id", "doc-" + id), "val", v);
+      expected.put("doc-" + id, new long[] {v});
+      if (rarely()) {
+        writer.commit();
+      }
+    }
+    try (DirectoryReader reader = DirectoryReader.open(writer)) {
+      assertReadsSameDocAgain(reader, expected);
+    }
+    IOUtils.close(writer, dir);
+  }
+
+  /**
+   * Checks every doc of the reader, which must all have values and be live, twice: with
+   * advanceExact on every doc, and with nextDoc. Each time it reads a random prefix of the doc's
+   * values, calls advanceExact on the same doc again and checks that it reads all of the doc's
+   * values from the first one.
+   */
+  private static void assertReadsSameDocAgain(DirectoryReader reader, Map<String, long[]> expected)
+      throws IOException {
+    for (LeafReaderContext ctx : reader.leaves()) {
+      LeafReader leaf = ctx.reader();
+      assertNull(leaf.getLiveDocs());
+      Map<Integer, String> ids = idsByDoc(leaf);
+
+      SortedNumericDocValues dv = leaf.getSortedNumericDocValues("val");
+      for (int doc = 0; doc < leaf.maxDoc(); doc++) {
+        assertTrue(dv.advanceExact(doc));
+        assertReadsDocAgain(dv, expected.get(ids.get(doc)));
+      }
+
+      dv = leaf.getSortedNumericDocValues("val");
+      int count = 0;
+      for (int doc = dv.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = dv.nextDoc()) {
+        assertReadsDocAgain(dv, expected.get(ids.get(doc)));
+        count++;
+      }
+      assertEquals(leaf.maxDoc(), count);
+    }
+  }
+
+  private static void assertReadsDocAgain(SortedNumericDocValues dv, long[] expected)
+      throws IOException {
+    int doc = dv.docID();
+    assertEquals(expected.length, dv.docValueCount());
+    int prefix = random().nextInt(expected.length + 1);
+    for (int i = 0; i < prefix; i++) {
+      assertEquals("doc " + doc, expected[i], dv.nextValue());
+    }
+    assertTrue(dv.advanceExact(doc));
+    assertEquals(expected.length, dv.docValueCount());
+    long[] actual = new long[dv.docValueCount()];
+    for (int i = 0; i < actual.length; i++) {
+      actual[i] = dv.nextValue();
+    }
+    assertArrayEquals("doc " + doc + " after reading " + prefix + " values", expected, actual);
+  }
+
+  /** Maps each doc of the leaf to its "id" term. */
+  private static Map<Integer, String> idsByDoc(LeafReader leaf) throws IOException {
+    Map<Integer, String> idByDoc = new HashMap<>();
+    Terms idTerms = leaf.terms("id");
+    if (idTerms == null) {
+      return idByDoc;
+    }
+    TermsEnum te = idTerms.iterator();
+    BytesRef term;
+    while ((term = te.next()) != null) {
+      PostingsEnum pe = te.postings(null, PostingsEnum.NONE);
+      int d;
+      while ((d = pe.nextDoc()) != DocIdSetIterator.NO_MORE_DOCS) {
+        idByDoc.put(d, term.utf8ToString());
+      }
+    }
+    return idByDoc;
+  }
+
   /** Collect field "val" for all live docs, keyed by the "id" stored term. */
   private static Map<String, long[]> collect(DirectoryReader reader) throws Exception {
     return collect(reader, "val");
@@ -636,19 +832,12 @@ public class TestSortedNumericDocValuesUpdates extends LuceneTestCase {
     for (LeafReaderContext ctx : reader.leaves()) {
       LeafReader lr = ctx.reader();
       SortedNumericDocValues dv = lr.getSortedNumericDocValues(field);
-      Terms idTerms = lr.terms("id");
-      if (idTerms == null || dv == null) {
+      if (dv == null) {
         continue;
       }
-      Map<Integer, String> idByDoc = new HashMap<>();
-      TermsEnum te = idTerms.iterator();
-      org.apache.lucene.util.BytesRef term;
-      while ((term = te.next()) != null) {
-        PostingsEnum pe = te.postings(null, PostingsEnum.NONE);
-        int d;
-        while ((d = pe.nextDoc()) != DocIdSetIterator.NO_MORE_DOCS) {
-          idByDoc.put(d, term.utf8ToString());
-        }
+      Map<Integer, String> idByDoc = idsByDoc(lr);
+      if (idByDoc.isEmpty()) {
+        continue;
       }
       Bits liveDocs = lr.getLiveDocs();
       int doc;

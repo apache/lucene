@@ -48,11 +48,10 @@ public class TestPendingSoftDeletes extends TestPendingDeletes {
     IndexWriter writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig()
+            newIndexWriterConfig(NoMergePolicy.INSTANCE)
                 .setSoftDeletesField("_soft_deletes")
                 // make sure all docs will end up in the same segment
                 .setMaxBufferedDocs(10)
-                .setMergePolicy(NoMergePolicy.INSTANCE)
                 .setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH));
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -91,11 +90,10 @@ public class TestPendingSoftDeletes extends TestPendingDeletes {
     IndexWriter writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig()
+            newIndexWriterConfig(NoMergePolicy.INSTANCE)
                 .setSoftDeletesField("_soft_deletes")
                 // make sure all docs will end up in the same segment
                 .setMaxBufferedDocs(10)
-                .setMergePolicy(NoMergePolicy.INSTANCE)
                 .setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH));
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -264,10 +262,9 @@ public class TestPendingSoftDeletes extends TestPendingDeletes {
     IndexWriter writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig()
+            newIndexWriterConfig(NoMergePolicy.INSTANCE) // prevent deletes from triggering merges
                 .setSoftDeletesField("_soft_deletes")
                 .setMaxBufferedDocs(3) // make sure we write one segment
-                .setMergePolicy(NoMergePolicy.INSTANCE) // prevent deletes from triggering merges
                 .setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH));
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));
@@ -335,10 +332,9 @@ public class TestPendingSoftDeletes extends TestPendingDeletes {
     IndexWriter writer =
         new IndexWriter(
             dir,
-            newIndexWriterConfig()
+            newIndexWriterConfig(NoMergePolicy.INSTANCE) // prevent deletes from triggering merges
                 .setSoftDeletesField("_soft_deletes")
                 .setMaxBufferedDocs(3) // make sure we write one segment
-                .setMergePolicy(NoMergePolicy.INSTANCE) // prevent deletes from triggering merges
                 .setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH));
     Document doc = new Document();
     doc.add(new StringField("id", "1", Field.Store.YES));

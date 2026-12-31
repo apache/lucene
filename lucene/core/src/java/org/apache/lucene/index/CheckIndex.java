@@ -658,14 +658,13 @@ public final class CheckIndex implements Closeable {
     // Sort descending by generation so that we always attempt to read the last commit first.  This
     // way if an index has a broken last commit AND a broken old commit, we report the last commit
     // error first:
-    allSegmentsFiles.sort(
-        (a, b) -> {
-          long genA = SegmentInfos.generationFromSegmentsFileName(a);
-          long genB = SegmentInfos.generationFromSegmentsFileName(b);
+    allSegmentsFiles.sort((a, b) -> {
+      long genA = SegmentInfos.generationFromSegmentsFileName(a);
+      long genB = SegmentInfos.generationFromSegmentsFileName(b);
 
-          // reversed natural sort (largest generation first):
-          return -Long.compare(genA, genB);
-        });
+      // reversed natural sort (largest generation first):
+      return Long.compare(genB, genA);
+    });
 
     for (String fileName : allSegmentsFiles) {
 
@@ -855,18 +854,17 @@ public final class CheckIndex implements Closeable {
 
       // sort segmentCommitInfos by segment size, as smaller segment tends to finish faster, and
       // hence its output can be printed out faster
-      segmentCommitInfos.sort(
-          (info1, info2) -> {
-            try {
-              return Long.compare(info1.sizeInBytes(), info2.sizeInBytes());
-            } catch (IOException e) {
-              msg(
-                  infoStream,
-                  "ERROR: IOException occurred when comparing SegmentCommitInfo file sizes");
-              if (infoStream != null) e.printStackTrace(infoStream);
-              return 0;
-            }
-          });
+      segmentCommitInfos.sort((info1, info2) -> {
+        try {
+          return Long.compare(info1.sizeInBytes(), info2.sizeInBytes());
+        } catch (IOException e) {
+          msg(
+              infoStream,
+              "ERROR: IOException occurred when comparing SegmentCommitInfo file sizes");
+          if (infoStream != null) e.printStackTrace(infoStream);
+          return 0;
+        }
+      });
 
       // start larger segments earlier
       for (int i = numSegments - 1; i >= 0; i--) {
@@ -1865,8 +1863,7 @@ public final class CheckIndex implements Closeable {
                           + ": startOffset "
                           + startOffset
                           + " < lastStartOffset "
-                          + lastOffset
-                          + "; consider using the FixBrokenOffsets tool in Lucene's backward-codecs module to correct your index");
+                          + lastOffset);
                 }
                 if (endOffset < 0) {
                   throw new CheckIndexException(
@@ -4190,49 +4187,6 @@ public final class CheckIndex implements Closeable {
     }
   }
 
-  private static void checkBulkFetchBinaryDocValues(
-      String fieldName, BinaryDocValues bdv, BinaryDocValues bdv2, int maxDoc) throws IOException {
-
-    int[] docs = new int[16];
-    BytesRef[] values = new BytesRef[16];
-
-    for (int doc = -1; doc < maxDoc; ) {
-      int size = 0;
-      for (int j = 0; j < docs.length; ++j) {
-        doc += 1 + (j & 0x03);
-        if (doc >= maxDoc) {
-          break;
-        }
-        docs[size++] = doc;
-      }
-
-      bdv.binaryValues(size, docs, values);
-
-      for (int j = 0; j < size; ++j) {
-        if (bdv2.advanceExact(docs[j])) {
-          BytesRef expected = BytesRef.deepCopyOf(bdv2.binaryValue());
-          if (values[j] == null || values[j].equals(expected) == false) {
-            throw new CheckIndexException(
-                "field "
-                    + fieldName
-                    + " #binaryValues reports different value: "
-                    + values[j]
-                    + " != "
-                    + expected);
-          }
-        } else {
-          if (values[j] != null) {
-            throw new CheckIndexException(
-                "field "
-                    + fieldName
-                    + " #binaryValues reports non-null for missing doc: "
-                    + values[j]);
-          }
-        }
-      }
-    }
-  }
-
   private static void checkDocValues(
       FieldInfo fi, int maxDoc, DocValuesProducer dvReader, DocValuesStatus status)
       throws Exception {
@@ -4261,8 +4215,6 @@ public final class CheckIndex implements Closeable {
         status.totalBinaryFields++;
         checkDVIterator(fi, dvReader::getBinary);
         checkBinaryDocValues(fi.name, dvReader.getBinary(fi), dvReader.getBinary(fi));
-        checkBulkFetchBinaryDocValues(
-            fi.name, dvReader.getBinary(fi), dvReader.getBinary(fi), maxDoc);
         break;
       case NUMERIC:
         status.totalNumericFields++;

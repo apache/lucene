@@ -42,6 +42,36 @@ public class TestSimpleTextDocValuesFormat extends BaseDocValuesFormatTestCase {
     return codec;
   }
 
+  @Override
+  public void testRandomBinaryBulkFuzz() throws IOException {
+    assumeFalse("SimpleText runs out of heap at nightly sizes", TEST_NIGHTLY);
+    super.testRandomBinaryBulkFuzz();
+  }
+
+  @Override
+  public void testRandomNumericBulkFuzz() throws IOException {
+    assumeFalse("SimpleText is too slow at nightly sizes", TEST_NIGHTLY);
+    super.testRandomNumericBulkFuzz();
+  }
+
+  @Override
+  public void testRandomSortedNumericBulkFuzz() throws IOException {
+    assumeFalse("SimpleText is too slow at nightly sizes", TEST_NIGHTLY);
+    super.testRandomSortedNumericBulkFuzz();
+  }
+
+  @Override
+  public void testRandomSortedBulkFuzz() throws IOException {
+    assumeFalse("SimpleText is too slow at nightly sizes", TEST_NIGHTLY);
+    super.testRandomSortedBulkFuzz();
+  }
+
+  @Override
+  public void testRandomSortedSetBulkFuzz() throws IOException {
+    assumeFalse("SimpleText is too slow at nightly sizes", TEST_NIGHTLY);
+    super.testRandomSortedSetBulkFuzz();
+  }
+
   public void testFileIsUTF8() throws IOException {
     try (Directory dir = newDirectory()) {
       IndexWriterConfig conf = newIndexWriterConfig(new MockAnalyzer(random()));

@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Reverse-search implementation for monitoring and classification'
 
 dependencies {

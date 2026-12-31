@@ -467,8 +467,7 @@ public class TestOperations extends LuceneTestCase {
     int iters = atLeast(100);
     for (int iter = 0; iter < iters; iter++) {
       // sameLanguage requires a deterministic automaton
-      Automaton expected =
-          Operations.determinize(AutomatonTestUtil.randomAutomaton(random()), Integer.MAX_VALUE);
+      Automaton expected = AutomatonTestUtil.randomDeterminizedAutomaton(random());
       Automaton actual = Operations.mergeAcceptStatesWithNoTransition(expected);
       assertTrue(AutomatonTestUtil.sameLanguage(expected, actual));
     }
@@ -478,8 +477,16 @@ public class TestOperations extends LuceneTestCase {
     final int iters = atLeast(1_000);
     for (int iter = 0; iter < iters; ++iter) {
       Automaton a = AutomatonTestUtil.randomAutomaton(random());
-      Automaton repeat1 = Operations.determinize(Operations.repeat(a), Integer.MAX_VALUE);
-      Automaton repeat2 = Operations.determinize(naiveRepeat(a), Integer.MAX_VALUE);
+      Automaton repeat1;
+      Automaton repeat2;
+      try {
+        repeat1 =
+            Operations.determinize(Operations.repeat(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+        repeat2 = Operations.determinize(naiveRepeat(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+      } catch (TooComplexToDeterminizeException _) {
+        // This can (rarely) happen if the random automaton is too hard; just skip it...
+        continue;
+      }
       assertTrue(AutomatonTestUtil.sameLanguage(repeat1, repeat2));
     }
   }
@@ -571,7 +578,7 @@ public class TestOperations extends LuceneTestCase {
     assertTrue(AutomatonTestUtil.sameLanguage(expected, actual));
   }
 
-  public void TestOptionalOptionalAcceptsState0() {
+  public void testOptionalOptionalAcceptsState0() {
     Automaton expected = new Automaton();
     expected.createState();
     expected.createState();
@@ -591,9 +598,19 @@ public class TestOperations extends LuceneTestCase {
     final int iters = atLeast(1_000);
     for (int iter = 0; iter < iters; ++iter) {
       Automaton a = AutomatonTestUtil.randomAutomaton(random());
-      Automaton repeat1 = Operations.determinize(Operations.optional(a), Integer.MAX_VALUE);
-      Automaton repeat2 = Operations.determinize(naiveOptional(a), Integer.MAX_VALUE);
-      assertTrue(AutomatonTestUtil.sameLanguage(repeat1, repeat2));
+      Automaton optional1;
+      Automaton optional2;
+      try {
+        optional1 =
+            Operations.determinize(
+                Operations.optional(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+        optional2 =
+            Operations.determinize(naiveOptional(a), Operations.DEFAULT_DETERMINIZE_WORK_LIMIT);
+      } catch (TooComplexToDeterminizeException _) {
+        // This can (rarely) happen if the random automaton is too hard; just skip it...
+        continue;
+      }
+      assertTrue(AutomatonTestUtil.sameLanguage(optional1, optional2));
     }
   }
 

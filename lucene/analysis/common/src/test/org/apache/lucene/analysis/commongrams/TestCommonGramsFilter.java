@@ -273,7 +273,7 @@ public class TestCommonGramsFilter extends BaseTokenStreamTestCase {
   }
 
   /** Test CommonGramsQueryFilter when first and last words are stopwords. */
-  public void TestFirstAndLastStopWord() throws Exception {
+  public void testFirstAndLastStopWord() throws Exception {
     final String input = "the of";
     MockTokenizer wt = new MockTokenizer(MockTokenizer.WHITESPACE, false);
     wt.setReader(new StringReader(input));

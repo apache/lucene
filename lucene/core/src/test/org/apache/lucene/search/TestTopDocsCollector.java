@@ -318,8 +318,7 @@ public class TestTopDocsCollector extends LuceneTestCase {
 
   public void testSetMinCompetitiveScore() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));
     w.flush();
@@ -380,8 +379,7 @@ public class TestTopDocsCollector extends LuceneTestCase {
   public void testSharedCountCollectorManager() throws Exception {
     Query q = MatchAllDocsQuery.INSTANCE;
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc));
     w.flush();
@@ -402,8 +400,7 @@ public class TestTopDocsCollector extends LuceneTestCase {
 
   public void testTotalHits() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc));
     w.flush();
@@ -455,8 +452,7 @@ public class TestTopDocsCollector extends LuceneTestCase {
 
   public void testRelationVsTopDocsCount() throws Exception {
     try (Directory dir = newDirectory();
-        IndexWriter w =
-            new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE))) {
+        IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE))) {
       Document doc = new Document();
       doc.add(new TextField("f", "foo bar", Store.NO));
       w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));
@@ -486,8 +482,7 @@ public class TestTopDocsCollector extends LuceneTestCase {
 
   public void testConcurrentMinScore() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter w =
-        new IndexWriter(dir, newIndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE));
+    IndexWriter w = new IndexWriter(dir, newIndexWriterConfig(NoMergePolicy.INSTANCE));
     Document doc = new Document();
     w.addDocuments(Arrays.asList(doc, doc, doc, doc, doc));
     w.flush();

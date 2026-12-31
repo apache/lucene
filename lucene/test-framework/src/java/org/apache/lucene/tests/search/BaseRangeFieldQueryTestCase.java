@@ -278,18 +278,23 @@ public abstract class BaseRangeFieldQueryTestCase extends LuceneTestCase {
       int rv = random().nextInt(4);
       Query query;
       Range.QueryType queryType;
-      if (rv == 0) {
-        queryType = Range.QueryType.INTERSECTS;
-        query = newIntersectsQuery(queryRange);
-      } else if (rv == 1) {
-        queryType = Range.QueryType.CONTAINS;
-        query = newContainsQuery(queryRange);
-      } else if (rv == 2) {
-        queryType = Range.QueryType.WITHIN;
-        query = newWithinQuery(queryRange);
-      } else {
-        queryType = Range.QueryType.CROSSES;
-        query = newCrossesQuery(queryRange);
+      switch (rv) {
+        case 0 -> {
+          queryType = Range.QueryType.INTERSECTS;
+          query = newIntersectsQuery(queryRange);
+        }
+        case 1 -> {
+          queryType = Range.QueryType.CONTAINS;
+          query = newContainsQuery(queryRange);
+        }
+        case 2 -> {
+          queryType = Range.QueryType.WITHIN;
+          query = newWithinQuery(queryRange);
+        }
+        default -> {
+          queryType = Range.QueryType.CROSSES;
+          query = newCrossesQuery(queryRange);
+        }
       }
 
       if (VERBOSE) {

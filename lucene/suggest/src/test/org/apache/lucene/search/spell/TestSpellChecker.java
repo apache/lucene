@@ -365,7 +365,7 @@ public class TestSpellChecker extends LuceneTestCase {
   }
 
   private void addwords(IndexReader r, SpellChecker sc, String field) throws IOException {
-    sc.indexDictionary(new LuceneDictionary(r, field), newIndexWriterConfig(null), false);
+    sc.indexDictionary(new LuceneDictionary(r, field), newIndexWriterConfig(), false);
   }
 
   private int numdoc() throws IOException {
@@ -413,7 +413,7 @@ public class TestSpellChecker extends LuceneTestCase {
         AlreadyClosedException.class,
         () -> {
           spellChecker.indexDictionary(
-              new LuceneDictionary(r, field), newIndexWriterConfig(null), false);
+              new LuceneDictionary(r, field), newIndexWriterConfig(), false);
         });
 
     expectThrows(
