@@ -32,6 +32,9 @@ Optimizations
 * GITHUB#16956: Merges that reuse an existing HNSW graph no longer read the query vector of every
   copied node, which slowed the graph copy by 2.4x to 10x in one benchmark. (Ankur Goel)
 
+* GITHUB#17219: Speed up flushes and merges of multi-valued SortedSetDocValues fields by
+  avoiding unnecessary buffering of ordinals. (Ge Song)
+
 Bug Fixes
 ---------------------
 (No changes)
