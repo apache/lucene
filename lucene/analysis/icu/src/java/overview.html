@@ -72,7 +72,8 @@ algorithm.
 <h3>Tokenizing multilanguage text</h3>
 <pre><code class="language-java">
   // This tokenizer will work well in general for most languages.
-  Tokenizer tokenizer = new ICUTokenizer(reader);
+  Tokenizer tokenizer = new ICUTokenizer();
+  tokenizer.setReader(reader);
 </code></pre>
 <hr>
 <h1><a id="collation">Collation</a></h1>
@@ -117,14 +118,13 @@ algorithm.
   Directory dir = FSDirectory.open(indexPath);
   IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig(analyzer));
   Document doc = new Document();
-  doc.add(new Field("content", "\u0633\u0627\u0628",
-                    Field.Store.YES, Field.Index.ANALYZED));
+  doc.add(new TextField("content", "\u0633\u0627\u0628", Field.Store.YES));
   writer.addDocument(doc);
   writer.close();
-  IndexSearcher is = new IndexSearcher(dir, true);
+  IndexReader ir = DirectoryReader.open(dir);
+  IndexSearcher is = new IndexSearcher(ir);
 
   QueryParser aqp = new QueryParser("content", analyzer);
-  aqp.setAnalyzeRangeTerms(true);
 
   // Unicode order would include U+0633 in [ U+062F - U+0698 ], but Farsi
   // orders the U+0698 character before the U+0633 character, so the single
@@ -132,34 +132,37 @@ algorithm.
   // with a Farsi Collator (or an Arabic one for the case when Farsi is not
   // supported).
   ScoreDoc[] result
-    = is.search(aqp.parse("[ \u062F TO \u0698 ]"), null, 1000).scoreDocs;
+    = is.search(aqp.parse("[ \u062F TO \u0698 ]"), 1000).scoreDocs;
   assertEquals("The index Term should not be included.", 0, result.length);
 </code></pre>
 
 <h3>Danish Sorting</h3>
 <pre><code class="language-java">
-  Analyzer analyzer
-    = new ICUCollationKeyAnalyzer(Collator.getInstance(new ULocale("da", "dk")));
+  Collator collator = Collator.getInstance(new ULocale("da", "dk"));
+  Analyzer analyzer = new ICUCollationKeyAnalyzer(collator);
   Path indexPath = Files.createTempDirectory("tempIndex");
   Directory dir = FSDirectory.open(indexPath);
   IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig(analyzer));
   String[] tracer = new String[] { "A", "B", "C", "D", "E" };
   String[] data = new String[] { "HAT", "HUT", "H\u00C5T", "H\u00D8T", "HOT" };
   String[] sortedTracerOrder = new String[] { "A", "E", "B", "D", "C" };
+  ICUCollationDocValuesField dvField = new ICUCollationDocValuesField("contents", collator);
   for (int i = 0 ; i &lt; data.length ; ++i) {
     Document doc = new Document();
-    doc.add(new Field("tracer", tracer[i], Field.Store.YES, Field.Index.NO));
-    doc.add(new Field("contents", data[i], Field.Store.NO, Field.Index.ANALYZED));
+    doc.add(new StoredField("tracer", tracer[i]));
+    doc.add(new TextField("contents", data[i], Field.Store.NO));
+    dvField.setStringValue(data[i]);
+    doc.add(dvField);
     writer.addDocument(doc);
   }
   writer.close();
-  IndexSearcher searcher = new IndexSearcher(dir, true);
-  Sort sort = new Sort();
-  sort.setSort(new SortField("contents", SortField.STRING));
-  Query query = new MatchAllDocsQuery();
-  ScoreDoc[] result = searcher.search(query, null, 1000, sort).scoreDocs;
+  IndexReader ir = DirectoryReader.open(dir);
+  IndexSearcher searcher = new IndexSearcher(ir);
+  Sort sort = new Sort(new SortField("contents", SortField.Type.STRING));
+  Query query = MatchAllDocsQuery.INSTANCE;
+  ScoreDoc[] result = searcher.search(query, 1000, sort).scoreDocs;
   for (int i = 0 ; i &lt; result.length ; ++i) {
-    Document doc = searcher.doc(result[i].doc);
+    Document doc = searcher.storedFields().document(result[i].doc);
     assertEquals(sortedTracerOrder[i], doc.getValues("tracer")[0]);
   }
 </code></pre>
@@ -173,13 +176,14 @@ algorithm.
   Directory dir = FSDirectory.open(indexPath);
   IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig(analyzer));
   Document doc = new Document();
-  doc.add(new Field("contents", "DIGY", Field.Store.NO, Field.Index.ANALYZED));
+  doc.add(new TextField("contents", "DIGY", Field.Store.NO));
   writer.addDocument(doc);
   writer.close();
-  IndexSearcher is = new IndexSearcher(dir, true);
+  IndexReader ir = DirectoryReader.open(dir);
+  IndexSearcher is = new IndexSearcher(ir);
   QueryParser parser = new QueryParser("contents", analyzer);
   Query query = parser.parse("d\u0131gy");   // U+0131: dotless i
-  ScoreDoc[] result = is.search(query, null, 1000).scoreDocs;
+  ScoreDoc[] result = is.search(query, 1000).scoreDocs;
   assertEquals("The index Term should be included.", 1, result.length);
 </code></pre>
 
@@ -335,8 +339,7 @@ and
 </code></pre>
 <h3>Transliterate Serbian Cyrillic to Serbian Latin</h3>
 <pre><code class="language-java">
-  //
-  This filter will map Serbian Cyrillic to Serbian Latin according to BGN rules
+  // This filter will map Serbian Cyrillic to Serbian Latin according to BGN rules
   TokenStream tokenstream = new ICUTransformFilter(tokenizer, Transliterator.getInstance("Serbian-Latin/BGN"));
 </code></pre>
 <hr>

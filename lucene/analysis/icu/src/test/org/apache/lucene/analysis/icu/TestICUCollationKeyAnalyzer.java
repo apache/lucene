@@ -64,6 +64,15 @@ public class TestICUCollationKeyAnalyzer extends CollationTestBase {
         analyzer, firstRangeBeginning, firstRangeEnd, secondRangeBeginning, secondRangeEnd);
   }
 
+  public void testNormalize() throws Exception {
+    // Query parsers analyze range terms with Analyzer#normalize, so it must produce the same
+    // collation keys as the ones that get indexed
+    assertEquals(firstRangeBeginning, analyzer.normalize("content", firstRangeBeginningOriginal));
+    assertEquals(firstRangeEnd, analyzer.normalize("content", firstRangeEndOriginal));
+    assertEquals(secondRangeBeginning, analyzer.normalize("content", secondRangeBeginningOriginal));
+    assertEquals(secondRangeEnd, analyzer.normalize("content", secondRangeEndOriginal));
+  }
+
   public void testThreadSafe() throws Exception {
     int iters = 20 * RANDOM_MULTIPLIER;
     for (int i = 0; i < iters; i++) {

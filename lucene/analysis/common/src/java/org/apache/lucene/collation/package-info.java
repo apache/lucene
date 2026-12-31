@@ -87,8 +87,7 @@
  *   writer.close();
  *   IndexReader ir = DirectoryReader.open(dir);
  *   IndexSearcher searcher = new IndexSearcher(ir);
- *   Sort sort = new Sort();
- *   sort.setSort(new SortField("contents", SortField.Type.STRING));
+ *   Sort sort = new Sort(new SortField("contents", SortField.Type.STRING));
  *   Query query = MatchAllDocsQuery.INSTANCE;
  *   ScoreDoc[] result = searcher.search(query, 1000, sort).scoreDocs;
  *   for (int i = 0 ; i &lt; result.length ; ++i) {

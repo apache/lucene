@@ -20,6 +20,7 @@ import com.ibm.icu.text.Collator;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.core.KeywordTokenizer;
 import org.apache.lucene.collation.CollationKeyAnalyzer;
+import org.apache.lucene.util.AttributeFactory;
 
 /**
  * Configures {@link KeywordTokenizer} with {@link ICUCollationAttributeFactory}.
@@ -59,6 +60,11 @@ public final class ICUCollationKeyAnalyzer extends Analyzer {
    */
   public ICUCollationKeyAnalyzer(Collator collator) {
     this.factory = new ICUCollationAttributeFactory(collator);
+  }
+
+  @Override
+  protected AttributeFactory attributeFactory(String fieldName) {
+    return factory;
   }
 
   @Override
