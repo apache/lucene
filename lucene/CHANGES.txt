@@ -223,6 +223,11 @@ API Changes
 * GITHUB#16286: Remove BinaryDocValues#binaryValues, which was added in 10.6.0 and deprecated in
   10.6.2. Use advanceExact and binaryValue instead. (Martijn van Groningen)
 
+* GITHUB#17159: The spatial-extras module no longer depends on the s2-geometry library. The few
+  functions of that library that S2PrefixTree needs are now part of Lucene, and
+  S2ShapeFactory#getS2CellShape takes org.apache.lucene.spatial.prefix.tree.S2CellId instead of
+  com.google.common.geometry.S2CellId. The indexed cells do not change. (Dawid Weiss)
+
 New Features
 ---------------------
 * GITHUB#17182: Add AzerbaijaniAnalyzer (org.apache.lucene.analysis.az): the Snowball Azerbaijani stemmer

@@ -17,9 +17,6 @@
 
 package org.apache.lucene.spatial.prefix.tree;
 
-import com.google.common.geometry.S2CellId;
-import com.google.common.geometry.S2LatLng;
-import com.google.common.geometry.S2Projections;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.lucene.util.BytesRef;
@@ -108,7 +105,7 @@ public class S2PrefixTree extends SpatialPrefixTree {
     if (dist == 0) {
       return maxLevels;
     }
-    int level = S2Projections.MAX_WIDTH.getMinLevel(dist * DistanceUtils.DEGREES_TO_RADIANS);
+    int level = S2CellId.minLevelForMaxWidth(dist * DistanceUtils.DEGREES_TO_RADIANS);
     int roundLevel = level % arity != 0 ? 1 : 0;
     level = level / arity + roundLevel;
     return Math.min(maxLevels, level + 1);
@@ -119,7 +116,7 @@ public class S2PrefixTree extends SpatialPrefixTree {
     if (level == 0) {
       return 180;
     }
-    return S2Projections.MAX_WIDTH.getValue(arity * (level - 1)) * DistanceUtils.RADIANS_TO_DEGREES;
+    return S2CellId.maxWidth(arity * (level - 1)) * DistanceUtils.RADIANS_TO_DEGREES;
   }
 
   @Override
@@ -143,9 +140,7 @@ public class S2PrefixTree extends SpatialPrefixTree {
       return super.getTreeCellIterator(shape, detailLevel);
     }
     Point p = (Point) shape;
-    S2CellId id =
-        S2CellId.fromLatLng(S2LatLng.fromDegrees(p.getY(), p.getX()))
-            .parent(arity * (detailLevel - 1));
+    S2CellId id = S2CellId.fromLatLngDegrees(p.getY(), p.getX()).parent(arity * (detailLevel - 1));
     List<Cell> cells = new ArrayList<>(detailLevel);
     for (int i = 0; i < detailLevel - 1; i++) {
       cells.add(new S2PrefixTreeCell(this, id.parent(i * arity)));

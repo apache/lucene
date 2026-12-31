@@ -17,11 +17,9 @@
 
 package org.apache.lucene.spatial.spatial4j;
 
-import com.google.common.geometry.S2Cell;
-import com.google.common.geometry.S2CellId;
-import com.google.common.geometry.S2Point;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.lucene.spatial.prefix.tree.S2CellId;
 import org.apache.lucene.spatial.prefix.tree.S2ShapeFactory;
 import org.apache.lucene.spatial3d.geom.GeoBBox;
 import org.apache.lucene.spatial3d.geom.GeoBBoxFactory;
@@ -250,17 +248,16 @@ public class Geo3dShapeFactory implements S2ShapeFactory {
 
   @Override
   public Shape getS2CellShape(S2CellId cellId) {
-    S2Cell cell = new S2Cell(cellId);
-    GeoPoint point1 = getGeoPoint(cell.getVertexRaw(0));
-    GeoPoint point2 = getGeoPoint(cell.getVertexRaw(1));
-    GeoPoint point3 = getGeoPoint(cell.getVertexRaw(2));
-    GeoPoint point4 = getGeoPoint(cell.getVertexRaw(3));
+    GeoPoint point1 = getGeoPoint(cellId.getVertexRaw(0));
+    GeoPoint point2 = getGeoPoint(cellId.getVertexRaw(1));
+    GeoPoint point3 = getGeoPoint(cellId.getVertexRaw(2));
+    GeoPoint point4 = getGeoPoint(cellId.getVertexRaw(3));
     return new Geo3dShape<>(
         GeoS2ShapeFactory.makeGeoS2Shape(planetModel, point1, point2, point3, point4), context);
   }
 
-  private GeoPoint getGeoPoint(S2Point point) {
-    return planetModel.createSurfacePoint(point.get(0), point.get(1), point.get(2));
+  private GeoPoint getGeoPoint(double[] xyz) {
+    return planetModel.createSurfacePoint(xyz[0], xyz[1], xyz[2]);
   }
 
   /**
