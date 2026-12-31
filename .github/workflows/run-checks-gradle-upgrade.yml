@@ -91,7 +91,7 @@ jobs:
           curl -sSfL -o "$MIRROR/$VERSION/gradle-wrapper.jar" \
             "https://raw.githubusercontent.com/gradle/gradle/v$VERSION/gradle/wrapper/gradle-wrapper.jar"
           # A tampered copy for the negative test.
-          cp -r "$MIRROR" "$MIRROR-bad"
+          cp -R "$MIRROR" "$MIRROR-bad"
           echo x >> "$MIRROR-bad/$VERSION/gradle-wrapper.jar"
           echo x >> "$MIRROR-bad/$VERSION/gradle-$VERSION-bin.zip"
 
