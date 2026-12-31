@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.RamUsageEstimator;
 import org.junit.Assert;
 
@@ -41,11 +42,10 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
   public void testReuse() throws IOException {
     AtomicInteger allocations = new AtomicInteger(0);
     ByteBuffersDataOutput.ByteBufferRecycler reuser =
-        new ByteBuffersDataOutput.ByteBufferRecycler(
-            (size) -> {
-              allocations.incrementAndGet();
-              return ByteBuffer.allocate(size);
-            });
+        new ByteBuffersDataOutput.ByteBufferRecycler(size -> {
+          allocations.incrementAndGet();
+          return ByteBuffer.allocate(size);
+        });
 
     ByteBuffersDataOutput o =
         new ByteBuffersDataOutput(
@@ -198,6 +198,33 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
         ArrayUtil.copyOfSubArray(bytes, offset, offset + len), o.toArrayCopy());
   }
 
+  public void testWriteLongStringUnpairedHighSurrogateBeforePair() throws IOException {
+    String s = "a".repeat(1022) + "\uD83D" + "\uD83D\uDE00" + "b".repeat(2000);
+    assertWriteStringMatchesBytesRef(s);
+  }
+
+  public void testWriteLongStringRandomSurrogates() throws IOException {
+    Random r = random();
+    char[] alphabet = {'a', '\u00e9', '\u4e2d', '\uD83D', '\uDE00', '\uD800', '\uDFFF'};
+    char[] chars = new char[TestUtil.nextInt(r, 1025, 5000)];
+    for (int i = 0; i < chars.length; i++) {
+      chars[i] = alphabet[r.nextInt(alphabet.length)];
+    }
+    assertWriteStringMatchesBytesRef(new String(chars));
+  }
+
+  private static void assertWriteStringMatchesBytesRef(String s) throws IOException {
+    BytesRef expected = new BytesRef(s);
+    ByteBuffersDataOutput out = new ByteBuffersDataOutput();
+    out.writeString(s);
+
+    ByteBuffersDataInput in = out.toDataInput();
+    assertEquals(expected.length, in.readVInt());
+    byte[] actual = new byte[expected.length];
+    in.readBytes(actual, 0, actual.length);
+    assertEquals(expected, new BytesRef(actual));
+  }
+
   public void testCopyBytesOnHeap() throws IOException {
     byte[] bytes = new byte[1024 * 8 + 10];
     random().nextBytes(bytes);
@@ -230,6 +257,62 @@ public final class TestByteBuffersDataOutput extends BaseDataOutputTestCase<Byte
     o.copyBytes(in, len);
     Assert.assertArrayEquals(
         o.toArrayCopy(), ArrayUtil.copyOfSubArray(bytes, offset, offset + len));
+  }
+
+  public void testCopyBytesOver2GBOnHeap() throws IOException {
+    checkCopyBytesOver2GB(false);
+  }
+
+  public void testCopyBytesOver2GBOnDirectByteBuffer() throws IOException {
+    checkCopyBytesOver2GB(true);
+  }
+
+  /**
+   * Copies more than 2GB without actually holding that much data: the input is a mock that only
+   * counts the bytes it was asked for and all the blocks of the output are views over the same,
+   * small buffer.
+   */
+  private void checkCopyBytesOver2GB(boolean direct) throws IOException {
+    int blockBits = 20;
+    int blockSize = 1 << blockBits;
+    ByteBuffer shared =
+        direct ? ByteBuffer.allocateDirect(blockSize) : ByteBuffer.allocate(blockSize);
+
+    ByteBuffersDataOutput o =
+        new ByteBuffersDataOutput(
+            blockBits,
+            blockBits,
+            size -> shared.duplicate().limit(size),
+            ByteBuffersDataOutput.NO_REUSE);
+
+    long[] bytesRead = new long[1];
+    DataInput in =
+        new DataInput() {
+          @Override
+          public byte readByte() {
+            bytesRead[0]++;
+            return 0;
+          }
+
+          @Override
+          public void readBytes(byte[] b, int offset, int len) {
+            bytesRead[0] += len;
+          }
+
+          @Override
+          public void skipBytes(long numBytes) {
+            throw new UnsupportedOperationException();
+          }
+        };
+
+    // Start in the middle of a block.
+    int prefix = TestUtil.nextInt(random(), 0, blockSize);
+    o.writeBytes(new byte[prefix]);
+
+    long len = Integer.MAX_VALUE + (long) TestUtil.nextInt(random(), 1, 3 * blockSize);
+    o.copyBytes(in, len);
+    Assert.assertEquals(len, bytesRead[0]);
+    Assert.assertEquals(prefix + len, o.size());
   }
 
   public void testToBufferListReturnsReadOnlyBuffers() throws Exception {

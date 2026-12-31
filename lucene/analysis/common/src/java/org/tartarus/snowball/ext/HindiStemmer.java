@@ -1,4 +1,4 @@
-// Generated from hindi.sbl by Snowball 3.0.0 - https://snowballstem.org/
+// Generated from hindi.sbl by Snowball 3.2.1 - https://snowballstem.org/
 
 package org.tartarus.snowball.ext;
 
@@ -7,12 +7,10 @@ import org.tartarus.snowball.Among;
 /**
  * This class implements the stemming algorithm defined by a snowball script.
  *
- * <p>Generated from hindi.sbl by Snowball 3.0.0 - https://snowballstem.org/
+ * <p>Generated from hindi.sbl by Snowball 3.2.1 - https://snowballstem.org/
  */
 @SuppressWarnings("unused")
 public class HindiStemmer extends org.tartarus.snowball.SnowballStemmer {
-
-  private static final long serialVersionUID = 1L;
   private static final java.lang.invoke.MethodHandles.Lookup methodObject =
       java.lang.invoke.MethodHandles.lookup();
 

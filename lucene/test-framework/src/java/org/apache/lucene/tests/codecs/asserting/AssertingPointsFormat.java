@@ -31,33 +31,33 @@ import org.apache.lucene.tests.index.AssertingLeafReader;
 import org.apache.lucene.tests.util.TestUtil;
 
 /** Just like the default point format but with additional asserts. */
-public final class AssertingPointsFormat extends PointsFormat {
-  private final PointsFormat in;
+public class AssertingPointsFormat extends PointsFormat {
+  private final PointsFormat delegate;
 
   /** Create a new AssertingPointsFormat */
   public AssertingPointsFormat() {
     this(TestUtil.getDefaultCodec().pointsFormat());
   }
 
-  /**
-   * Expert: Create an AssertingPointsFormat. This is only intended to pass special parameters for
-   * testing.
-   */
-  // TODO: can we randomize this a cleaner way? e.g. stored fields and vectors do
-  // this with a separate codec...
-  public AssertingPointsFormat(PointsFormat in) {
-    this.in = in;
+  /** Create an AssertingPointsFormat wrapping the specified format */
+  public AssertingPointsFormat(PointsFormat delegate) {
+    this.delegate = delegate;
   }
 
   @Override
   public PointsWriter fieldsWriter(SegmentWriteState state) throws IOException {
-    return new AssertingPointsWriter(state, in.fieldsWriter(state));
+    return new AssertingPointsWriter(state, delegate.fieldsWriter(state));
   }
 
   @Override
   public PointsReader fieldsReader(SegmentReadState state) throws IOException {
     return new AssertingPointsReader(
-        state.segmentInfo.maxDoc(), in.fieldsReader(state), state.fieldInfos, false);
+        state.segmentInfo.maxDoc(), delegate.fieldsReader(state), state.fieldInfos, false);
+  }
+
+  @Override
+  public String toString() {
+    return "AssertingPointsFormat{" + "delegate=" + delegate + "}";
   }
 
   static class AssertingPointsReader extends PointsReader {
@@ -94,7 +94,7 @@ public final class AssertingPointsFormat extends PointsFormat {
       if (values == null) {
         return null;
       }
-      return new AssertingLeafReader.AssertingPointValues(values, maxDoc);
+      return new AssertingLeafReader.AssertingPointValues(values, maxDoc, merging);
     }
 
     @Override
@@ -131,6 +131,14 @@ public final class AssertingPointsFormat extends PointsFormat {
 
     @Override
     public void merge(MergeState mergeState) throws IOException {
+      PointsReader[] readers = mergeState.pointsReaders;
+      for (int i = 0; i < readers.length; i++) {
+        if (readers[i] != null && readers[i] instanceof AssertingPointsReader == false) {
+          readers[i] =
+              new AssertingPointsReader(
+                  mergeState.maxDocs[i], readers[i], mergeState.fieldInfos[i], true);
+        }
+      }
       in.merge(mergeState);
     }
 

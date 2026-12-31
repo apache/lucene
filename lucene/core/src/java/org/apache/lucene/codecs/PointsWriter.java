@@ -165,6 +165,11 @@ public abstract class PointsWriter implements Closeable {
                                   // values:
                                   return Relation.CELL_CROSSES_QUERY;
                                 }
+
+                                @Override
+                                public void grow(int count) {
+                                  mergedVisitor.grow(count);
+                                }
                               });
                     }
                   }

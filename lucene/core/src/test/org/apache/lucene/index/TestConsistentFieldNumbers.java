@@ -34,9 +34,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
       Directory dir = newDirectory();
       IndexWriter writer =
           new IndexWriter(
-              dir,
-              newIndexWriterConfig(new MockAnalyzer(random()))
-                  .setMergePolicy(NoMergePolicy.INSTANCE));
+              dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
       Document d1 = new Document();
       d1.add(new TextField("f1", "first field", Field.Store.YES));
@@ -47,9 +45,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
         writer.close();
         writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE));
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
       } else {
         writer.commit();
       }
@@ -99,9 +95,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
     Directory dir2 = newDirectory();
     IndexWriter writer =
         new IndexWriter(
-            dir1,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir1, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document d1 = new Document();
     d1.add(new TextField("f1", "first field", Field.Store.YES));
@@ -111,9 +105,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
     writer.close();
     writer =
         new IndexWriter(
-            dir2,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir2, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
 
     Document d2 = new Document();
     d2.add(new TextField("f2", "second field", Field.Store.YES));
@@ -126,9 +118,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
 
     writer =
         new IndexWriter(
-            dir1,
-            newIndexWriterConfig(new MockAnalyzer(random()))
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            dir1, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
     writer.addIndexes(dir2);
     writer.close();
 
@@ -157,9 +147,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
       {
         IndexWriter writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE));
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
         Document d = new Document();
         d.add(new TextField("f1", "d1 first field", Field.Store.YES));
         d.add(new TextField("f2", "d1 second field", Field.Store.YES));
@@ -175,9 +163,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
       {
         IndexWriter writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE));
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
         Document d = new Document();
         d.add(new TextField("f1", "d2 first field", Field.Store.YES));
         d.add(new StoredField("f3", new byte[] {1, 2, 3}));
@@ -197,9 +183,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
       {
         IndexWriter writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE));
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
         Document d = new Document();
         d.add(new TextField("f1", "d3 first field", Field.Store.YES));
         d.add(new TextField("f2", "d3 second field", Field.Store.YES));
@@ -224,9 +208,7 @@ public class TestConsistentFieldNumbers extends LuceneTestCase {
       {
         IndexWriter writer =
             new IndexWriter(
-                dir,
-                newIndexWriterConfig(new MockAnalyzer(random()))
-                    .setMergePolicy(NoMergePolicy.INSTANCE));
+                dir, newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE));
         writer.deleteDocuments(new Term("f1", "d1"));
         // nuke the first segment entirely so that the segment with gaps is
         // loaded first!

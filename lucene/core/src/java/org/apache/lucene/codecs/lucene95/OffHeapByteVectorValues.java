@@ -18,6 +18,7 @@
 package org.apache.lucene.codecs.lucene95;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.codecs.lucene90.IndexedDISI;
@@ -193,8 +194,7 @@ public abstract class OffHeapByteVectorValues extends ByteVectorValues implement
 
   private static class SparseOffHeapVectorValues extends OffHeapByteVectorValues {
     private final DirectMonotonicReader ordToDoc;
-    private final IndexedDISI disi;
-    // dataIn was used to init a new IndexedDIS for #randomAccess()
+    // used to create a new IndexedDISI for each #iterator()
     private final IndexInput dataIn;
     private final OrdToDocDISIReaderConfiguration configuration;
 
@@ -220,14 +220,6 @@ public abstract class OffHeapByteVectorValues extends ByteVectorValues implement
           dataIn.randomAccessSlice(configuration.addressesOffset, configuration.addressesLength);
       this.dataIn = dataIn;
       this.ordToDoc = DirectMonotonicReader.getInstance(configuration.meta, addressesData);
-      this.disi =
-          new IndexedDISI(
-              dataIn,
-              configuration.docsWithFieldOffset,
-              configuration.docsWithFieldLength,
-              configuration.jumpTableEntryCount,
-              configuration.denseRankPower,
-              configuration.size);
     }
 
     @Override
@@ -249,7 +241,18 @@ public abstract class OffHeapByteVectorValues extends ByteVectorValues implement
 
     @Override
     public DocIndexIterator iterator() {
-      return IndexedDISI.asDocIndexIterator(disi);
+      try {
+        return IndexedDISI.asDocIndexIterator(
+            new IndexedDISI(
+                dataIn,
+                configuration.docsWithFieldOffset,
+                configuration.docsWithFieldLength,
+                configuration.jumpTableEntryCount,
+                configuration.denseRankPower,
+                configuration.size));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
 
     @Override
@@ -279,7 +282,7 @@ public abstract class OffHeapByteVectorValues extends ByteVectorValues implement
       return new VectorScorer() {
         @Override
         public float score() throws IOException {
-          return scorer.score(copy.disi.index());
+          return scorer.score(iterator.index());
         }
 
         @Override

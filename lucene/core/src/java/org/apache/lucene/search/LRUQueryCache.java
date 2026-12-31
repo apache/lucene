@@ -64,22 +64,24 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * <p>This class is thread-safe.
  *
  * <p>Internally, the cache is split into multiple partitions to reduce lock contention. Each cache
- * entry is keyed by a composite of (segment, query), so the same query cached against different
- * segments results in separate cache entries that may reside in different partitions.
+ * entry is keyed by a composite of (segment, query), and entries are routed to a partition by the
+ * query alone, so all entries for a given query reside in the same partition. Each partition
+ * enforces its share of the maximum size and RAM budget and evicts its own least-recently-used
+ * entries.
  *
- * <p>Note that query eviction runs in linear time with the total number of entries in a partition
- * so this cache works best with {@link QueryCachingPolicy caching policies} that only cache on
- * "large" segments, and it is advised to not share this cache across too many indices.
+ * <p>Each cache entry holds the matching documents of one segment, so this cache works best with
+ * {@link QueryCachingPolicy caching policies} that only cache on "large" segments, and it is
+ * advised to not share this cache across too many indices.
  *
- * <p>A default query cache and policy instance is used in IndexSearcher. If you want to replace
- * those defaults it is typically done like this:
+ * <p>{@link IndexSearcher} does not use a query cache by default. Enabling one is typically done
+ * like this:
  *
  * <pre><code class="language-java">
- *   final int maxNumberOfCachedQueries = 256;
  *   final long maxRamBytesUsed = 50 * 1024L * 1024L; // 50MB
  *   // these cache and policy instances can be shared across several queries and readers
  *   // it is fine to eg. store them into static variables
- *   final QueryCache queryCache = new LRUQueryCache(maxNumberOfCachedQueries, maxRamBytesUsed);
+ *   final QueryCache queryCache =
+ *       new LRUQueryCache(LRUQueryCache.Config.builder(maxRamBytesUsed).build());
  *   final QueryCachingPolicy defaultCachingPolicy = new UsageTrackingQueryCachingPolicy();
  *   indexSearcher.setQueryCache(queryCache);
  *   indexSearcher.setQueryCachingPolicy(defaultCachingPolicy);
@@ -91,26 +93,23 @@ import org.apache.lucene.util.RoaringDocIdSet;
  * #getEvictionCount() number of evicted entries}). In case you would like to have more fine-grained
  * statistics, such as per-index or per-query-class statistics, it is possible to override various
  * callbacks: {@link #onHit}, {@link #onMiss}, {@link #onQueryCache}, {@link #onQueryEviction},
- * {@link #onDocIdSetCache}, {@link #onDocIdSetEviction} and {@link #onClear}. Note that because
- * cache entries are keyed by (segment, query) pairs, callbacks like {@link #onQueryCache} and
- * {@link #onQueryEviction} fire per cache entry, not per unique query. The same query will trigger
- * these callbacks multiple times if it is cached or evicted across different segments. Prefer the
- * newer unified callbacks {@link #onCacheEntryInserted} and {@link #onCacheEntryEvicted} which
- * provide the full context (segment key, query, total RAM) in a single call. It is better to not
- * perform heavy computations in these methods though since they are called synchronously and under
- * a lock.
+ * {@link #onDocIdSetCache}, {@link #onDocIdSetEviction} and {@link #onClear}. {@link #onQueryCache}
+ * and {@link #onQueryEviction} fire once per distinct query, while {@link #onDocIdSetCache} and
+ * {@link #onDocIdSetEviction} fire once per (segment, query) entry. It is better to not perform
+ * heavy computations in these methods though since they are called synchronously and under a lock.
  *
  * <p>Stale cache entries (from closed segments or cleared queries) are not removed inline during
  * cache operations. Instead, cleanup is performed either automatically by a background thread or
  * manually by the caller:
  *
  * <ul>
- *   <li>To enable automatic background cleanup, pass a {@link CacheCleanUpParameters} with a {@link
- *       java.util.concurrent.ScheduledThreadPoolExecutor} to the constructor. The cache will
- *       schedule periodic cleanup at the configured interval. The cache implements {@link
- *       java.io.Closeable} and must be closed to shut down the background scheduler.
- *   <li>If no {@link CacheCleanUpParameters} is provided (or it is {@code null}), the caller is
- *       responsible for invoking {@link #cleanUp()} periodically to remove stale entries.
+ *   <li>To enable automatic background cleanup, set {@link
+ *       Config.Builder#cacheCleanUpParameters(CacheCleanUpParameters)} with a {@link
+ *       java.util.concurrent.ScheduledThreadPoolExecutor}. The cache will schedule periodic cleanup
+ *       at the configured interval. The cache implements {@link java.io.Closeable} and must be
+ *       closed to shut down the background scheduler.
+ *   <li>If no {@link CacheCleanUpParameters} is provided, the caller is responsible for invoking
+ *       {@link #cleanUp()} periodically to remove stale entries.
  * </ul>
  *
  * @see QueryCachingPolicy
@@ -135,65 +134,25 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   private final ScheduledThreadPoolExecutor scheduler;
 
   /**
-   * Expert: Create a new instance that will cache at most <code>maxSize</code> cache entries (each
-   * entry being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory,
-   * only on leaves that satisfy {@code leavesToCache}.
+   * Create a new instance from the given {@link Config}.
    *
-   * <p>Also, clauses whose cost is {@code skipCacheFactor} times more than the cost of the
-   * top-level query will not be cached in order to not slow down queries too much.
+   * @see Config#builder(long)
    */
-  public LRUQueryCache(
-      int maxSize,
-      long maxRamBytesUsed,
-      Predicate<LeafReaderContext> leavesToCache,
-      float skipCacheFactor) {
-    this(maxSize, maxRamBytesUsed, leavesToCache, skipCacheFactor, 16, null);
-  }
-
-  /**
-   * Expert: Create a new instance that will cache at most <code>maxSize</code> cache entries (each
-   * entry being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory,
-   * only on leaves that satisfy {@code leavesToCache}. The cache is internally split into {@code
-   * numberOfPartitions} partitions to reduce lock contention.
-   *
-   * <p>Also, clauses whose cost is {@code skipCacheFactor} times more than the cost of the
-   * top-level query will not be cached in order to not slow down queries too much.
-   *
-   * <p>If {@code cacheCleanUpParameters} is provided with a {@link
-   * java.util.concurrent.ScheduledThreadPoolExecutor}, stale cache entries (from closed segments or
-   * cleared queries) will be removed automatically by a background thread at the configured
-   * interval. When using background cleanup, this cache must be {@link #close() closed} to shut
-   * down the scheduler. If {@code cacheCleanUpParameters} is {@code null}, the caller must invoke
-   * {@link #cleanUp()} manually to remove stale entries.
-   */
-  public LRUQueryCache(
-      int maxSize,
-      long maxRamBytesUsed,
-      Predicate<LeafReaderContext> leavesToCache,
-      float skipCacheFactor,
-      int numberOfPartitions,
-      CacheCleanUpParameters cacheCleanUpParameters) {
-    this.maxRamBytesUsed = maxRamBytesUsed;
-    this.leavesToCache = leavesToCache;
-    if (skipCacheFactor >= 1 == false) { // NaN >= 1 evaluates false
-      throw new IllegalArgumentException(
-          "skipCacheFactor must be no less than 1, get " + skipCacheFactor);
-    }
-    this.skipCacheFactor = skipCacheFactor;
-
-    // Note that reads on this LinkedHashMap trigger modifications on the linked list under the
-    // hood, so reading from multiple threads is not thread-safe. This is why it is wrapped in a
-    // Collections#synchronizedMap.
+  public LRUQueryCache(Config config) {
+    this.maxRamBytesUsed = config.maxRamBytesUsed;
+    this.leavesToCache = config.leavesToCache;
+    this.skipCacheFactor = config.skipCacheFactor;
     hitCount = new LongAdder();
     missCount = new LongAdder();
-    this.numberOfPartitions = numberOfPartitions;
+    this.numberOfPartitions = config.numberOfPartitions;
     this.lruQueryCachePartition = new LRUQueryCachePartition[numberOfPartitions];
-    int maxSizePerSegment = maxSize / this.numberOfPartitions;
-    long maxSizeInBytesPerSegment = (maxRamBytesUsed / this.numberOfPartitions);
+    int maxSizePerPartition = config.maxSize / this.numberOfPartitions;
+    long maxRamBytesUsedPerPartition = maxRamBytesUsed / this.numberOfPartitions;
     for (int i = 0; i < numberOfPartitions; i++) {
       lruQueryCachePartition[i] =
-          new LRUQueryCachePartition(maxSizePerSegment, maxSizeInBytesPerSegment);
+          new LRUQueryCachePartition(maxSizePerPartition, maxRamBytesUsedPerPartition);
     }
+    CacheCleanUpParameters cacheCleanUpParameters = config.cacheCleanUpParameters;
     if (cacheCleanUpParameters != null
         && cacheCleanUpParameters.getScheduledThreadPoolExecutor().isPresent()) {
       this.scheduler = cacheCleanUpParameters.getScheduledThreadPoolExecutor().get();
@@ -205,6 +164,16 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     } else {
       this.scheduler = null; // The caller prefer to manually clean up cache
     }
+  }
+
+  /**
+   * Create a new instance that will cache at most <code>maxSize</code> cache entries (each entry
+   * being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory, using
+   * the default settings of {@link Config#builder(long)}. Use {@link #LRUQueryCache(Config)} to
+   * change them.
+   */
+  public LRUQueryCache(int maxSize, long maxRamBytesUsed) {
+    this(Config.builder(maxRamBytesUsed).maxSize(maxSize).build());
   }
 
   public LRUQueryCachePartition[] getLruQueryCacheSegments() {
@@ -238,18 +207,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
    */
   public void setSkipCacheFactor(float skipCacheFactor) {
     this.skipCacheFactor = skipCacheFactor;
-  }
-
-  /**
-   * Create a new instance that will cache at most <code>maxSize</code> cache entries (each entry
-   * being a segment-query pair) with at most <code>maxRamBytesUsed</code> bytes of memory. Items
-   * will only be cached on leaves that have more than 10k documents and have more than half of the
-   * average documents per leave of the index. This should guarantee that all leaves from the upper
-   * {@link TieredMergePolicy tier} will be cached. Only clauses whose cost is at most 100x the cost
-   * of the top-level query will be cached in order to not hurt latency too much because of caching.
-   */
-  public LRUQueryCache(int maxSize, long maxRamBytesUsed) {
-    this(maxSize, maxRamBytesUsed, new MinSegmentSizePredicate(10000), 10);
   }
 
   // pkg-private for testing
@@ -318,97 +275,49 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   }
 
   /**
-   * Expert: callback when a cache entry is added to this cache. This is called once per (segment,
-   * query) pair, so the same query may trigger this callback multiple times when cached against
-   * different segments. Subclasses that need to track unique queries must perform their own
-   * deduplication.
+   * Expert: callback when a query is first cached. Fires once per distinct query (on its first
+   * {@code (segment, query)} entry), with the RAM used by the query itself, so subclasses can track
+   * unique cached queries without their own deduplication.
    *
    * <p>This method is purely a notification hook for subclasses. Internal bookkeeping (RAM
    * accounting, size tracking) is handled by the cache partitions.
    *
-   * @deprecated Use {@link #onCacheEntryInserted(Object, Query, long)} instead. In the current
-   *     partitioned cache structure, {@code onQueryCache} and {@code onDocIdSetCache} always fire
-   *     together for the same insertion event. This method will be removed in a future release.
    * @see #onQueryEviction
    * @lucene.experimental
    */
-  @Deprecated
   protected void onQueryCache(Query query, long ramBytesUsed) {}
 
   /**
-   * Expert: callback when a cache entry is evicted from this cache. This is called once per
-   * (segment, query) pair being evicted, so the same query may trigger this callback multiple times
-   * as its entries across different segments are evicted independently. Subclasses that need to
-   * track unique query evictions must perform their own deduplication.
+   * Expert: callback when a query's last cache entry is evicted. Fires once per distinct query
+   * (when its final {@code (segment, query)} entry goes), with the RAM reclaimed for the query
+   * itself.
    *
    * <p>This method is purely a notification hook for subclasses. Internal bookkeeping (RAM
    * accounting, size tracking) is handled by the cache partitions.
    *
-   * @deprecated Use {@link #onCacheEntryEvicted(Object, Query, long)} instead. In the current
-   *     partitioned cache structure, {@code onQueryEviction} and {@code onDocIdSetEviction} always
-   *     fire together for the same eviction event. This method will be removed in a future release.
    * @see #onQueryCache
    * @lucene.experimental
    */
-  @Deprecated
   protected void onQueryEviction(Query query, long ramBytesUsed) {}
 
   /**
-   * Expert: callback when a {@link DocIdSet} is added to this cache.
+   * Expert: callback when a {@link DocIdSet} is cached for a {@code (segment, query)} entry. Fires
+   * once per entry (i.e. once per segment for a given query), with the RAM used by the doc-id set
+   * plus this entry's overhead.
    *
-   * @deprecated Use {@link #onCacheEntryInserted(Object, Query, long)} instead. In the current
-   *     partitioned cache structure, {@code onQueryCache} and {@code onDocIdSetCache} always fire
-   *     together for the same insertion event. This method will be removed in a future release.
    * @see #onDocIdSetEviction
    * @lucene.experimental
    */
-  @Deprecated
   protected void onDocIdSetCache(Object readerCoreKey, long ramBytesUsed) {}
 
   /**
-   * Expert: callback when one or more {@link DocIdSet}s are removed from this cache.
+   * Expert: callback when a {@link DocIdSet} is removed from a {@code (segment, query)} entry.
+   * Fires once per entry evicted.
    *
-   * @deprecated Use {@link #onCacheEntryEvicted(Object, Query, long)} instead. In the current
-   *     partitioned cache structure, {@code onQueryEviction} and {@code onDocIdSetEviction} always
-   *     fire together for the same eviction event. This method will be removed in a future release.
    * @see #onDocIdSetCache
    * @lucene.experimental
    */
-  @Deprecated
   protected void onDocIdSetEviction(Object readerCoreKey, int numEntries, long sumRamBytesUsed) {}
-
-  /**
-   * Expert: callback when a cache entry (a segment-query pair) is inserted into this cache. This
-   * replaces the now-deprecated {@link #onQueryCache} and {@link #onDocIdSetCache} callbacks, which
-   * in the current partitioned cache structure always fire together for the same insertion event.
-   *
-   * <p>The {@code ramBytesUsed} parameter reflects the total RAM cost of this entry, including both
-   * the query key overhead and the cached {@link DocIdSet} value.
-   *
-   * @param readerCoreKey the core cache key of the segment this entry belongs to
-   * @param query the query whose results are being cached
-   * @param ramBytesUsed total RAM bytes used by this cache entry
-   * @see #onCacheEntryEvicted
-   * @lucene.experimental
-   */
-  protected void onCacheEntryInserted(Object readerCoreKey, Query query, long ramBytesUsed) {}
-
-  /**
-   * Expert: callback when a cache entry (a segment-query pair) is evicted from this cache. This
-   * replaces the now-deprecated {@link #onQueryEviction} and {@link #onDocIdSetEviction} callbacks,
-   * which in the current partitioned cache structure always fire together for the same eviction
-   * event.
-   *
-   * <p>The {@code ramBytesUsed} parameter reflects the total RAM cost of the evicted entry,
-   * including both the query key overhead and the cached {@link DocIdSet} value.
-   *
-   * @param readerCoreKey the core cache key of the segment this entry belonged to
-   * @param query the query whose cached results are being evicted
-   * @param ramBytesUsed total RAM bytes freed by this eviction
-   * @see #onCacheEntryInserted
-   * @lucene.experimental
-   */
-  protected void onCacheEntryEvicted(Object readerCoreKey, Query query, long ramBytesUsed) {}
 
   /**
    * Expert: callback when the cache is completely cleared.
@@ -613,44 +522,32 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
   private static CacheAndCount cacheIntoBitSet(BulkScorer scorer, int maxDoc) throws IOException {
     final FixedBitSet bitSet = new FixedBitSet(maxDoc);
-    int[] count = new int[1];
     scorer.score(
         new LeafCollector() {
-
-          private int[] buffer;
 
           @Override
           public void setScorer(Scorable scorer) {}
 
           @Override
           public void collect(int doc) {
-            count[0]++;
             bitSet.set(doc);
           }
 
           @Override
           public void collectRange(int min, int max) {
-            count[0] += max - min;
             bitSet.set(min, max);
           }
 
           @Override
-          public void collect(DocIdStream stream) {
-            if (buffer == null) {
-              buffer = new int[128];
-            }
-            for (int c = stream.intoArray(buffer); c != 0; c = stream.intoArray(buffer)) {
-              for (int i = 0; i < c; ++i) {
-                bitSet.set(buffer[i]);
-              }
-              count[0] += c;
-            }
+          public void collect(DocIdStream stream) throws IOException {
+            stream.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 0);
           }
         },
         null,
         0,
         DocIdSetIterator.NO_MORE_DOCS);
-    return new CacheAndCount(new BitDocIdSet(bitSet, count[0]), count[0]);
+    int count = bitSet.cardinality();
+    return new CacheAndCount(new BitDocIdSet(bitSet, count), count);
   }
 
   private static CacheAndCount cacheIntoRoaringDocIdSet(BulkScorer scorer, int maxDoc)
@@ -999,21 +896,32 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
     }
 
     /**
-     * Drop one reference to {@code query}'s canonical instance. On the last reference (1 -&gt; 0)
-     * the query is removed and its query bytes are returned so the caller can subtract them from
-     * {@link #ramBytesUsed}; otherwise returns 0. Must be called under the write lock.
+     * Drops one reference to {@code query}. If that was the last one, the query is removed and we
+     * hand back its {@link QueryRef} so the caller can subtract its bytes from {@link
+     * #ramBytesUsed}. Otherwise we return null. We signal "last reference" with a non-null ref and
+     * not with the byte count, because an {@link Accountable} query can report 0 bytes. Call this
+     * under the write lock.
      */
-    private long releaseQuery(Query query) {
+    private QueryRef releaseQuery(Query query) {
       assert writeLock.isHeldByCurrentThread();
       QueryRef ref = uniqueQueries.get(query);
       if (ref == null) {
-        return 0;
+        return null;
       }
       if (--ref.refCount == 0) {
         uniqueQueries.remove(query);
-        return ref.queryBytes;
+        return ref;
       }
-      return 0;
+      return null;
+    }
+
+    /**
+     * How many bytes one (segment, query) entry costs: its key overhead, its slot in the cache map,
+     * and the cached doc-id set. Both {@code putIfAbsent} and {@code remove} use this, so the bytes
+     * we add and subtract always match up.
+     */
+    private static long entryBytes(long perEntryBytes, CacheAndCount cached) {
+      return perEntryBytes + HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
     }
 
     void setMaxSize(int maxSize) {
@@ -1092,10 +1000,10 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       assert query instanceof ConstantScoreQuery == false;
 
       // Pre-calculate values outside lock. perEntryBytes is the query-independent per-entry
-      // overhead; the query object is accounted separately, once per distinct query.
+      // overhead. The query object is accounted separately, once per distinct query.
       long perEntryBytes = queryCacheKey.ramBytesUsed();
       IndexReader.CacheKey cacheKey = cacheHelper.getKey();
-      long cachedValueBytesUsed = HASHTABLE_RAM_BYTES_PER_ENTRY + cached.ramBytesUsed();
+      long entryBytes = entryBytes(perEntryBytes, cached);
 
       writeLock.lock();
       try {
@@ -1117,14 +1025,14 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
         cache.put(key, cached);
 
-        // Account the query object only on the first entry that references it in this partition.
-        long queryBytes = perEntryBytes + (firstReference ? ref.queryBytes : 0);
+        // The query is accounted once per distinct query (on its first reference). The per-entry
+        // overhead and the cached doc-id set are accounted per (segment, query) entry.
         QueryMetadata metadata = new QueryMetadata(canonical, perEntryBytes);
         uniqueCacheKeys.putIfAbsent(key, metadata);
-        onQueryCache(key, queryBytes);
-        onDocIdSetCache(cacheKey, cachedValueBytesUsed);
-        LRUQueryCache.this.onCacheEntryInserted(
-            cacheKey, canonical, queryBytes + cachedValueBytesUsed);
+        if (firstReference) {
+          onQueryCache(key, ref.queryBytes);
+        }
+        onDocIdSetCache(cacheKey, entryBytes);
         evictIfNecessary();
       } finally {
         writeLock.unlock();
@@ -1156,11 +1064,6 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
       writeLock.lock();
       try {
         CacheAndCount cacheAndCount = cache.remove(queryCacheKey);
-        long docIdSetBytes = 0;
-        if (cacheAndCount != null) {
-          docIdSetBytes = HASHTABLE_RAM_BYTES_PER_ENTRY + cacheAndCount.ramBytesUsed();
-          onDocIdSetEviction(queryCacheKey.cacheKey, 1, docIdSetBytes);
-        }
         long perEntryBytes;
         boolean tracked;
         if (knownPerEntryBytes >= 0) {
@@ -1171,17 +1074,18 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
           tracked = queryMetadata != null && queryMetadata.query != null;
           perEntryBytes = tracked ? queryMetadata.queryRamBytesUsed : 0;
         }
-        long queryBytes = 0;
-        if (tracked) {
-          // Drop this entry's reference to the query; reclaim the query bytes on the last
-          // reference.
-          long releasedQueryBytes = releaseQuery(queryCacheKey.query);
-          queryBytes = perEntryBytes + releasedQueryBytes;
-          onQueryEviction(queryCacheKey, queryBytes);
+
+        // Per (segment, query) entry: the cached doc-id set plus this entry's overhead.
+        long entryBytes = 0;
+        if (cacheAndCount != null) {
+          entryBytes = entryBytes(perEntryBytes, cacheAndCount);
+          onDocIdSetEviction(queryCacheKey.cacheKey, 1, entryBytes);
         }
-        if (cacheAndCount != null || queryBytes > 0) {
-          LRUQueryCache.this.onCacheEntryEvicted(
-              queryCacheKey.cacheKey, queryCacheKey.query, queryBytes + docIdSetBytes);
+
+        // Once per distinct query: reclaim the query bytes when its last entry goes.
+        QueryRef released = tracked ? releaseQuery(queryCacheKey.query) : null;
+        if (released != null) {
+          onQueryEviction(queryCacheKey, released.queryBytes);
         }
       } finally {
         writeLock.unlock();
@@ -1351,14 +1255,17 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
   }
 
   /**
-   * Configuration for automatic background cache cleanup. When provided to the {@link
-   * LRUQueryCache} constructor, a background thread will periodically invoke {@link #cleanUp()} to
-   * remove stale entries from closed segments or cleared queries.
+   * Configuration for automatic background cache cleanup. When set through {@link
+   * Config.Builder#cacheCleanUpParameters(CacheCleanUpParameters)}, a background thread will
+   * periodically invoke {@link #cleanUp()} to remove stale entries from closed segments or cleared
+   * queries.
    *
    * <p>The {@code scheduleDelayMs} parameter controls the fixed delay in milliseconds between
    * successive cleanup runs. The {@code scheduledThreadPoolExecutor} is the executor used to
    * schedule cleanup tasks. If the executor is {@code null}, no background cleanup is performed and
    * the caller must invoke {@link #cleanUp()} manually.
+   *
+   * @lucene.experimental
    */
   public static class CacheCleanUpParameters {
     private long scheduleDelayMs = 60 * 1000; // 1 minute
@@ -1376,6 +1283,153 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
     public Optional<ScheduledThreadPoolExecutor> getScheduledThreadPoolExecutor() {
       return scheduledThreadPoolExecutor;
+    }
+  }
+
+  /**
+   * Configuration for an {@link LRUQueryCache}, created through {@link #builder(long)}.
+   *
+   * @lucene.experimental
+   */
+  public static final class Config {
+    private final int maxSize;
+    private final long maxRamBytesUsed;
+    private final Predicate<LeafReaderContext> leavesToCache;
+    private final float skipCacheFactor;
+    private final int numberOfPartitions;
+    private final CacheCleanUpParameters cacheCleanUpParameters;
+
+    private Config(Builder builder, int numberOfPartitions) {
+      this.maxSize = builder.maxSize;
+      this.maxRamBytesUsed = builder.maxRamBytesUsed;
+      this.leavesToCache = builder.leavesToCache;
+      this.skipCacheFactor = builder.skipCacheFactor;
+      this.numberOfPartitions = numberOfPartitions;
+      this.cacheCleanUpParameters = builder.cacheCleanUpParameters;
+    }
+
+    /**
+     * Returns a builder for a cache that uses at most {@code maxRamBytesUsed} bytes of memory.
+     * {@code maxRamBytesUsed} must be positive. To turn caching off, use {@link
+     * IndexSearcher#setQueryCache(QueryCache)} with {@code null} instead.
+     */
+    public static Builder builder(long maxRamBytesUsed) {
+      return new Builder(maxRamBytesUsed);
+    }
+
+    /** Builder for {@link Config}. */
+    public static final class Builder {
+      private static final int DEFAULT_NUMBER_OF_PARTITIONS = 16;
+
+      private final long maxRamBytesUsed;
+      private int maxSize = Integer.MAX_VALUE;
+      private Predicate<LeafReaderContext> leavesToCache = new MinSegmentSizePredicate(10000);
+      private float skipCacheFactor = 10;
+      private int numberOfPartitions;
+      private boolean numberOfPartitionsSet;
+      private CacheCleanUpParameters cacheCleanUpParameters;
+
+      private Builder(long maxRamBytesUsed) {
+        this.maxRamBytesUsed = maxRamBytesUsed;
+      }
+
+      /**
+       * The maximum number of cache entries, each entry being a segment-query pair. Must be
+       * positive. By default, the number of entries is not limited and only {@code maxRamBytesUsed}
+       * bounds the cache.
+       */
+      public Builder maxSize(int maxSize) {
+        this.maxSize = maxSize;
+        return this;
+      }
+
+      /**
+       * Only cache on leaves that satisfy {@code leavesToCache}. By default, items are only cached
+       * on leaves that have at least 10k documents and more than half of the average documents per
+       * leaf of the index. This should guarantee that all leaves from the upper {@link
+       * TieredMergePolicy tier} will be cached.
+       */
+      public Builder leavesToCache(Predicate<LeafReaderContext> leavesToCache) {
+        this.leavesToCache = Objects.requireNonNull(leavesToCache, "leavesToCache");
+        return this;
+      }
+
+      /**
+       * Clauses whose cost is {@code skipCacheFactor} times more than the cost of the top-level
+       * query will not be cached in order to not slow down queries too much. Must be at least 1.
+       * Defaults to 10.
+       */
+      public Builder skipCacheFactor(float skipCacheFactor) {
+        this.skipCacheFactor = skipCacheFactor;
+        return this;
+      }
+
+      /**
+       * The number of partitions the cache is split into to reduce lock contention. {@code maxSize}
+       * and {@code maxRamBytesUsed} are divided evenly across partitions, rounding down. Must be a
+       * power of two, and no greater than {@code maxSize} if it is set. Defaults to 16, or to the
+       * largest power of two that is at most {@code maxSize} if {@code maxSize} is set and smaller.
+       */
+      public Builder numberOfPartitions(int numberOfPartitions) {
+        this.numberOfPartitions = numberOfPartitions;
+        this.numberOfPartitionsSet = true;
+        return this;
+      }
+
+      /**
+       * Remove stale entries in the background on the given executor. The cache takes ownership of
+       * the executor and shuts it down in {@link LRUQueryCache#close()}, so it must not be shared.
+       * By default, there is no background cleanup and {@link LRUQueryCache#cleanUp()} must be
+       * called manually.
+       */
+      public Builder cacheCleanUpParameters(CacheCleanUpParameters cacheCleanUpParameters) {
+        this.cacheCleanUpParameters =
+            Objects.requireNonNull(cacheCleanUpParameters, "cacheCleanUpParameters");
+        return this;
+      }
+
+      /** Builds the {@link Config}, validating its settings. */
+      public Config build() {
+        if (maxRamBytesUsed <= 0) {
+          throw new IllegalArgumentException(
+              "maxRamBytesUsed must be positive, got "
+                  + maxRamBytesUsed
+                  + ". To disable query caching, use IndexSearcher#setQueryCache(null) instead.");
+        }
+        // A cache with maxSize=0 would build every entry and then evict it right away. If you
+        // don't want caching, turn the cache off instead.
+        if (maxSize <= 0) {
+          throw new IllegalArgumentException(
+              "maxSize must be positive, got "
+                  + maxSize
+                  + ". To disable query caching, use IndexSearcher#setQueryCache(null) instead.");
+        }
+        final int numberOfPartitions;
+        if (numberOfPartitionsSet) {
+          numberOfPartitions = this.numberOfPartitions;
+        } else {
+          // Capped so that every partition can hold at least one entry.
+          numberOfPartitions =
+              Integer.highestOneBit(Math.min(maxSize, DEFAULT_NUMBER_OF_PARTITIONS));
+        }
+        if (numberOfPartitions <= 0 || Integer.bitCount(numberOfPartitions) != 1) {
+          throw new IllegalArgumentException(
+              "numberOfPartitions must be a positive power of two, got " + numberOfPartitions);
+        }
+        if (maxSize < numberOfPartitions) {
+          throw new IllegalArgumentException(
+              "maxSize must be at least numberOfPartitions so that every partition can hold an"
+                  + " entry, got maxSize="
+                  + maxSize
+                  + ", numberOfPartitions="
+                  + numberOfPartitions);
+        }
+        if (skipCacheFactor >= 1 == false) { // NaN >= 1 evaluates false
+          throw new IllegalArgumentException(
+              "skipCacheFactor must be at least 1, got " + skipCacheFactor);
+        }
+        return new Config(this, numberOfPartitions);
+      }
     }
   }
 

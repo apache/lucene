@@ -34,6 +34,19 @@ final class BitSetDocIdStream extends DocIdStream {
     max = MathUtil.unsignedMin(Integer.MAX_VALUE, offset + bitSet.length());
   }
 
+  private BitSetDocIdStream(BitSetDocIdStream other) {
+    this.bitSet = other.bitSet;
+    this.offset = other.offset;
+    this.upTo = other.upTo;
+    this.max = other.max;
+  }
+
+  @Override
+  public DocIdStream fork() {
+    // The bit set is not modified while this stream is valid, so it can be shared.
+    return new BitSetDocIdStream(this);
+  }
+
   @Override
   public boolean mayHaveRemaining() {
     return upTo < max;
@@ -72,5 +85,17 @@ final class BitSetDocIdStream extends DocIdStream {
       return count;
     }
     return 0;
+  }
+
+  @Override
+  public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+    if (upTo > this.upTo) {
+      int actualUpTo = Math.min(upTo, max);
+      actualUpTo = MathUtil.unsignedMin(actualUpTo, offset + bitSet.length());
+      FixedBitSet.orRange(
+          this.bitSet, this.upTo - this.offset, bitSet, this.upTo - offset, actualUpTo - this.upTo);
+      this.upTo = actualUpTo;
+    }
+    super.intoBitSet(upTo, bitSet, offset);
   }
 }

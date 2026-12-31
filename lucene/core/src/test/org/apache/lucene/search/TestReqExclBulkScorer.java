@@ -35,7 +35,7 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
   }
 
   public void testRandomTwoPhase() throws IOException {
-    final int iters = atLeast(10);
+    final int iters = atLeast(20);
     for (int iter = 0; iter < iters; ++iter) {
       doTestRandom(true);
     }
@@ -87,10 +87,19 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
 
     ReqExclBulkScorer reqExcl;
     if (twoPhase) {
+      float matchCost = random().nextBoolean() ? 0f : 1_000_000f;
       reqExcl =
-          new ReqExclBulkScorer(reqBulkScorer, new RandomTwoPhaseView(random(), excl.iterator()));
+          new ReqExclBulkScorer(
+              reqBulkScorer,
+              new RandomTwoPhaseView(random(), excl.iterator()) {
+                @Override
+                public float matchCost() {
+                  return matchCost;
+                }
+              },
+              maxDoc);
     } else {
-      reqExcl = new ReqExclBulkScorer(reqBulkScorer, excl.iterator());
+      reqExcl = new ReqExclBulkScorer(reqBulkScorer, excl.iterator(), maxDoc);
     }
     final FixedBitSet actualMatches = new FixedBitSet(maxDoc);
     final FixedBitSet acceptedDocs = new FixedBitSet(maxDoc);
@@ -190,7 +199,8 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
                 0f,
                 ScoreMode.COMPLETE_NO_SCORES,
                 new BitSetIterator(required, required.cardinality())),
-            exclusion);
+            exclusion,
+            maxDoc);
     FixedBitSet actual = new FixedBitSet(maxDoc);
     assertEquals(
         DocIdSetIterator.NO_MORE_DOCS,
@@ -239,7 +249,8 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
         new ReqExclBulkScorer(
             new ConstantScoreBulkScorer(
                 0f, ScoreMode.COMPLETE_NO_SCORES, DocIdSetIterator.all(maxDoc)),
-            exclusion);
+            exclusion,
+            maxDoc);
     FixedBitSet collected = new FixedBitSet(maxDoc);
     assertEquals(
         DocIdSetIterator.NO_MORE_DOCS,
@@ -290,5 +301,19 @@ public class TestReqExclBulkScorer extends LuceneTestCase {
     target.set(0, target.length());
     windowBits.applyMask(target, 108);
     assertEquals(0, target.cardinality());
+  }
+
+  public void testShouldUseWindow() {
+    final int maxDoc = 1_000_000;
+    // Dense required clause with dense exclusion uses bitset only if refinement is cheap
+    assertTrue(ReqExclBulkScorer.shouldUseWindow(maxDoc / 2, maxDoc / 2, 0f, maxDoc));
+    assertFalse(ReqExclBulkScorer.shouldUseWindow(maxDoc / 2, maxDoc / 2, Float.MAX_VALUE, maxDoc));
+
+    // Sparse required clause with dense, expensive exclusion should leapfrog
+    assertFalse(ReqExclBulkScorer.shouldUseWindow(1000, maxDoc / 2, 10f, maxDoc));
+
+    // Empty required never evaluates exclusions
+    assertFalse(ReqExclBulkScorer.shouldUseWindow(0, 1, 0f, maxDoc));
+    assertFalse(ReqExclBulkScorer.shouldUseWindow(1, 0, 0f, maxDoc));
   }
 }

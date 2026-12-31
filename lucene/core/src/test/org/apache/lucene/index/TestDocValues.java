@@ -39,7 +39,7 @@ public class TestDocValues extends LuceneTestCase {
    */
   public void testEmptyIndex() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     iw.addDocument(new Document());
     DirectoryReader dr = DirectoryReader.open(iw);
     LeafReader r = getOnlyLeafReader(dr);
@@ -59,7 +59,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field just doesnt have any docvalues at all: exception */
   public void testMisconfiguredField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new StringField("foo", "bar", Field.Store.NO));
     iw.addDocument(doc);
@@ -101,7 +101,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field with numeric docvalues */
   public void testNumericField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new NumericDocValuesField("foo", 3));
     iw.addDocument(doc);
@@ -137,7 +137,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field with binary docvalues */
   public void testBinaryField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new BinaryDocValuesField("foo", new BytesRef("bar")));
     iw.addDocument(doc);
@@ -177,7 +177,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field with sorted docvalues */
   public void testSortedField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new SortedDocValuesField("foo", new BytesRef("bar")));
     iw.addDocument(doc);
@@ -213,7 +213,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field with sortedset docvalues */
   public void testSortedSetField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new SortedSetDocValuesField("foo", new BytesRef("bar")));
     iw.addDocument(doc);
@@ -253,7 +253,7 @@ public class TestDocValues extends LuceneTestCase {
   /** field with sortednumeric docvalues */
   public void testSortedNumericField() throws Exception {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     doc.add(new SortedNumericDocValuesField("foo", 3));
     iw.addDocument(doc);
@@ -292,7 +292,7 @@ public class TestDocValues extends LuceneTestCase {
 
   public void testAddNullNumericDocValues() throws IOException {
     Directory dir = newDirectory();
-    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null));
+    IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig());
     Document doc = new Document();
     if (random().nextBoolean()) {
       doc.add(new NumericDocValuesField("foo", null));

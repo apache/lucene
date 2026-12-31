@@ -167,7 +167,13 @@ public class FilteredKnnVectorQueryBenchmark {
       throw new AssertionError("expected one segment, got " + reader.leaves().size());
     }
     filter = new TermQuery(new Term(FILTER_FIELD, YES));
-    queryCache = new LRUQueryCache(256, 64L * 1024 * 1024, context -> context.reader() != null, 1f);
+    queryCache =
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(64L * 1024 * 1024)
+                .maxSize(256)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     searcher = new IndexSearcher(reader);
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(cacheOnly(filter));

@@ -182,7 +182,13 @@ public class CachedFilterConjunctionBenchmark {
           default -> throw new AssertionError("Unknown query shape: " + params.queryShape);
         };
 
-    queryCache = new LRUQueryCache(256, 32L * 1024 * 1024, context -> context.reader() != null, 1f);
+    queryCache =
+        new LRUQueryCache(
+            LRUQueryCache.Config.builder(32L * 1024 * 1024)
+                .maxSize(256)
+                .leavesToCache(context -> context.reader() != null)
+                .skipCacheFactor(1f)
+                .build());
     cachedSearcher = new IndexSearcher(reader);
     cachedSearcher.setQueryCache(queryCache);
     cachedSearcher.setQueryCachingPolicy(cacheOnly(filterQuery));
@@ -363,13 +369,12 @@ public class CachedFilterConjunctionBenchmark {
     if (path != null && Files.exists(path)) {
       try (Stream<Path> walk = Files.walk(path)) {
         walk.sorted(Comparator.reverseOrder())
-            .forEach(
-                p -> {
-                  try {
-                    Files.delete(p);
-                  } catch (IOException _) {
-                  }
-                });
+            .forEach(p -> {
+              try {
+                Files.delete(p);
+              } catch (IOException _) {
+              }
+            });
       }
     }
   }

@@ -880,14 +880,12 @@ abstract class ShapeDocValues {
         double x,
         Component2D queryComponent2D)
         throws IOException {
-      Relation r = Relation.CELL_OUTSIDE_QUERY;
-      if (type == TYPE.POINT) {
-        r = relatePoint(bbox, pMaxY, x, queryComponent2D);
-      } else if (type == TYPE.LINE) {
-        r = relateLine(bbox, pMaxX, pMaxY, x, queryComponent2D);
-      } else if (type == TYPE.TRIANGLE) {
-        r = relateTriangle(bbox, pMaxX, pMaxY, x, queryComponent2D);
-      }
+      Relation r =
+          switch (type) {
+            case POINT -> relatePoint(bbox, pMaxY, x, queryComponent2D);
+            case LINE -> relateLine(bbox, pMaxX, pMaxY, x, queryComponent2D);
+            case TRIANGLE -> relateTriangle(bbox, pMaxX, pMaxY, x, queryComponent2D);
+          };
       if (r == Relation.CELL_CROSSES_QUERY) {
         return Relation.CELL_CROSSES_QUERY;
       }

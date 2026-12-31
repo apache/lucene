@@ -44,9 +44,10 @@ public class TestPKIndexSplitter extends LuceneTestCase {
     IndexWriter w =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false))
-                .setOpenMode(OpenMode.CREATE)
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(
+                    new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false),
+                    NoMergePolicy.INSTANCE)
+                .setOpenMode(OpenMode.CREATE));
     for (int x = 0; x < 11; x++) {
       Document doc = createDocument(x, "1", 3, format);
       w.addDocument(doc);
@@ -67,9 +68,10 @@ public class TestPKIndexSplitter extends LuceneTestCase {
     w =
         new IndexWriter(
             dir,
-            newIndexWriterConfig(new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false))
-                .setOpenMode(OpenMode.APPEND)
-                .setMergePolicy(NoMergePolicy.INSTANCE));
+            newIndexWriterConfig(
+                    new MockAnalyzer(random(), MockTokenizer.WHITESPACE, false),
+                    NoMergePolicy.INSTANCE)
+                .setOpenMode(OpenMode.APPEND));
     w.deleteDocuments(midTerm);
     w.deleteDocuments(new Term("id", format.format(2)));
     w.close();

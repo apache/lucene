@@ -79,6 +79,10 @@ public class TestClassicAnalyzer extends BaseTokenStreamTestCase {
     assertAnalyzesTo(a, "ab cd " + longTerm + "a xy z", new String[] {"ab", "cd", "xy", "z"});
   }
 
+  public void testLoneTrailingHighSurrogate() throws Exception {
+    assertAnalyzesTo(a, "hello world\uD83D", new String[] {"hello", "world"});
+  }
+
   public void testAlphanumeric() throws Exception {
     // alphanumeric tokens
     assertAnalyzesTo(a, "B2B", new String[] {"b2b"});

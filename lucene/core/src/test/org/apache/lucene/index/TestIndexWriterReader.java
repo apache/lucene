@@ -133,12 +133,12 @@ public class TestIndexWriterReader extends LuceneTestCase {
     boolean doFullMerge = true;
 
     Directory dir1 = newDirectory();
-    IndexWriterConfig iwc = newIndexWriterConfig(new MockAnalyzer(random()));
+    IndexWriterConfig iwc =
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE);
     if (iwc.getMaxBufferedDocs() < 20) {
       iwc.setMaxBufferedDocs(20);
     }
     // no merging
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
     if (VERBOSE) {
       System.out.println("TEST: make index");
     }
@@ -246,12 +246,11 @@ public class TestIndexWriterReader extends LuceneTestCase {
 
     Directory dir1 = getAssertNoDeletesDirectory(newDirectory());
     IndexWriterConfig iwc =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMaxFullFlushMergeWaitMillis(0);
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
+            .setMaxFullFlushMergeWaitMillis(0);
     if (iwc.getMaxBufferedDocs() < 20) {
       iwc.setMaxBufferedDocs(20);
     }
-    // no merging
-    iwc.setMergePolicy(NoMergePolicy.INSTANCE);
     IndexWriter writer = new IndexWriter(dir1, iwc);
 
     // create the index
@@ -646,7 +645,7 @@ public class TestIndexWriterReader extends LuceneTestCase {
             newIndexWriterConfig(new MockAnalyzer(random()))
                 .setMaxBufferedDocs(2)
                 .setMaxFullFlushMergeWaitMillis(0)
-                .setMergedSegmentWarmer((_) -> warmCount.incrementAndGet())
+                .setMergedSegmentWarmer(_ -> warmCount.incrementAndGet())
                 .setMergeScheduler(new ConcurrentMergeScheduler())
                 .setMergePolicy(newLogMergePolicy()));
 
@@ -1006,13 +1005,12 @@ public class TestIndexWriterReader extends LuceneTestCase {
             newIndexWriterConfig(new MockAnalyzer(random()))
                 .setMaxBufferedDocs(2)
                 .setReaderPooling(true)
-                .setMergedSegmentWarmer(
-                    (r) -> {
-                      IndexSearcher s = newSearcher(r);
-                      int count = s.count(new TermQuery(new Term("foo", "bar")));
-                      assertEquals(20, count);
-                      didWarm.set(true);
-                    })
+                .setMergedSegmentWarmer(r -> {
+                  IndexSearcher s = newSearcher(r);
+                  int count = s.count(new TermQuery(new Term("foo", "bar")));
+                  assertEquals(20, count);
+                  didWarm.set(true);
+                })
                 .setMergePolicy(mp));
 
     Document doc = new Document();
@@ -1129,8 +1127,8 @@ public class TestIndexWriterReader extends LuceneTestCase {
         });
 
     IndexWriterConfig conf =
-        newIndexWriterConfig(new MockAnalyzer(random())).setMaxFullFlushMergeWaitMillis(0);
-    conf.setMergePolicy(NoMergePolicy.INSTANCE); // prevent merges from getting in the way
+        newIndexWriterConfig(new MockAnalyzer(random()), NoMergePolicy.INSTANCE)
+            .setMaxFullFlushMergeWaitMillis(0);
     IndexWriter writer = new IndexWriter(dir, conf);
 
     // create a segment and open an NRT reader
@@ -1210,16 +1208,14 @@ public class TestIndexWriterReader extends LuceneTestCase {
     // create a comparator that sort leaf readers according to
     // the min value (asc sort) or max value (desc sort) of its points
     Comparator<LeafReader> leafSorter =
-        Comparator.comparingLong(
-            r -> {
-              PointValues points = r.getPointValues(FIELD_NAME);
-              if (points != null) {
-                byte[] sortValue =
-                    ASC_SORT ? points.getMinPackedValue() : points.getMaxPackedValue();
-                return LongPoint.decodeDimension(sortValue, 0);
-              }
-              return MISSING_VALUE;
-            });
+        Comparator.comparingLong(r -> {
+          PointValues points = r.getPointValues(FIELD_NAME);
+          if (points != null) {
+            byte[] sortValue = ASC_SORT ? points.getMinPackedValue() : points.getMaxPackedValue();
+            return LongPoint.decodeDimension(sortValue, 0);
+          }
+          return MISSING_VALUE;
+        });
     if (ASC_SORT == false) {
       leafSorter = leafSorter.reversed();
     }

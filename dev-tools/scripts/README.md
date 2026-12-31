@@ -180,17 +180,6 @@ and prints a regular expression that will match all of them
       --no-git    Do not run "git" at all
       --iters N   Number of iterations per test suite (default: 5)
 
-### githubPRs.py
-
-    usage: githubPRs.py [-h] [--json] [--token TOKEN]
-
-    Find open Pull Requests that need attention
-
-    optional arguments:
-      -h, --help     show this help message and exit
-      --json         Output as json
-      --token TOKEN  Github access token in case you query too often anonymously
-
 ### gitignore-gen.sh
 
 TBD

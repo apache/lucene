@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-
-
 description = 'Simple example code for Apache Lucene'
 
 dependencies {

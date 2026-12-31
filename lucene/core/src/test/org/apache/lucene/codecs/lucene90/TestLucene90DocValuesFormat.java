@@ -32,6 +32,7 @@ import org.apache.lucene.analysis.standard.StandardAnalyzer;
 import org.apache.lucene.codecs.Codec;
 import org.apache.lucene.codecs.DocValuesFormat;
 import org.apache.lucene.codecs.PostingsFormat;
+import org.apache.lucene.codecs.lucene104.Lucene104Codec;
 import org.apache.lucene.codecs.perfield.PerFieldDocValuesFormat;
 import org.apache.lucene.document.BinaryDocValuesField;
 import org.apache.lucene.document.Document;
@@ -73,9 +74,11 @@ import org.apache.lucene.tests.analysis.MockAnalyzer;
 import org.apache.lucene.tests.codecs.asserting.AssertingCodec;
 import org.apache.lucene.tests.index.BaseCompressingDocValuesFormatTestCase;
 import org.apache.lucene.tests.index.RandomIndexWriter;
+import org.apache.lucene.tests.util.RandomLongValues;
 import org.apache.lucene.tests.util.TestUtil;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.BytesRefBuilder;
+import org.apache.lucene.util.FixedBitSet;
 
 /** Tests Lucene90DocValuesFormat */
 public class TestLucene90DocValuesFormat extends BaseCompressingDocValuesFormatTestCase {
@@ -279,162 +282,6 @@ public class TestLucene90DocValuesFormat extends BaseCompressingDocValuesFormatT
     }
   }
 
-  public void testDenseBinaryValuesBulkFetch() throws Exception {
-    doTestDenseBinaryValuesBulkFetch(true);
-    doTestDenseBinaryValuesBulkFetch(false);
-  }
-
-  private void doTestDenseBinaryValuesBulkFetch(boolean fixedLength) throws Exception {
-    final int numDocs = 512;
-    final BytesRef[] expected = new BytesRef[numDocs];
-    for (int i = 0; i < numDocs; i++) {
-      int length = fixedLength ? 8 : 1 + random().nextInt(32);
-      byte[] bytes = new byte[length];
-      random().nextBytes(bytes);
-      expected[i] = new BytesRef(bytes);
-    }
-
-    Directory dir = newDirectory();
-    IndexWriterConfig conf = new IndexWriterConfig(new MockAnalyzer(random()));
-    conf.setMergeScheduler(new SerialMergeScheduler());
-    IndexWriter writer = new IndexWriter(dir, conf);
-    for (int i = 0; i < numDocs; i++) {
-      Document doc = new Document();
-      doc.add(new BinaryDocValuesField("binary", expected[i]));
-      writer.addDocument(doc);
-    }
-    writer.forceMerge(1);
-
-    try (DirectoryReader reader = DirectoryReader.open(writer)) {
-      BinaryDocValues values = reader.leaves().get(0).reader().getBinaryDocValues("binary");
-      BinaryDocValues singleValues = reader.leaves().get(0).reader().getBinaryDocValues("binary");
-      assertBulkBinaryValues(values, singleValues, expected, 0, 128, 1, fixedLength);
-      assertBulkBinaryValues(values, singleValues, expected, 17, 128, 1, fixedLength);
-      assertBulkBinaryValues(values, singleValues, expected, 0, 128, 2, fixedLength);
-    }
-
-    writer.close();
-    dir.close();
-  }
-
-  private static void assertBulkBinaryValues(
-      BinaryDocValues values,
-      BinaryDocValues singleValues,
-      BytesRef[] expected,
-      int startDoc,
-      int size,
-      int docStep,
-      boolean fixedLength)
-      throws IOException {
-    int[] docs = new int[size];
-    BytesRef[] actual = new BytesRef[size];
-    for (int i = 0; i < size; i++) {
-      docs[i] = startDoc + i * docStep;
-    }
-
-    values.binaryValues(size, docs, actual);
-    if (size != 0) {
-      assertEquals(docs[size - 1], values.docID());
-    }
-    for (int i = 0; i < size; i++) {
-      assertTrue(singleValues.advanceExact(docs[i]));
-      BytesRef singleValue = BytesRef.deepCopyOf(singleValues.binaryValue());
-      assertEquals(
-          "fixedLength="
-              + fixedLength
-              + " doc="
-              + docs[i]
-              + " startDoc="
-              + startDoc
-              + " docStep="
-              + docStep,
-          singleValue,
-          actual[i]);
-      assertEquals(
-          "fixedLength=" + fixedLength + " doc=" + docs[i], expected[docs[i]], singleValue);
-    }
-
-    // Verify offset-aware variant produces identical results
-    if (size > 2) {
-      int docsOffset = 1;
-      int sliceSize = size - 2;
-      BytesRef sentinel = new BytesRef("SENTINEL");
-      BytesRef[] offsetActual = new BytesRef[sliceSize + 4];
-      int valuesOffset = 2;
-      Arrays.fill(offsetActual, sentinel);
-      values.binaryValues(sliceSize, docs, docsOffset, offsetActual, valuesOffset);
-      for (int i = 0; i < sliceSize; i++) {
-        assertEquals(
-            "offset variant mismatch at i=" + i + " fixedLength=" + fixedLength,
-            actual[docsOffset + i],
-            offsetActual[valuesOffset + i]);
-      }
-      // sentinel positions should be untouched
-      assertSame(sentinel, offsetActual[0]);
-      assertSame(sentinel, offsetActual[1]);
-      assertSame(sentinel, offsetActual[valuesOffset + sliceSize]);
-    }
-  }
-
-  public void testSparseBinaryValuesBulkFetch() throws Exception {
-    final int numDocs = 512;
-    final BytesRef[] expected = new BytesRef[numDocs];
-    // Only even-numbered docs have binary values
-    for (int i = 0; i < numDocs; i++) {
-      if (i % 2 == 0) {
-        byte[] bytes = new byte[8];
-        random().nextBytes(bytes);
-        expected[i] = new BytesRef(bytes);
-      }
-    }
-
-    Directory dir = newDirectory();
-    IndexWriterConfig conf = new IndexWriterConfig(new MockAnalyzer(random()));
-    conf.setMergeScheduler(new SerialMergeScheduler());
-    IndexWriter writer = new IndexWriter(dir, conf);
-    for (int i = 0; i < numDocs; i++) {
-      Document doc = new Document();
-      if (expected[i] != null) {
-        doc.add(new BinaryDocValuesField("binary", expected[i]));
-      }
-      writer.addDocument(doc);
-    }
-    writer.forceMerge(1);
-
-    try (DirectoryReader reader = DirectoryReader.open(writer)) {
-      BinaryDocValues values = reader.leaves().get(0).reader().getBinaryDocValues("binary");
-      BinaryDocValues singleValues = reader.leaves().get(0).reader().getBinaryDocValues("binary");
-
-      // Request a mix of docs with and without values
-      int size = 64;
-      int[] docs = new int[size];
-      BytesRef[] actual = new BytesRef[size];
-      for (int i = 0; i < size; i++) {
-        docs[i] = i * 4; // every 4th doc: even (has value) and odd (no value) mix
-      }
-
-      values.binaryValues(size, docs, actual);
-      for (int i = 0; i < size; i++) {
-        if (singleValues.advanceExact(docs[i])) {
-          BytesRef singleValue = BytesRef.deepCopyOf(singleValues.binaryValue());
-          assertNotNull("doc " + docs[i] + " should have a value", actual[i]);
-          assertEquals("doc " + docs[i], singleValue, actual[i]);
-        } else {
-          assertNull("doc " + docs[i] + " should be null", actual[i]);
-        }
-      }
-
-      // Test size == 0 edge case
-      BinaryDocValues zeroValues = reader.leaves().get(0).reader().getBinaryDocValues("binary");
-      int docIdBefore = zeroValues.docID();
-      zeroValues.binaryValues(0, new int[0], new BytesRef[0]);
-      assertEquals(docIdBefore, zeroValues.docID());
-    }
-
-    writer.close();
-    dir.close();
-  }
-
   public void testSparseDISIStoredInSeparateFile() throws Exception {
     // A .dvp always gets a header + footer, so just checking it exists proves nothing. Instead
     // compare a sparse field against a dense-only baseline: only the sparse one should write an
@@ -499,8 +346,9 @@ public class TestLucene90DocValuesFormat extends BaseCompressingDocValuesFormatT
 
   private void doTestSparseDocValuesVsStoredFields() throws Exception {
     final long[] values = new long[TestUtil.nextInt(random(), 1, 500)];
+    final RandomLongValues distribution = RandomLongValues.random(random());
     for (int i = 0; i < values.length; ++i) {
-      values[i] = random().nextLong();
+      values[i] = distribution.nextValue();
     }
 
     Directory dir = newFSDirectory(createTempDir());
@@ -1345,6 +1193,94 @@ public class TestLucene90DocValuesFormat extends BaseCompressingDocValuesFormatT
     assertNull(termsEnum.next());
     reader.close();
     directory.close();
+  }
+
+  public void testTableEncodedRangeIntoBitSet() throws Exception {
+    int tableSize = TestUtil.nextInt(random(), 3, 256);
+    TreeSet<Long> tableValues = new TreeSet<>();
+    tableValues.add(0L);
+    tableValues.add(1L);
+    while (tableValues.size() < tableSize) {
+      tableValues.add(TestUtil.nextLong(random(), 100, 100000));
+    }
+    long[] table = tableValues.stream().mapToLong(Long::longValue).toArray();
+    String[] fields = {
+      "numeric_dense", "numeric_sparse", "sorted_numeric_dense", "sorted_numeric_sparse"
+    };
+    int numDocs = TestUtil.nextInt(random(), 2 * tableSize, 2 * tableSize + 1000);
+    try (Directory dir = newDirectory()) {
+      try (IndexWriter writer =
+          new IndexWriter(dir, new IndexWriterConfig().setCodec(new Lucene104Codec()))) {
+        for (int docID = 0; docID < numDocs; docID++) {
+          Document doc = new Document();
+          int denseOrd = docID % table.length;
+          long value = table[denseOrd];
+          long nextValue = table[(denseOrd + 1) % table.length];
+          doc.add(NumericDocValuesField.indexedField("numeric_dense", value));
+          doc.add(SortedNumericDocValuesField.indexedField("sorted_numeric_dense", value));
+          doc.add(SortedNumericDocValuesField.indexedField("sorted_numeric_dense", nextValue));
+          if (docID % 2 != 0) {
+            int sparseOrd = (docID / 2) % table.length;
+            value = table[sparseOrd];
+            nextValue = table[(sparseOrd + 1) % table.length];
+            doc.add(NumericDocValuesField.indexedField("numeric_sparse", value));
+            doc.add(SortedNumericDocValuesField.indexedField("sorted_numeric_sparse", value));
+            doc.add(SortedNumericDocValuesField.indexedField("sorted_numeric_sparse", nextValue));
+          }
+          writer.addDocument(doc);
+        }
+        writer.forceMerge(1);
+      }
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        LeafReader leaf = getOnlyLeafReader(reader);
+        int mid = table.length / 2;
+        long[][] ranges = {
+          {table[0], table[mid]},
+          {table[0], table[0]},
+          {table[mid], table[mid]},
+          {table[0], table[1]},
+          {table[1] + 1, table[2] - 1},
+          {table[table.length - 1] + 1, table[table.length - 1] + 2},
+          {table[mid], table[mid] - 1}
+        };
+        int fixedRangeCount = ranges.length;
+        ranges = Arrays.copyOf(ranges, fixedRangeCount + 10);
+        for (int i = fixedRangeCount; i < ranges.length; i++) {
+          ranges[i] =
+              new long[] {
+                TestUtil.nextLong(random(), table[0] - 5, table[table.length - 1] + 5),
+                TestUtil.nextLong(random(), table[0] - 5, table[table.length - 1] + 5)
+              };
+        }
+        for (String field : fields) {
+          for (long[] range : ranges) {
+            assertTableEncodedRange(leaf, field, 0, numDocs, range[0], range[1]);
+          }
+        }
+      }
+    }
+  }
+
+  private void assertTableEncodedRange(
+      LeafReader leaf, String field, int fromDoc, int toDoc, long minValue, long maxValue)
+      throws IOException {
+    FixedBitSet expected = new FixedBitSet(toDoc - fromDoc);
+    SortedNumericDocValues slow = DocValues.getSortedNumeric(leaf, field);
+    for (int docID = fromDoc; docID < toDoc; docID++) {
+      if (slow.advanceExact(docID)) {
+        for (int i = 0, count = slow.docValueCount(); i < count; i++) {
+          long value = slow.nextValue();
+          if (value >= minValue && value <= maxValue) {
+            expected.set(docID - fromDoc);
+          }
+        }
+      }
+    }
+    FixedBitSet actual = new FixedBitSet(toDoc - fromDoc);
+    SortedNumericDocValues fast = DocValues.getSortedNumeric(leaf, field);
+    fast.advanceExact(fromDoc);
+    fast.rangeIntoBitSet(fromDoc, toDoc, minValue, maxValue, actual, fromDoc);
+    assertEquals(field + " range=[" + minValue + "," + maxValue + "]", expected, actual);
   }
 
   public void testSkipIndexStoredSeparately() throws IOException {

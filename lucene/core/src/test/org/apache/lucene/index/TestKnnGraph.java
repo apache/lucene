@@ -105,7 +105,7 @@ public class TestKnnGraph extends LuceneTestCase {
   /** Basic test of creating documents in a graph */
   public void testBasic() throws Exception {
     try (Directory dir = newDirectory();
-        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null).setCodec(codec))) {
+        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig().setCodec(codec))) {
       int numDoc = atLeast(10);
       int dimension = atLeast(3);
       float[][] values = new float[numDoc][];
@@ -121,7 +121,7 @@ public class TestKnnGraph extends LuceneTestCase {
 
   public void testSingleDocument() throws Exception {
     try (Directory dir = newDirectory();
-        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null).setCodec(codec))) {
+        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig().setCodec(codec))) {
       float[][] values = new float[][] {new float[] {0, 1, 2}};
       if (similarityFunction == VectorSimilarityFunction.DOT_PRODUCT) {
         VectorUtil.l2normalize(values[0]);
@@ -141,7 +141,7 @@ public class TestKnnGraph extends LuceneTestCase {
   /** Verify that the graph properties are preserved when merging */
   public void testMerge() throws Exception {
     try (Directory dir = newDirectory();
-        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null).setCodec(codec))) {
+        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig().setCodec(codec))) {
       int numDoc = atLeast(100);
       int dimension = atLeast(10);
       float[][] values = randomVectors(numDoc, dimension);
@@ -175,7 +175,7 @@ public class TestKnnGraph extends LuceneTestCase {
     }
 
     try (Directory dir = newDirectory();
-        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig(null).setCodec(codec))) {
+        IndexWriter iw = new IndexWriter(dir, newIndexWriterConfig().setCodec(codec))) {
       for (int docID = 0; docID < numDoc; docID++) {
         Document doc = new Document();
         for (int field = 0; field < numVectorFields; field++) {
@@ -297,24 +297,23 @@ public class TestKnnGraph extends LuceneTestCase {
     final CountDownLatch latch = new CountDownLatch(1);
     for (int i = 0; i < threads.length; i++) {
       threads[i] =
-          new Thread(
-              () -> {
-                try {
-                  latch.await();
-                  IndexSearcher searcher = manager.acquire();
-                  try {
-                    assertGraphSearch(
-                        new int[] {0, 15, 3, 18, 5},
-                        new float[] {0.99f, 0.55f, 0.50f, 0.36f, 0.22f},
-                        new float[] {0f, 0.1f},
-                        searcher.getIndexReader());
-                  } finally {
-                    manager.release(searcher);
-                  }
-                } catch (Exception e) {
-                  throw new RuntimeException(e);
-                }
-              });
+          new Thread(() -> {
+            try {
+              latch.await();
+              IndexSearcher searcher = manager.acquire();
+              try {
+                assertGraphSearch(
+                    new int[] {0, 15, 3, 18, 5},
+                    new float[] {0.99f, 0.55f, 0.50f, 0.36f, 0.22f},
+                    new float[] {0f, 0.1f},
+                    searcher.getIndexReader());
+              } finally {
+                manager.release(searcher);
+              }
+            } catch (Exception e) {
+              throw new RuntimeException(e);
+            }
+          });
       threads[i].start();
     }
 

@@ -923,6 +923,18 @@ public class TestQPHelper extends LuceneTestCase {
     // LUCENE-881
     assertEscapedQueryEquals("|| abc ||", a, "\\|\\| abc \\|\\|");
     assertEscapedQueryEquals("&& abc &&", a, "\\&\\& abc \\&\\&");
+
+    // '=', '<', '>' and '@' are syntax characters in this parser
+    assertEscapedQueryEquals("a=b", a, "a\\=b");
+    assertEscapedQueryEquals("a<b", a, "a\\<b");
+    assertEscapedQueryEquals("a>=b", a, "a\\>\\=b");
+    assertEscapedQueryEquals("a@b", a, "a\\@b");
+
+    StandardQueryParser qp = getParser(a);
+    for (String text : new String[] {"secret=x", "price<10", "price>=10", "a@b"}) {
+      assertEquals(
+          new TermQuery(new Term("field", text)), qp.parse(QueryParserUtil.escape(text), "field"));
+    }
   }
 
   @Ignore("flexible queryparser shouldn't escape wildcard terms")
@@ -1285,18 +1297,23 @@ public class TestQPHelper extends LuceneTestCase {
       if (upto == 4) {
         return false;
       }
-      if (upto == 0) {
-        posIncr.setPositionIncrement(1);
-        term.setEmpty().append("a");
-      } else if (upto == 1) {
-        posIncr.setPositionIncrement(1);
-        term.setEmpty().append("b");
-      } else if (upto == 2) {
-        posIncr.setPositionIncrement(0);
-        term.setEmpty().append("c");
-      } else {
-        posIncr.setPositionIncrement(0);
-        term.setEmpty().append("d");
+      switch (upto) {
+        case 0 -> {
+          posIncr.setPositionIncrement(1);
+          term.setEmpty().append("a");
+        }
+        case 1 -> {
+          posIncr.setPositionIncrement(1);
+          term.setEmpty().append("b");
+        }
+        case 2 -> {
+          posIncr.setPositionIncrement(0);
+          term.setEmpty().append("c");
+        }
+        default -> {
+          posIncr.setPositionIncrement(0);
+          term.setEmpty().append("d");
+        }
       }
       upto++;
       return true;

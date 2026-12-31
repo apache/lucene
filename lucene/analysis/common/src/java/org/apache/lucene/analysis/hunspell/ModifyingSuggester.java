@@ -63,45 +63,48 @@ class ModifyingSuggester {
 
     boolean hasGoodSuggestions = tryVariationsOf(misspelled);
 
-    if (wordCase == WordCase.TITLE) {
-      hasGoodSuggestions |= tryVariationsOf(low);
-    } else if (wordCase == WordCase.UPPER) {
-      hasGoodSuggestions |= tryVariationsOf(low);
-      hasGoodSuggestions |= tryVariationsOf(speller.dictionary.toTitleCase(misspelled));
-    } else if (wordCase == WordCase.MIXED) {
-      int dot = misspelled.indexOf('.');
-      if (dot > 0 && dot < misspelled.length() - 1) {
-        String afterDot = misspelled.substring(dot + 1);
-        if (WordCase.caseOf(afterDot) == WordCase.TITLE) {
-          result.add(createSuggestion(misspelled.substring(0, dot + 1) + " " + afterDot));
+    switch (wordCase) {
+      case TITLE -> hasGoodSuggestions |= tryVariationsOf(low);
+      case UPPER -> {
+        hasGoodSuggestions |= tryVariationsOf(low);
+        hasGoodSuggestions |= tryVariationsOf(speller.dictionary.toTitleCase(misspelled));
+      }
+      case MIXED -> {
+        int dot = misspelled.indexOf('.');
+        if (dot > 0 && dot < misspelled.length() - 1) {
+          String afterDot = misspelled.substring(dot + 1);
+          if (WordCase.caseOf(afterDot) == WordCase.TITLE) {
+            result.add(createSuggestion(misspelled.substring(0, dot + 1) + " " + afterDot));
+          }
         }
-      }
 
-      char first = misspelled.charAt(0);
-      boolean capitalized = Character.isUpperCase(first);
-      if (capitalized) {
-        hasGoodSuggestions |=
-            tryVariationsOf(speller.dictionary.caseFold(first) + misspelled.substring(1));
-      }
-
-      hasGoodSuggestions |= tryVariationsOf(low);
-
-      if (capitalized) {
-        hasGoodSuggestions |= tryVariationsOf(speller.dictionary.toTitleCase(low));
-      }
-
-      List<Suggestion> reordered = new ArrayList<>();
-      for (Suggestion candidate : result) {
-        Suggestion changed = capitalizeAfterSpace(candidate.raw);
-        if (changed == null) {
-          reordered.add(candidate);
-        } else {
-          reordered.add(0, changed);
+        char first = misspelled.charAt(0);
+        boolean capitalized = Character.isUpperCase(first);
+        if (capitalized) {
+          hasGoodSuggestions |=
+              tryVariationsOf(speller.dictionary.caseFold(first) + misspelled.substring(1));
         }
-      }
 
-      result.clear();
-      result.addAll(reordered);
+        hasGoodSuggestions |= tryVariationsOf(low);
+
+        if (capitalized) {
+          hasGoodSuggestions |= tryVariationsOf(speller.dictionary.toTitleCase(low));
+        }
+
+        List<Suggestion> reordered = new ArrayList<>();
+        for (Suggestion candidate : result) {
+          Suggestion changed = capitalizeAfterSpace(candidate.raw);
+          if (changed == null) {
+            reordered.add(candidate);
+          } else {
+            reordered.add(0, changed);
+          }
+        }
+
+        result.clear();
+        result.addAll(reordered);
+      }
+      case LOWER, NEUTRAL -> {}
     }
     return hasGoodSuggestions;
   }
