@@ -76,7 +76,7 @@ public class TestQueryVisitor extends LuceneTestCase {
     assertEquals(expected, terms);
   }
 
-  public void extractAllTerms() {
+  public void testExtractAllTerms() {
     Set<Term> terms = new HashSet<>();
     QueryVisitor visitor =
         new QueryVisitor() {
@@ -104,7 +104,7 @@ public class TestQueryVisitor extends LuceneTestCase {
     assertEquals(expected, terms);
   }
 
-  public void extractTermsFromField() {
+  public void testExtractTermsFromField() {
     final Set<Term> actual = new HashSet<>();
     Set<Term> expected = new HashSet<>(Arrays.asList(new Term("field2", "term10")));
     query.visit(
