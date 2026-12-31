@@ -364,6 +364,28 @@ public class TestLongBitSet extends LuceneTestCase {
     assertTrue(hugeBits.length() >= moreThanMaxInt);
   }
 
+  @Monster("needs hundreds of MB of heap")
+  public void testNextAndPrevSetBitBeyondMaxInt() {
+    long firstBit = 1L << 31; // first index that does not fit in an int
+    long secondBit = firstBit + 500;
+    LongBitSet bits = new LongBitSet(firstBit + 1000);
+    bits.set(firstBit);
+    bits.set(secondBit);
+
+    // the next set bit is in a later word
+    assertEquals(firstBit, bits.nextSetBit(firstBit - 100));
+    assertEquals(secondBit, bits.nextSetBit(firstBit + 1));
+    // the previous set bit is in the same word
+    assertEquals(firstBit, bits.prevSetBit(firstBit + 1));
+    assertEquals(secondBit, bits.prevSetBit(secondBit));
+    // the previous set bit is in an earlier word
+    assertEquals(firstBit, bits.prevSetBit(secondBit - 1));
+    assertEquals(secondBit, bits.prevSetBit(bits.length() - 1));
+
+    assertEquals(-1, bits.nextSetBit(secondBit + 1));
+    assertEquals(-1, bits.prevSetBit(firstBit - 1));
+  }
+
   public void testBits2Words() {
     assertEquals(0, LongBitSet.bits2words(0));
     assertEquals(1, LongBitSet.bits2words(1));
