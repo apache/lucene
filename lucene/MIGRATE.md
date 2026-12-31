@@ -19,6 +19,15 @@
 
 ## Migration from Lucene 11.x to Lucene 12.0
 
+### HnswGraphSearcher takes a VisitedSet instead of a BitSet (GITHUB#16806)
+
+The constructor `HnswGraphSearcher(NeighborQueue, BitSet)` is now
+`HnswGraphSearcher(NeighborQueue, VisitedSet)`, and the protected field `visited` is a
+`VisitedSet`. This interface has the `set`, `getAndSet` and `clear` methods of `BitSet`; create one
+with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
+
+## Migration from Lucene 10.x to Lucene 11.0
+
 ### The spatial-extras module no longer depends on the s2-geometry library (GITHUB#17159)
 
 `S2ShapeFactory#getS2CellShape` now takes `org.apache.lucene.spatial.prefix.tree.S2CellId` instead
@@ -28,15 +37,6 @@ the cell from `S2CellId#getVertexRaw(int)`, which returns the same coordinates a
 dependency is gone: applications that use other classes of this library must declare the
 dependency themselves. `S2PrefixTree` computes the same cells as before, so existing indexes
 remain valid.
-
-### HnswGraphSearcher takes a VisitedSet instead of a BitSet (GITHUB#16806)
-
-The constructor `HnswGraphSearcher(NeighborQueue, BitSet)` is now
-`HnswGraphSearcher(NeighborQueue, VisitedSet)`, and the protected field `visited` is a
-`VisitedSet`. This interface has the `set`, `getAndSet` and `clear` methods of `BitSet`; create one
-with `VisitedSet.create(expectedVisitedNodes, graphSize)`.
-
-## Migration from Lucene 10.x to Lucene 11.0
 
 ### Merges with several merge workers read vectors through copy() (GITHUB#16871)
 
