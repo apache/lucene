@@ -1760,12 +1760,14 @@ public class TestLRUQueryCache extends LuceneTestCase {
       w.addDocument(doc);
     }
     DirectoryReader reader = DirectoryReader.open(w);
-    long cap = LRUQueryCache.worstCaseEntryBytes(1000);
-    // passes the worst-case check, but the entry that gets built is bigger than the cap
+    TermQuery red = new TermQuery(new Term("color", "red"));
+    long cap = RamUsageEstimator.sizeOf(red, 32) + LRUQueryCache.worstCaseEntryBytes(1000);
+    AtomicInteger builds = new AtomicInteger();
     LRUQueryCache queryCache =
         new LRUQueryCache(onePartition(1000, 5 * cap)) {
           @Override
           protected CacheAndCount cacheImpl(BulkScorer scorer, int maxDoc) {
+            builds.incrementAndGet();
             return new CacheAndCount(DocIdSet.EMPTY, 0) {
               @Override
               public long ramBytesUsed() {
@@ -1778,7 +1780,8 @@ public class TestLRUQueryCache extends LuceneTestCase {
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
-    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    searcher.search(new ConstantScoreQuery(red), 1);
+    assertEquals(1, builds.get());
     assertEquals(0, queryCache.getCacheCount());
     assertEquals(0, queryCache.ramBytesUsed());
     IOUtils.close(w, reader, dir, queryCache);
@@ -1793,8 +1796,9 @@ public class TestLRUQueryCache extends LuceneTestCase {
       w.addDocument(doc);
     }
     DirectoryReader reader = DirectoryReader.open(w);
-    // one byte short of fitting a dense entry for this segment
-    long maxRamBytesUsed = 5 * (LRUQueryCache.worstCaseEntryBytes(1000) - 1);
+    TermQuery red = new TermQuery(new Term("color", "red"));
+    long maxRamBytesUsed =
+        5 * (RamUsageEstimator.sizeOf(red, 32) + LRUQueryCache.worstCaseEntryBytes(1000) - 1);
     AtomicInteger builds = new AtomicInteger();
     LRUQueryCache queryCache =
         new LRUQueryCache(onePartition(1000, maxRamBytesUsed)) {
@@ -1808,7 +1812,7 @@ public class TestLRUQueryCache extends LuceneTestCase {
     searcher.setQueryCache(queryCache);
     searcher.setQueryCachingPolicy(ALWAYS_CACHE);
 
-    searcher.search(new ConstantScoreQuery(new TermQuery(new Term("color", "red"))), 1);
+    searcher.search(new ConstantScoreQuery(red), 1);
     assertEquals(0, queryCache.getCacheCount());
     assertEquals(0, builds.get());
     IOUtils.close(w, reader, dir, queryCache);
