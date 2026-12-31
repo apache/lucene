@@ -201,7 +201,7 @@ public final class LongBitSet implements Accountable {
     while (++i < numWords) {
       word = bits[i];
       if (word != 0) {
-        return (i << 6) + Long.numberOfTrailingZeros(word);
+        return ((long) i << 6) + Long.numberOfTrailingZeros(word);
       }
     }
 
@@ -219,13 +219,13 @@ public final class LongBitSet implements Accountable {
     long word = (bits[i] << (63 - subIndex)); // skip all the bits to the left of index
 
     if (word != 0) {
-      return (i << 6) + subIndex - Long.numberOfLeadingZeros(word); // See LUCENE-3197
+      return ((long) i << 6) + subIndex - Long.numberOfLeadingZeros(word); // See LUCENE-3197
     }
 
     while (--i >= 0) {
       word = bits[i];
       if (word != 0) {
-        return (i << 6) + 63 - Long.numberOfLeadingZeros(word);
+        return ((long) i << 6) + 63 - Long.numberOfLeadingZeros(word);
       }
     }
 
