@@ -504,6 +504,9 @@ Optimizations
 * GITHUB#16306: Reduce lock contention in UsageTrackingQueryCachingPolicy by splitting its usage
   history into small per-lock ring buffers with lock-free reads. (prudhvigodithi)
 
+* GITHUB#17210: Use an exact scan in unfiltered vector similarity queries when the similarity
+  threshold matches a large fraction of a segment. (Chang Yong Lik)
+
 Bug Fixes
 ---------------------
 * GITHUB#17186: Fix wrong values and sort results for multi-valued SORTED_NUMERIC fields that were
