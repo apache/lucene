@@ -34,6 +34,7 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.IntPoint;
 import org.apache.lucene.document.NumericDocValuesField;
+import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.FieldInfo;
@@ -770,6 +771,125 @@ abstract class BaseKnnVectorQueryTestCase extends LuceneTestCase {
         expectThrows(
             UnsupportedOperationException.class,
             () -> searcher.search(getThrowingKnnVectorQuery("field", vector, 1, filter4), numDocs));
+      }
+    }
+  }
+
+  /**
+   * Tests a filtered search on a field where some documents have no vector, with some segments
+   * where every document has a vector and some where not. Documents without a vector must not be
+   * returned or counted as visited.
+   */
+  public void testFilterOnFieldWithMissingVectors() throws IOException {
+    int numDocs = 600;
+    int dimension = atLeast(5);
+    try (Directory d = newDirectoryForTest()) {
+      IndexWriterConfig iwc = configStandardCodec();
+      iwc.setMergePolicy(NoMergePolicy.INSTANCE);
+      iwc.setMaxBufferedDocs(numDocs);
+      iwc.setRAMBufferSizeMB(IndexWriterConfig.DISABLE_AUTO_FLUSH);
+      try (IndexWriter w = new IndexWriter(d, iwc)) {
+        for (int i = 0; i < numDocs; i++) {
+          Document doc = new Document();
+          doc.add(new IntPoint("tag", i));
+          doc.add(new StoredField("tag", i));
+          doc.add(new StringField("id", Integer.toString(i), Field.Store.NO));
+          // the first half goes to a segment where every document has a vector
+          if (i < numDocs / 2 || i % 3 != 0) {
+            doc.add(getKnnVectorField("field", randomVector(dimension)));
+          }
+          w.addDocument(doc);
+          if (i == numDocs / 2 - 1) {
+            w.flush();
+          }
+        }
+      }
+
+      try (DirectoryReader reader = DirectoryReader.open(d)) {
+        IndexSearcher searcher = newSearcher(reader);
+        StoredFields storedFields = reader.storedFields();
+        for (int lower :
+            new int[] {
+              random().nextInt(numDocs / 2 - 20), numDocs / 2 + random().nextInt(numDocs / 2 - 20)
+            }) {
+          // 15 tags pass the filter, k is large enough to return all of those with a vector
+          Query small = IntPoint.newRangeQuery("tag", lower, lower + 14);
+          Set<Integer> expected = new HashSet<>();
+          for (int tag = lower; tag <= lower + 14; tag++) {
+            if (tag < numDocs / 2 || tag % 3 != 0) {
+              expected.add(tag);
+            }
+          }
+          AbstractKnnVectorQuery query =
+              getKnnVectorQuery("field", randomVector(dimension), 100, small);
+          TopDocs results = searcher.search(query, 100);
+          Set<Integer> actual = new HashSet<>();
+          for (ScoreDoc scoreDoc : results.scoreDocs) {
+            actual.add(
+                storedFields.document(scoreDoc.doc).getField("tag").numericValue().intValue());
+          }
+          assertEquals(expected, actual);
+          assertEquals(expected.size(), ((DocAndScoreQuery) searcher.rewrite(query)).visited());
+
+          // A broad filter still only returns documents with a vector
+          Query broad = IntPoint.newRangeQuery("tag", lower, numDocs);
+          results =
+              searcher.search(getKnnVectorQuery("field", randomVector(dimension), 5, broad), 5);
+          assertEquals(5, results.scoreDocs.length);
+          for (ScoreDoc scoreDoc : results.scoreDocs) {
+            int tag = storedFields.document(scoreDoc.doc).getField("tag").numericValue().intValue();
+            assertTrue(tag >= lower);
+            assertTrue(tag < numDocs / 2 || tag % 3 != 0);
+          }
+        }
+
+        // A filter below the dense threshold of the second segment is intersected doc by doc
+        for (int tag : new int[] {numDocs / 2 + 1, numDocs / 2 + 3}) {
+          Query one = new TermQuery(new Term("id", Integer.toString(tag)));
+          TopDocs results =
+              searcher.search(getKnnVectorQuery("field", randomVector(dimension), 10, one), 10);
+          assertEquals(tag % 3 != 0 ? 1 : 0, results.scoreDocs.length);
+        }
+      }
+    }
+  }
+
+  /**
+   * Tests that the filter is served from the query cache on its own, and not rebuilt as a
+   * conjunction with {@link FieldExistsQuery}.
+   */
+  public void testFilterIsCachedWithoutFieldExistsQuery() throws IOException {
+    try (Directory indexStore =
+            getIndexStore("field", new float[] {0, 1}, new float[] {1, 2}, new float[] {0, 0});
+        IndexReader reader = DirectoryReader.open(indexStore)) {
+      IndexSearcher searcher = new IndexSearcher(reader);
+      Query filter =
+          new BooleanQuery.Builder()
+              .add(new TermQuery(new Term("id", "id1")), BooleanClause.Occur.SHOULD)
+              .add(new TermQuery(new Term("id", "id2")), BooleanClause.Occur.SHOULD)
+              .build();
+      Set<Query> used = new HashSet<>();
+      LRUQueryCache cache = new LRUQueryCache(16, 1 << 20, _ -> true, 1f);
+      searcher.setQueryCache(cache);
+      searcher.setQueryCachingPolicy(
+          new QueryCachingPolicy() {
+            @Override
+            public void onUse(Query query) {
+              used.add(query);
+            }
+
+            @Override
+            public boolean shouldCache(Query query) {
+              return true;
+            }
+          });
+      Query knn = getKnnVectorQuery("field", new float[] {0, 0}, 10, filter);
+      searcher.search(knn, 3);
+      long hits = cache.getHitCount();
+      searcher.search(knn, 3);
+      assertTrue(cache.getHitCount() > hits);
+      for (Query query : used) {
+        assertFalse(query.toString(), query instanceof FieldExistsQuery);
       }
     }
   }
