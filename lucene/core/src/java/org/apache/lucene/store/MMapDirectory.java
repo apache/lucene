@@ -147,8 +147,8 @@ public class MMapDirectory extends FSDirectory {
    * <ol>
    *   <li>If the context is either of {@link IOContext.Context#MERGE} or {@link
    *       IOContext.Context#FLUSH}, then {@link ReadAdvice#SEQUENTIAL},
-   *   <li>If the context {@link IOContext#hints() hints} contains {@link DataAccessHint#RANDOM},
-   *       then {@link ReadAdvice#RANDOM},
+   *   <li>If the context {@link IOContext#hints() hints} contain both {@link DataAccessHint#RANDOM}
+   *       and {@link NoReuseHint}, then {@link ReadAdvice#RANDOM},
    *   <li>If the context {@link IOContext#hints() hints} contains {@link
    *       DataAccessHint#SEQUENTIAL}, then {@link ReadAdvice#SEQUENTIAL},
    *   <li>Otherwise, {@link Constants#DEFAULT_READADVICE} is returned.
@@ -160,7 +160,8 @@ public class MMapDirectory extends FSDirectory {
             || context.context() == IOContext.Context.FLUSH) {
           return Optional.of(ReadAdvice.SEQUENTIAL);
         }
-        if (context.hints().contains(DataAccessHint.RANDOM)) {
+        if (context.hints().contains(DataAccessHint.RANDOM)
+            && context.hints().contains(NoReuseHint.INSTANCE)) {
           return Optional.of(ReadAdvice.RANDOM);
         }
         if (context.hints().contains(DataAccessHint.SEQUENTIAL)) {

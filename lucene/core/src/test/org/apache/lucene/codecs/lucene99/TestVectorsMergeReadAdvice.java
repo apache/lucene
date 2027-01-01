@@ -19,10 +19,12 @@ package org.apache.lucene.codecs.lucene99;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import org.apache.lucene.codecs.KnnVectorsFormat;
 import org.apache.lucene.codecs.KnnVectorsReader;
 import org.apache.lucene.codecs.hnsw.FlatVectorScorerUtil;
@@ -53,6 +55,7 @@ import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.store.ReadOnceHint;
 import org.apache.lucene.tests.util.LuceneTestCase;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.Constants;
 
 /**
  * Raw vectors read at random are opened again for merges and sequential values, which share an
@@ -65,6 +68,58 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
   private static List<KnnVectorsFormat> formats() {
     return List.of(
         new Lucene99HnswVectorsFormat(), new Lucene104HnswScalarQuantizedVectorsFormat());
+  }
+
+  public void testRandomOnlyVectorsAreNotReopened() throws Exception {
+    assumeTrue(
+        "requires non-random default advice", Constants.DEFAULT_READADVICE != ReadAdvice.RANDOM);
+    for (KnnVectorsFormat format : formats()) {
+      boolean quantized = format instanceof Lucene104HnswScalarQuantizedVectorsFormat;
+      List<Open> opens = new CopyOnWriteArrayList<>();
+      try (Directory dir =
+              new RecordingDirectory(
+                  newDirectory(), opens, MMapDirectory.ADVISE_BY_CONTEXT, false);
+          DirectoryReader reader = openReader(dir, format)) {
+        KnnVectorsReader vectors = fieldReader(reader);
+        Open search =
+            opens.stream()
+                .filter(o -> o.name.endsWith(quantized ? ".veq" : ".vec"))
+                .toList()
+                .getLast();
+        assertTrue(search.toString(), search.context.hints().contains(DataAccessHint.RANDOM));
+        assertFalse(search.toString(), search.context.hints().contains(NoReuseHint.INSTANCE));
+        assertEquals(
+            Constants.DEFAULT_READADVICE,
+            MMapDirectory.ADVISE_BY_CONTEXT.apply(search.name, search.context).orElseThrow());
+        if (quantized) {
+          Open raw = opens.stream().filter(o -> o.name.endsWith(".vec")).toList().getLast();
+          assertTrue(raw.toString(), raw.context.hints().contains(DataAccessHint.RANDOM));
+          assertTrue(raw.toString(), raw.context.hints().contains(NoReuseHint.INSTANCE));
+          assertEquals(
+              ReadAdvice.RANDOM,
+              MMapDirectory.ADVISE_BY_CONTEXT.apply(raw.name, raw.context).orElseThrow());
+        }
+        opens.clear();
+        FloatVectorValues random = vectors.getFloatVectorValues("field", DataAccessHint.RANDOM);
+        assertTrue(opens.toString(), opens.isEmpty());
+        KnnVectorsReader merge = vectors.getMergeInstance();
+        merge.checkIntegrity(null);
+        merge.finishMerge();
+        FloatVectorValues values = vectors.getFloatVectorValues("field", DataAccessHint.SEQUENTIAL);
+        assertEquals(16, values.size());
+        assertEquals(random.size(), values.size());
+        for (int ord = 0; ord < values.size(); ord++) {
+          assertArrayEquals(random.vectorValue(ord), values.vectorValue(ord), 0f);
+        }
+        List<Open> sequential = sequentialOpens(opens);
+        assertEquals(opens.toString(), quantized ? 1 : 0, sequential.size());
+        assertEquals(opens.toString(), sequential, opens);
+        if (quantized) {
+          assertTrue(sequential.get(0).context.hints().contains(NoReuseHint.INSTANCE));
+        }
+      }
+      assertAllClosed(opens);
+    }
   }
 
   public void testMergeOpensTheVectorsAgain() throws Exception {
@@ -503,13 +558,21 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
   }
 
   /**
-   * Records opens. Its inputs are efficient for a context like memory-mapped inputs using {@link
-   * MMapDirectory#ADVISE_BY_CONTEXT}, or for every context, and, if it serves merges apart, only
-   * for merges if opened by one and only for other reads otherwise.
+   * Records opens. Its inputs are efficient for a context according to the read advice policy and,
+   * if it serves merges apart, only for merges if opened by one and only for other reads otherwise.
    */
   private static class RecordingDirectory extends FilterDirectory {
+    // Force conflicting advice even for files without NoReuseHint to exercise reopening.
+    private static final BiFunction<String, IOContext, Optional<ReadAdvice>> ADVISE_ALL_RANDOM =
+        (name, context) ->
+            MMapDirectory.ADVISE_BY_CONTEXT.apply(
+                name,
+                context.hints().contains(DataAccessHint.RANDOM)
+                    ? context.union(NoReuseHint.INSTANCE)
+                    : context);
+
     final List<Open> opens;
-    private final boolean advises;
+    private final BiFunction<String, IOContext, Optional<ReadAdvice>> readAdvice;
     private final boolean mergesApart;
 
     RecordingDirectory(Directory in, List<Open> opens) {
@@ -521,9 +584,21 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     }
 
     RecordingDirectory(Directory in, List<Open> opens, boolean advises, boolean mergesApart) {
+      this(
+          in,
+          opens,
+          advises ? ADVISE_ALL_RANDOM : (_, _) -> Optional.of(ReadAdvice.NORMAL),
+          mergesApart);
+    }
+
+    RecordingDirectory(
+        Directory in,
+        List<Open> opens,
+        BiFunction<String, IOContext, Optional<ReadAdvice>> readAdvice,
+        boolean mergesApart) {
       super(in);
       this.opens = opens;
-      this.advises = advises;
+      this.readAdvice = readAdvice;
       this.mergesApart = mergesApart;
     }
 
@@ -532,7 +607,7 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
       Open open = new Open(name, context);
       opens.add(open);
       return new RecordingIndexInput(
-          super.openInput(name, context), open, context, advises, mergesApart);
+          super.openInput(name, context), open, context, readAdvice, mergesApart);
     }
   }
 
@@ -540,15 +615,19 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
     private final Open open;
     // the context the pages of this input were advised with
     private final IOContext context;
-    private final boolean advises;
+    private final BiFunction<String, IOContext, Optional<ReadAdvice>> readAdvice;
     private final boolean mergesApart;
 
     RecordingIndexInput(
-        IndexInput in, Open open, IOContext context, boolean advises, boolean mergesApart) {
+        IndexInput in,
+        Open open,
+        IOContext context,
+        BiFunction<String, IOContext, Optional<ReadAdvice>> readAdvice,
+        boolean mergesApart) {
       super("Recording(" + open.name + ")", in);
       this.open = open;
       this.context = context;
-      this.advises = advises;
+      this.readAdvice = readAdvice;
       this.mergesApart = mergesApart;
     }
 
@@ -559,12 +638,8 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
               != (context.context() == IOContext.Context.MERGE)) {
         return false;
       }
-      if (advises == false) {
-        return true;
-      }
-      ReadAdvice advice = MMapDirectory.ADVISE_BY_CONTEXT.apply(open.name, context).orElseThrow();
-      ReadAdvice otherAdvice =
-          MMapDirectory.ADVISE_BY_CONTEXT.apply(open.name, other).orElseThrow();
+      ReadAdvice advice = readAdvice.apply(open.name, context).orElseThrow();
+      ReadAdvice otherAdvice = readAdvice.apply(open.name, other).orElseThrow();
       return advice == ReadAdvice.NORMAL
           || otherAdvice == ReadAdvice.NORMAL
           || advice == otherAdvice;
@@ -578,14 +653,14 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
 
     @Override
     public IndexInput clone() {
-      return new RecordingIndexInput(in.clone(), open, context, advises, mergesApart);
+      return new RecordingIndexInput(in.clone(), open, context, readAdvice, mergesApart);
     }
 
     @Override
     public IndexInput slice(String sliceDescription, long offset, long length) throws IOException {
       open.read = true;
       return new RecordingIndexInput(
-          in.slice(sliceDescription, offset, length), open, context, advises, mergesApart);
+          in.slice(sliceDescription, offset, length), open, context, readAdvice, mergesApart);
     }
 
     @Override
@@ -593,7 +668,11 @@ public class TestVectorsMergeReadAdvice extends LuceneTestCase {
         throws IOException {
       open.read = true;
       return new RecordingIndexInput(
-          in.slice(sliceDescription, offset, length, context), open, context, advises, mergesApart);
+          in.slice(sliceDescription, offset, length, context),
+          open,
+          context,
+          readAdvice,
+          mergesApart);
     }
   }
 }

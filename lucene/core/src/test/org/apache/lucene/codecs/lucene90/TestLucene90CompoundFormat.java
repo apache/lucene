@@ -39,9 +39,11 @@ import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.MMapDirectory;
 import org.apache.lucene.store.MemorySegmentAccessInput;
+import org.apache.lucene.store.NoReuseHint;
 import org.apache.lucene.store.ReadAdvice;
 import org.apache.lucene.tests.index.BaseCompoundFormatTestCase;
 import org.apache.lucene.tests.util.TestUtil;
+import org.apache.lucene.util.Constants;
 import org.apache.lucene.util.IOUtils;
 
 public class TestLucene90CompoundFormat extends BaseCompoundFormatTestCase {
@@ -187,7 +189,7 @@ public class TestLucene90CompoundFormat extends BaseCompoundFormatTestCase {
     }
   }
 
-  /** On MMapDirectory, random and sequential reads of an inner file use different mappings. */
+  /** On MMapDirectory, conflicting read advice for an inner file uses different mappings. */
   public void testEachAdviceReadsItsOwnMapping() throws IOException {
     try (MMapDirectory dir = new MMapDirectory(createTempDir("cfsAdvice"))) {
       dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
@@ -199,6 +201,25 @@ public class TestLucene90CompoundFormat extends BaseCompoundFormatTestCase {
           IndexInput sequential = cfs.openInput("_123.0", SEQUENTIAL)) {
         assertEquals(address(search), address(otherSearch));
         assertEquals(MMapDirectory.supportsMadvise(), address(search) != address(sequential));
+        try (IndexInput expected = dir.openInput("_123.0", IOContext.DEFAULT)) {
+          assertSameStreams("_123.0", expected, sequential);
+        }
+      }
+    }
+  }
+
+  /** Random access to data worth caching can share a mapping with sequential reads. */
+  public void testRandomAccessWithoutNoReuseHintSharesMapping() throws IOException {
+    assumeTrue(
+        "requires non-random default advice", Constants.DEFAULT_READADVICE != ReadAdvice.RANDOM);
+    try (MMapDirectory dir = new MMapDirectory(createTempDir("cfsAdvice"))) {
+      dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
+      SegmentInfo si = writeCompound(dir, 1 << 17);
+      try (Directory cfs = si.getCodec().compoundFormat().getCompoundReader(dir, si);
+          IndexInput search =
+              cfs.openInput("_123.0", IOContext.DEFAULT.withHints(DataAccessHint.RANDOM));
+          IndexInput sequential = cfs.openInput("_123.0", SEQUENTIAL)) {
+        assertEquals(address(search), address(sequential));
         try (IndexInput expected = dir.openInput("_123.0", IOContext.DEFAULT)) {
           assertSameStreams("_123.0", expected, sequential);
         }
@@ -285,7 +306,8 @@ public class TestLucene90CompoundFormat extends BaseCompoundFormatTestCase {
     }
   }
 
-  private static final IOContext RANDOM = IOContext.DEFAULT.withHints(DataAccessHint.RANDOM);
+  private static final IOContext RANDOM =
+      IOContext.DEFAULT.withHints(DataAccessHint.RANDOM, NoReuseHint.INSTANCE);
   private static final IOContext SEQUENTIAL =
       IOContext.DEFAULT.withHints(DataAccessHint.SEQUENTIAL);
 

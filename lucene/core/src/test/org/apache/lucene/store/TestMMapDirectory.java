@@ -135,11 +135,21 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
     var flush = IOContext.flush(new FlushInfo(1, 2));
     var merge = IOContext.merge(new MergeInfo(1, 2, true, 4));
     var random = new DefaultIOContext(DataAccessHint.RANDOM);
+    var randomNoReuse = new DefaultIOContext(DataAccessHint.RANDOM, NoReuseHint.INSTANCE);
     var sequential = new DefaultIOContext(DataAccessHint.SEQUENTIAL);
+    var sequentialNoReuse = new DefaultIOContext(DataAccessHint.SEQUENTIAL, NoReuseHint.INSTANCE);
     assertEquals(ReadAdvice.SEQUENTIAL, func.apply("a", merge).get());
     assertEquals(ReadAdvice.SEQUENTIAL, func.apply("b", flush).get());
     assertEquals(ReadAdvice.SEQUENTIAL, func.apply("c", sequential).get());
-    assertEquals(ReadAdvice.RANDOM, func.apply("d", random).get());
+    assertEquals(Constants.DEFAULT_READADVICE, func.apply("d", random).get());
+    assertEquals(ReadAdvice.RANDOM, func.apply("d", randomNoReuse).get());
+    assertEquals(ReadAdvice.SEQUENTIAL, func.apply("c", sequentialNoReuse).get());
+    assertEquals(
+        ReadAdvice.SEQUENTIAL,
+        func.apply("a", merge.withHints(DataAccessHint.RANDOM, NoReuseHint.INSTANCE)).get());
+    assertEquals(
+        ReadAdvice.SEQUENTIAL,
+        func.apply("b", flush.withHints(DataAccessHint.RANDOM, NoReuseHint.INSTANCE)).get());
 
     // hint types other than DataAccessHint
     List<IOContext.FileOpenHint> hints = new ArrayList<>();
@@ -153,7 +163,16 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
       assertEquals(Constants.DEFAULT_READADVICE, func.apply("e", context).get());
     }
 
-    var l1 = List.of(flush, merge, random, sequential, IOContext.DEFAULT, IOContext.READONCE);
+    var l1 =
+        List.of(
+            flush,
+            merge,
+            random,
+            randomNoReuse,
+            sequential,
+            sequentialNoReuse,
+            IOContext.DEFAULT,
+            IOContext.READONCE);
     var l2 = hints.stream().map(DefaultIOContext::new);
     testWithAdviseByContext(Stream.concat(l1.stream(), l2).toList());
   }
@@ -182,7 +201,8 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
 
   /** Only random and sequential reads get inputs of their own. */
   public void testIsEfficientFor() throws IOException {
-    var random = new DefaultIOContext(DataAccessHint.RANDOM);
+    var random = new DefaultIOContext(DataAccessHint.RANDOM, NoReuseHint.INSTANCE);
+    var randomWithReuse = new DefaultIOContext(DataAccessHint.RANDOM);
     var sequential = new DefaultIOContext(DataAccessHint.SEQUENTIAL);
     // larger than a page, so that slices get advised
     final int size = 1 << 17;
@@ -196,6 +216,13 @@ public class TestMMapDirectory extends BaseDirectoryTestCase {
 
       dir.setReadAdvice(MMapDirectory.ADVISE_BY_CONTEXT);
       boolean advises = MMapDirectory.supportsMadvise();
+      try (IndexInput in = dir.openInput("test", randomWithReuse)) {
+        assertTrue(in.isEfficientFor(randomWithReuse));
+        assertEquals(
+            "randomly accessed data worth caching uses the default advice",
+            advises == false || Constants.DEFAULT_READADVICE != ReadAdvice.RANDOM,
+            in.isEfficientFor(sequential));
+      }
       try (IndexInput in = dir.openInput("test", random)) {
         assertTrue(in.isEfficientFor(random));
         assertTrue("normal reads share a random input", in.isEfficientFor(IOContext.DEFAULT));
