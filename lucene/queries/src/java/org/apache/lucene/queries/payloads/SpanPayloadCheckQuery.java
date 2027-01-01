@@ -17,6 +17,8 @@
 package org.apache.lucene.queries.payloads;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -94,7 +96,8 @@ public class SpanPayloadCheckQuery extends SpanQuery {
       PayloadType payloadType,
       MatchOperation operation) {
     this.match = match;
-    this.payloadToMatch = payloadToMatch;
+    // copy so later changes to the caller's list can't change hashCode/equals
+    this.payloadToMatch = Collections.unmodifiableList(new ArrayList<>(payloadToMatch));
     this.payloadType = payloadType;
     this.operation = operation;
   }
