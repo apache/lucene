@@ -25,6 +25,7 @@ import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.index.KnnVectorValues;
 import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.util.ArrayUtil;
+import org.apache.lucene.util.BitUtil;
 import org.apache.lucene.util.VectorUtil;
 import org.apache.lucene.util.hnsw.RandomVectorScorer;
 import org.apache.lucene.util.hnsw.RandomVectorScorerSupplier;
@@ -186,11 +187,81 @@ public class Lucene104ScalarQuantizedVectorScorer implements FlatVectorsScorer {
       };
     }
 
+    /**
+     * For 1-bit codes, scores the diversity checks of graph construction code to code (1-bit x
+     * 1-bit), so they need no query-side record of the candidate and neighbor nodes. The query-side
+     * records are then read only for the nodes being inserted, in order, and the random-access
+     * working set of the merge is the codes alone.
+     */
+    @Override
+    public UpdateableRandomVectorScorer diversityScorer() throws IOException {
+      if (targetVectors.getScalarEncoding() != ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE) {
+        return null;
+      }
+      final QuantizedByteVectorValues targetVectors = this.targetVectors.copy();
+      final QuantizedByteVectorValues nodeVectors = this.targetVectors.copy();
+      return new UpdateableRandomVectorScorer.AbstractUpdateableRandomVectorScorer(targetVectors) {
+        private byte[] code = null;
+        private OptimizedScalarQuantizer.QuantizationResult corrections = null;
+
+        @Override
+        public void setScoringOrdinal(int node) throws IOException {
+          code = nodeVectors.vectorValue(node);
+          corrections = nodeVectors.getCorrectiveTerms(node);
+        }
+
+        @Override
+        public float score(int node) throws IOException {
+          if (code == null || corrections == null) {
+            throw new IllegalStateException("setScoringOrdinal was not called");
+          }
+          return symmetricBitScore(code, corrections, targetVectors, node, similarityFunction);
+        }
+      };
+    }
+
     @Override
     public RandomVectorScorerSupplier copy() throws IOException {
       return new AsymmetricQuantizedRandomVectorScorerSupplier(
           queryVectors.copy(), targetVectors.copy(), similarityFunction);
     }
+  }
+
+  /**
+   * The estimate of {@link #quantizedScore} for two 1-bit codes: both sides are index-side records,
+   * so both use 1-bit scaling, and the dot product of the codes is the number of common set bits.
+   */
+  static float symmetricBitScore(
+      byte[] code,
+      OptimizedScalarQuantizer.QuantizationResult codeCorrections,
+      QuantizedByteVectorValues targetVectors,
+      int targetOrd,
+      VectorSimilarityFunction similarityFunction)
+      throws IOException {
+    float qcDist = andBitCount(code, targetVectors.vectorValue(targetOrd));
+    return correctedScore(
+        qcDist,
+        codeCorrections,
+        SCALE_LUT[0],
+        targetVectors.getCorrectiveTerms(targetOrd),
+        SCALE_LUT[0],
+        targetVectors,
+        similarityFunction);
+  }
+
+  /** The number of bits set in both arrays, which must have the same length. */
+  static int andBitCount(byte[] a, byte[] b) {
+    assert a.length == b.length;
+    int count = 0;
+    int i = 0;
+    for (final int bound = a.length & -Long.BYTES; i < bound; i += Long.BYTES) {
+      count +=
+          Long.bitCount((long) BitUtil.VH_LE_LONG.get(a, i) & (long) BitUtil.VH_LE_LONG.get(b, i));
+    }
+    for (; i < a.length; i++) {
+      count += Integer.bitCount((a[i] & b[i]) & 0xFF);
+    }
+    return count;
   }
 
   private static final class ScalarQuantizedVectorScorerSupplier
@@ -276,10 +347,29 @@ public class Lucene104ScalarQuantizedVectorScorer implements FlatVectorsScorer {
               VectorUtil.int4BitDotProduct(quantizedQuery, quantizedDoc);
           case DIBIT_QUERY_NIBBLE -> VectorUtil.int4DibitDotProduct(quantizedQuery, quantizedDoc);
         };
-    OptimizedScalarQuantizer.QuantizationResult indexCorrections =
-        targetVectors.getCorrectiveTerms(targetOrd);
-    float queryScale = SCALE_LUT[scalarEncoding.getQueryBits() - 1];
-    float scale = SCALE_LUT[scalarEncoding.getBits() - 1];
+    return correctedScore(
+        qcDist,
+        queryCorrections,
+        SCALE_LUT[scalarEncoding.getQueryBits() - 1],
+        targetVectors.getCorrectiveTerms(targetOrd),
+        SCALE_LUT[scalarEncoding.getBits() - 1],
+        targetVectors,
+        similarityFunction);
+  }
+
+  /**
+   * Turns the dot product {@code qcDist} of two quantized vectors into a similarity score, using
+   * the corrective terms and the level scale of each side.
+   */
+  private static float correctedScore(
+      float qcDist,
+      OptimizedScalarQuantizer.QuantizationResult queryCorrections,
+      float queryScale,
+      OptimizedScalarQuantizer.QuantizationResult indexCorrections,
+      float scale,
+      QuantizedByteVectorValues targetVectors,
+      VectorSimilarityFunction similarityFunction)
+      throws IOException {
     float x1 = indexCorrections.quantizedComponentSum();
     float ax = indexCorrections.lowerInterval();
     // Here we must scale according to the bits

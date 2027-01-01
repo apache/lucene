@@ -50,6 +50,11 @@ public interface CloseableRandomVectorScorerSupplier extends Closeable, RandomVe
       }
 
       @Override
+      public UpdateableRandomVectorScorer diversityScorer() throws IOException {
+        return supplier.diversityScorer();
+      }
+
+      @Override
       public RandomVectorScorerSupplier copy() throws IOException {
         return supplier.copy();
       }

@@ -30,6 +30,19 @@ public interface RandomVectorScorerSupplier {
   UpdateableRandomVectorScorer scorer() throws IOException;
 
   /**
+   * A scorer for the diversity checks of graph construction, or {@code null} to use {@link
+   * #scorer()} for them. A supplier whose {@link #scorer()} needs data for each query node (for
+   * example a separate query-side quantization) can return a scorer here that compares two stored
+   * vectors directly. Graph builders then use it for both sides of every diversity comparison, so
+   * that the compared scores come from one estimator.
+   *
+   * @lucene.experimental
+   */
+  default UpdateableRandomVectorScorer diversityScorer() throws IOException {
+    return null;
+  }
+
+  /**
    * Make a copy of the supplier, which will copy the underlying vectorValues so the copy is safe to
    * be used in other threads.
    */
