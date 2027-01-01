@@ -58,7 +58,7 @@ abstract class AbstractVectorSimilarityQuery extends Query {
    * Estimated fraction of matching vectors from which an unfiltered query scans the segment instead
    * of searching the graph.
    */
-  static final float EXACT_MATCH_FRACTION = 0.05f;
+  static final float EXACT_MATCH_FRACTION = 0.07f;
 
   protected final String field;
   protected final float resultSimilarity;
