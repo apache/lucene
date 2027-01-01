@@ -23,6 +23,7 @@ import static org.apache.lucene.tests.util.RamUsageTester.ramUsed;
 
 import com.carrotsearch.randomizedtesting.RandomizedTest;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1322,6 +1323,100 @@ abstract class HnswGraphTestCase<T> extends LuceneTestCase {
         assertRecallComparable(serial, concurrent);
       }
     }
+  }
+
+  /**
+   * When a graph with deletions is reused, the entry node may have lost every one of its neighbors.
+   * Repairing it must connect it to the rest of the graph, or searches starting from it reach
+   * nothing else.
+   */
+  public void testMergeRepairsEntryNodeThatLostAllNeighbors() throws IOException {
+    doTestMergeRepairsNodesThatLostAllNeighbors(0);
+  }
+
+  /**
+   * Same, but other nodes lost all their neighbors too. They must not end up connected only to the
+   * entry node and to each other.
+   */
+  public void testMergeRepairsEntryNodeAndOthersThatLostAllNeighbors() throws IOException {
+    doTestMergeRepairsNodesThatLostAllNeighbors(TestUtil.nextInt(random(), 1, 3));
+  }
+
+  private void doTestMergeRepairsNodesThatLostAllNeighbors(int numOthers) throws IOException {
+    int size = TestUtil.nextInt(random(), 300, 500);
+    List<T> vectors = randomVectors(size);
+    try (Directory dir = newDirectory()) {
+      buildMergeIndex(dir, vectors, new int[] {size}, Set.of());
+      Set<Integer> deleted = new HashSet<>();
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        HnswGraph graph =
+            ((Lucene99HnswVectorsReader)
+                    ((CodecReader) reader.leaves().get(0).reader())
+                        .getVectorReader()
+                        .unwrapReaderForField(MERGE_FIELD))
+                .getGraph(MERGE_FIELD);
+        // The first surviving node on the top level becomes the entry node of the merged graph
+        int entryNode = graph.getNodesOnLevel(graph.numLevels() - 1).nextInt();
+        Set<Integer> isolated = new HashSet<>();
+        isolated.add(entryNode);
+        for (int level = graph.numLevels() - 1; level >= 0; level--) {
+          deleted.addAll(neighbors(graph, level, entryNode));
+        }
+        for (int node = 0; isolated.size() <= numOthers && node < size; node++) {
+          Set<Integer> neighbors = neighbors(graph, 0, node);
+          if (deleted.contains(node) || Collections.disjoint(neighbors, isolated) == false) {
+            continue;
+          }
+          if (isolated.add(node)) {
+            deleted.addAll(neighbors);
+          }
+        }
+        assertEquals(numOthers + 1, isolated.size());
+      }
+      IndexWriterConfig deleteConfig =
+          new IndexWriterConfig().setMergePolicy(NoMergePolicy.INSTANCE);
+      try (IndexWriter w = new IndexWriter(dir, deleteConfig)) {
+        for (int deletedOrd : deleted) {
+          w.deleteDocuments(new Term(MERGE_ID_FIELD, Integer.toString(deletedOrd)));
+        }
+      }
+      try (DirectoryReader reader = DirectoryReader.open(dir)) {
+        assertEquals(deleted.size(), reader.leaves().get(0).reader().numDeletedDocs());
+        for (int numWorkers : new int[] {0, TestUtil.nextInt(random(), 2, 4)}) {
+          OnHeapHnswGraph merged = merge(reader, vectors, numWorkers).graph;
+          assertEquals(size - deleted.size(), merged.size());
+          assertNoIsolatedNodes(merged);
+          // links are directed, so a few nodes may be unreachable even in a healthy graph
+          int reachable = countReachableFromEntryNode(merged);
+          assertTrue(
+              "only " + reachable + " of " + merged.size() + " nodes are reachable",
+              reachable > merged.size() / 2);
+        }
+      }
+    }
+  }
+
+  private static Set<Integer> neighbors(HnswGraph graph, int level, int node) throws IOException {
+    Set<Integer> neighbors = new HashSet<>();
+    graph.seek(level, node);
+    for (int nbr = graph.nextNeighbor(); nbr != NO_MORE_DOCS; nbr = graph.nextNeighbor()) {
+      neighbors.add(nbr);
+    }
+    return neighbors;
+  }
+
+  /** Counts the nodes that can be reached from the entry node on level 0. */
+  private static int countReachableFromEntryNode(HnswGraph graph) throws IOException {
+    Set<Integer> visited = new HashSet<>(Set.of(graph.entryNode()));
+    ArrayDeque<Integer> queue = new ArrayDeque<>(visited);
+    while (queue.isEmpty() == false) {
+      for (int nbr : neighbors(graph, 0, queue.poll())) {
+        if (visited.add(nbr)) {
+          queue.add(nbr);
+        }
+      }
+    }
+    return visited.size();
   }
 
   private void assertRecallComparable(MergeResult<T> serial, MergeResult<T> concurrent)

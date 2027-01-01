@@ -752,7 +752,7 @@ public class HnswGraphBuilder implements HnswBuilder {
       // Use all existing neighbors as entry points for search
       if (entryPoints.length > 0) {
         // Search from entry points to find candidate neighbors
-        graphSearcher.searchLevel(candidates, scorer, level, entryPoints, hnsw, null);
+        searchLevelForRepair(candidates, scorer, level, entryPoints);
         popToScratch(candidates, scratchArray);
         // Add diverse neighbors using HNSW heuristic (prunes similar neighbors)
         addDiverseNeighbors(level, node, scratchArray, scorer, true);
@@ -798,13 +798,47 @@ public class HnswGraphBuilder implements HnswBuilder {
     }
 
     // Perform full search at target level to find neighbors
-    graphSearcher.searchLevel(candidates, scorer, targetLevel, eps, hnsw, null);
+    searchLevelForRepair(candidates, scorer, targetLevel, eps);
 
     NeighborArray scratchArray = new NeighborArray(beamWidth, false);
     popToScratch(candidates, scratchArray);
 
     // Add diverse neighbors and establish bidirectional connections
     addDiverseNeighbors(targetLevel, node, scratchArray, scorer, true);
+  }
+
+  /**
+   * Searches a level for candidate neighbors of a node being repaired.
+   *
+   * <p>Deletions can cut the entry points off from the rest of the graph, for instance when the
+   * entry node lost all of its neighbors. Linking the node only to what is reachable from them
+   * would leave it cut off as well. A search that does not fill the beam has visited everything it
+   * can reach, so on level 0, which every search ends on, search again from nodes across the whole
+   * level.
+   */
+  private void searchLevelForRepair(
+      GraphBuilderKnnCollector candidates,
+      UpdateableRandomVectorScorer scorer,
+      int level,
+      int[] entryPoints)
+      throws IOException {
+    graphSearcher.searchLevel(candidates, scorer, level, entryPoints, hnsw, null);
+    if (level > 0 || candidates.size() >= candidates.k()) {
+      return;
+    }
+    IntHashSet spreadEntryPoints = new IntHashSet();
+    for (int entryPoint : entryPoints) {
+      spreadEntryPoints.add(entryPoint);
+    }
+    int maxNodeId = hnsw.maxNodeId();
+    int step = maxNodeId / candidates.k() + 1;
+    for (int node = 0; node <= maxNodeId; node += step) {
+      if (hnsw.nodeExistAtLevel(level, node)) {
+        spreadEntryPoints.add(node);
+      }
+    }
+    candidates.clear();
+    graphSearcher.searchLevel(candidates, scorer, level, spreadEntryPoints.toArray(), hnsw, null);
   }
 
   /**
