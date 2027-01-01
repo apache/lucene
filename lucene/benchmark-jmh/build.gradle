@@ -18,6 +18,7 @@
 description = 'Lucene JMH micro-benchmarking module'
 
 dependencies {
+  moduleImplementation project(':lucene:codecs')
   moduleImplementation project(':lucene:core')
   moduleImplementation project(':lucene:expressions')
   moduleImplementation project(':lucene:join')

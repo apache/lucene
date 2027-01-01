@@ -33,6 +33,7 @@ import org.apache.lucene.codecs.PointsReader;
 import org.apache.lucene.codecs.PointsWriter;
 import org.apache.lucene.codecs.PostingsFormat;
 import org.apache.lucene.codecs.blocktreeords.BlockTreeOrdsPostingsFormat;
+import org.apache.lucene.codecs.fuse.BinaryFuseFilteringPostingsFormat;
 import org.apache.lucene.codecs.lucene104.Lucene104HnswScalarQuantizedVectorsFormat;
 import org.apache.lucene.codecs.lucene90.Lucene90DocValuesFormat;
 import org.apache.lucene.codecs.lucene90.Lucene90PointsReader;
@@ -249,6 +250,9 @@ public class RandomCodec extends AssertingCodec {
         // marking and dealing
         // with such "wrapper" classes?
         new TestBloomFilteredLucenePostings(),
+        new BinaryFuseFilteringPostingsFormat(
+            TestUtil.getDefaultPostingsFormat(minItemsPerBlock, maxItemsPerBlock),
+            random.nextBoolean() ? 8 : 16),
         new MockRandomPostingsFormat(random),
         new BlockTreeOrdsPostingsFormat(minItemsPerBlock, maxItemsPerBlock),
         new LuceneFixedGap(TestUtil.nextInt(random, 1, 1000)),
