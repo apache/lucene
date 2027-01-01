@@ -728,6 +728,10 @@ public class TestAddIndexes extends LuceneTestCase {
       IndexWriterConfig iwc = new IndexWriterConfig(new MockAnalyzer(random()));
       iwc.setMergePolicy(mp);
       iwc.setMergeScheduler(ms);
+      // The codec is shared between tests, so another test may have turned compound files off.
+      // With one segment per added reader, that could open too many files.
+      iwc.getCodec().compoundFormat().setShouldUseCompoundFile(true);
+      iwc.getCodec().compoundFormat().setMaxCFSSegmentSizeMB(Double.POSITIVE_INFINITY);
       destWriter = new IndexWriter(destDir, iwc);
       for (int i = 0; i < INIT_DOCS; i++) addDoc(destWriter);
       destWriter.commit();
