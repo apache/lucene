@@ -375,6 +375,8 @@ Improvements
 
 * GITHUB#17027: IntersectTermsEnum now checks the query timeout during long terms dictionary scans. (Prudhvi Godithi)
 
+* GITHUB#17209: Report HNSW neighbor counts per level in CheckIndex. (Chang Yong Lik)
+
 Optimizations
 ---------------------
 * GITHUB#17177: Faster reads of a numeric doc-values field that has incremental-update overlays
