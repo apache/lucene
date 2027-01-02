@@ -34,7 +34,8 @@ Optimizations
 
 Bug Fixes
 ---------------------
-(No changes)
+* GITHUB#16861: Prevent SegmentCommitInfo#sizeInBytes from returning the -1 cache sentinel
+  during concurrent invalidation. (Jeongeum Seok)
 
 Other
 ---------------------
