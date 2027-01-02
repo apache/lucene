@@ -26,6 +26,7 @@ public class TestBaseUtf extends StemmerTestBase {
     init("base_utf.aff", "base_utf.dic");
   }
 
+  @Test
   public void good() {
     assertStemsTo("imply", "imply");
     assertStemsTo("Imply", "imply");
