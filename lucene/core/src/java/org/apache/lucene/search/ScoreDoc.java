@@ -35,6 +35,12 @@ public class ScoreDoc {
   /** Only set by {@link TopDocs#merge} */
   public int shardIndex;
 
+  /**
+   * Allows original sort indices to be recorded and used in the comparator ahead of the tie-breaker
+   * doc id sort. See {@link QueryRescorer#rescore} and {@link DoubleValuesSourceRescorer#rescore}.
+   */
+  public int originalIndex;
+
   /** Constructs a ScoreDoc. */
   public ScoreDoc(int doc, float score) {
     this(doc, score, -1);
@@ -50,16 +56,30 @@ public class ScoreDoc {
   // A convenience method for debugging.
   @Override
   public String toString() {
-    return "doc=" + doc + " score=" + score + " shardIndex=" + shardIndex;
+    return "doc="
+        + doc
+        + " score="
+        + score
+        + " shardIndex="
+        + shardIndex
+        + " originalIndex="
+        + originalIndex;
   }
 
-  /** Utility comparator that sorts by score descending, then by docId ascending */
+  /**
+   * Utility comparator that sorts by score descending, then by originalIndex ascending if set, then
+   * by docId ascending
+   */
   public static final Comparator<ScoreDoc> COMPARATOR =
       (a, b) -> {
         if (a.score > b.score) {
           return -1;
         } else if (a.score < b.score) {
           return 1;
+        } else if (a.originalIndex > b.originalIndex) {
+          return 1;
+        } else if (a.originalIndex < b.originalIndex) {
+          return -1;
         } else {
           return a.doc - b.doc;
         }

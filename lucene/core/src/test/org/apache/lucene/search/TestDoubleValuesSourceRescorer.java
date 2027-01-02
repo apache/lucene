@@ -145,7 +145,9 @@ public class TestDoubleValuesSourceRescorer extends LuceneTestCase {
         for (int i = 0; i < rescoredHits.scoreDocs.length; i++) {
           assertEquals(rescoredHits.scoreDocs[i].score, 0f, 1e-5);
           if (i > 0) {
-            assertTrue(rescoredHits.scoreDocs[i - 1].doc < rescoredHits.scoreDocs[i].doc);
+            assertTrue(
+                rescoredHits.scoreDocs[i - 1].originalIndex
+                    < rescoredHits.scoreDocs[i].originalIndex);
           }
         }
         int doc = rescoredHits.scoreDocs[0].doc;
