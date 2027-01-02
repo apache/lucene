@@ -491,7 +491,7 @@ abstract class BaseVectorSimilarityQueryTestCase<
     }
   }
 
-  void testVectorsAboveSimilarity() throws IOException {
+  public void testVectorsAboveSimilarity() throws IOException {
     // Pick number of docs to accept
     int numAccepted = random().nextInt(numDocs / 3, numDocs / 2);
     float delta = 1e-3f;
