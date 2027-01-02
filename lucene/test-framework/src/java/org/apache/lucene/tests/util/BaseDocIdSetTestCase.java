@@ -227,6 +227,49 @@ public abstract class BaseDocIdSetTestCase<T extends DocIdSet> extends LuceneTes
     }
   }
 
+  /**
+   * Calls {@link DocIdSetIterator#intoBitSet} repeatedly on the same iterator, with bits already
+   * set in the target, which must not be cleared, and with offsets lower than the current doc.
+   */
+  public void testIntoBitSetConsecutiveWindows() throws IOException {
+    Random random = nonAssertingRandom(random());
+    final int numBits = TestUtil.nextInt(random, 100, 1 << 18);
+    for (float percentSet : new float[] {0f, 0.0001f, random.nextFloat(), 0.9f, 0.999f, 1f}) {
+      final BitSet set = randomSet(numBits, percentSet);
+      final T copy = copyOf(set, numBits);
+      final DocIdSetIterator actual = copy.iterator();
+      if (actual == null) {
+        continue;
+      }
+      final DocIdSetIterator expected = copy.iterator();
+      int doc = actual.advance(random.nextInt(numBits / 2));
+      assertEquals(doc, expected.advance(doc));
+      while (doc != DocIdSetIterator.NO_MORE_DOCS) {
+        final int offset = Math.max(0, doc - random.nextInt(100));
+        final int upTo =
+            random.nextInt(5) == 0
+                ? numBits + random.nextInt(10)
+                : doc + TestUtil.nextInt(random, 1, 5_000);
+        final FixedBitSet actualBits = new FixedBitSet(Math.min(upTo, numBits) - offset + 1);
+        for (int i = 0; i < actualBits.length(); i += TestUtil.nextInt(random, 1, 40)) {
+          actualBits.set(i);
+        }
+        final FixedBitSet expectedBits = actualBits.clone();
+        actual.intoBitSet(upTo, actualBits, offset);
+        for (int d = expected.docID(); d < upTo; d = expected.nextDoc()) {
+          expectedBits.set(d - offset);
+        }
+        assertEquals(expectedBits, actualBits);
+        assertEquals(expected.docID(), actual.docID());
+        doc = actual.docID();
+        if (doc != DocIdSetIterator.NO_MORE_DOCS && random.nextBoolean()) {
+          doc = actual.nextDoc();
+          assertEquals(expected.nextDoc(), doc);
+        }
+      }
+    }
+  }
+
   public void testIntoBitSetBoundChecks() throws IOException {
     final BitSet set = new BitSet();
     set.set(20);

@@ -20,6 +20,7 @@ import java.io.IOException;
 import org.apache.lucene.search.AbstractDocIdSetIterator;
 import org.apache.lucene.search.DocIdSet;
 import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.DocIdStream;
 
 /**
  * {@link DocIdSet} implementation inspired from http://roaringbitmap.org/
@@ -37,6 +38,8 @@ public class RoaringDocIdSet extends DocIdSet {
   private static final int BLOCK_SIZE = 1 << 16;
   // The maximum length for an array, beyond that point we switch to a bitset
   private static final int MAX_ARRAY_LENGTH = 1 << 12;
+  private static final int STREAM_ARRAY_SIZE = 16;
+  private static final int STREAM_WINDOW_SIZE = 4096;
   private static final long BASE_RAM_BYTES_USED =
       RamUsageEstimator.shallowSizeOfInstance(RoaringDocIdSet.class);
 
@@ -57,13 +60,50 @@ public class RoaringDocIdSet extends DocIdSet {
     private final short[] buffer;
     private FixedBitSet denseBuffer;
 
+    private final int maxArrayLength;
+    private final int maxRuns;
+    // (first, last) pairs of the runs seen in the current block
+    private final short[] runBuffer;
+    private int currentBlockRuns;
+
+    private int[] streamDocs;
+    private FixedBitSet streamWindow;
+
     /** Sole constructor. */
     public Builder(int maxDoc) {
+      this(maxDoc, MAX_ARRAY_LENGTH, 0);
+    }
+
+    /**
+     * Experimental constructor.
+     *
+     * @param maxArrayLength largest cardinality of a block stored as a sorted array
+     * @param maxRuns largest number of runs of a block stored as run lengths, 0 to disable
+     */
+    public Builder(int maxDoc, int maxArrayLength, int maxRuns) {
       this.maxDoc = maxDoc;
+      this.maxArrayLength = maxArrayLength;
+      this.maxRuns = maxRuns;
+      runBuffer = new short[2 * maxRuns];
       sets = new DocIdSet[(maxDoc + (1 << 16) - 1) >>> 16];
       lastDocId = -1;
       currentBlock = -1;
-      buffer = new short[MAX_ARRAY_LENGTH];
+      buffer = new short[maxArrayLength];
+    }
+
+    // Must be called before the cardinality and lastDocId are updated
+    private void trackRun(int fromDoc, int lastDoc) {
+      if (currentBlockCardinality > 0 && fromDoc == lastDocId + 1) {
+        if (currentBlockRuns <= maxRuns) {
+          runBuffer[2 * currentBlockRuns - 1] = (short) lastDoc;
+        }
+      } else {
+        if (currentBlockRuns < maxRuns) {
+          runBuffer[2 * currentBlockRuns] = (short) fromDoc;
+          runBuffer[2 * currentBlockRuns + 1] = (short) lastDoc;
+        }
+        currentBlockRuns++;
+      }
     }
 
     private void flush() {
@@ -75,40 +115,59 @@ public class RoaringDocIdSet extends DocIdSet {
           && currentBlockCardinality == lastDocId - firstDocId + 1) {
         // doc ids are continuous, use range encoding. Even for a unique value it uses less heap.
         sets[currentBlock] = new RangeDocIdSet((short) firstDocId, (short) lastDocId);
-      } else if (currentBlockCardinality <= MAX_ARRAY_LENGTH) {
-        // Use sparse encoding
-        assert denseBuffer == null;
-        if (currentBlockCardinality > 0) {
+      } else if (currentBlockCardinality > 0) {
+        final boolean notPossible =
+            denseBuffer != null
+                && denseBuffer.length() == BLOCK_SIZE
+                && BLOCK_SIZE - currentBlockCardinality < maxArrayLength;
+        int bestBytes = BLOCK_SIZE / Byte.SIZE;
+        final boolean useArray = currentBlockCardinality <= maxArrayLength;
+        if (useArray) {
+          bestBytes = Short.BYTES * currentBlockCardinality;
+        }
+        final boolean useRuns =
+            currentBlockRuns <= maxRuns && 2 * Short.BYTES * currentBlockRuns < bestBytes;
+        if (useRuns) {
+          bestBytes = 2 * Short.BYTES * currentBlockRuns;
+        }
+        final boolean useNot =
+            notPossible && Short.BYTES * (BLOCK_SIZE - currentBlockCardinality) < bestBytes;
+        if (useNot) {
+          flushNot();
+        } else if (useRuns) {
+          sets[currentBlock] =
+              new RunDocIdSet(
+                  ArrayUtil.copyOfSubArray(runBuffer, 0, 2 * currentBlockRuns),
+                  currentBlockCardinality);
+        } else if (useArray) {
           sets[currentBlock] =
               new ShortArrayDocIdSet(ArrayUtil.copyOfSubArray(buffer, 0, currentBlockCardinality));
-        }
-      } else {
-        assert denseBuffer != null;
-        assert denseBuffer.cardinality() == currentBlockCardinality;
-        if (denseBuffer.length() == BLOCK_SIZE
-            && BLOCK_SIZE - currentBlockCardinality < MAX_ARRAY_LENGTH) {
-          // Doc ids are very dense, inverse the encoding
-          final short[] excludedDocs = new short[BLOCK_SIZE - currentBlockCardinality];
-          denseBuffer.flip(0, denseBuffer.length());
-          int excludedDoc = -1;
-          for (int i = 0; i < excludedDocs.length; ++i) {
-            excludedDoc = denseBuffer.nextSetBit(excludedDoc + 1);
-            assert excludedDoc != DocIdSetIterator.NO_MORE_DOCS;
-            excludedDocs[i] = (short) excludedDoc;
-          }
-          assert excludedDoc + 1 == denseBuffer.length()
-              || denseBuffer.nextSetBit(excludedDoc + 1) == DocIdSetIterator.NO_MORE_DOCS;
-          sets[currentBlock] = new NotDocIdSet(BLOCK_SIZE, new ShortArrayDocIdSet(excludedDocs));
         } else {
-          // Neither sparse nor super dense, use a fixed bit set
           sets[currentBlock] = new BitDocIdSet(denseBuffer, currentBlockCardinality);
         }
-        denseBuffer = null;
       }
 
       cardinality += currentBlockCardinality;
       denseBuffer = null;
       currentBlockCardinality = 0;
+      currentBlockRuns = 0;
+    }
+
+    private void flushNot() {
+      assert denseBuffer != null;
+      assert denseBuffer.cardinality() == currentBlockCardinality;
+      // Doc ids are very dense, inverse the encoding
+      final short[] excludedDocs = new short[BLOCK_SIZE - currentBlockCardinality];
+      denseBuffer.flip(0, denseBuffer.length());
+      int excludedDoc = -1;
+      for (int i = 0; i < excludedDocs.length; ++i) {
+        excludedDoc = denseBuffer.nextSetBit(excludedDoc + 1);
+        assert excludedDoc != DocIdSetIterator.NO_MORE_DOCS;
+        excludedDocs[i] = (short) excludedDoc;
+      }
+      assert excludedDoc + 1 == denseBuffer.length()
+          || denseBuffer.nextSetBit(excludedDoc + 1) == DocIdSetIterator.NO_MORE_DOCS;
+      sets[currentBlock] = new NotDocIdSet(BLOCK_SIZE, new ShortArrayDocIdSet(excludedDocs));
     }
 
     /** Add a new doc-id to this builder. NOTE: doc ids must be added in order. */
@@ -175,7 +234,8 @@ public class RoaringDocIdSet extends DocIdSet {
 
     private void appendDocInCurrentBlock(int docId, int block) {
       assert docId >= firstDocId;
-      if (currentBlockCardinality < MAX_ARRAY_LENGTH) {
+      trackRun(docId, docId);
+      if (currentBlockCardinality < maxArrayLength) {
         buffer[currentBlockCardinality] = (short) docId;
       } else {
         if (denseBuffer == null) {
@@ -199,7 +259,8 @@ public class RoaringDocIdSet extends DocIdSet {
       assert (toDocExclusive >>> 16) == block || toDocExclusive == (block + 1) << 16;
       assert fromDoc < toDocExclusive;
       final int span = toDocExclusive - fromDoc;
-      if (currentBlockCardinality + span <= MAX_ARRAY_LENGTH) {
+      trackRun(fromDoc, toDocExclusive - 1);
+      if (currentBlockCardinality + span <= maxArrayLength) {
         for (int d = fromDoc; d < toDocExclusive; d++) {
           buffer[currentBlockCardinality++] = (short) d;
         }
@@ -225,6 +286,111 @@ public class RoaringDocIdSet extends DocIdSet {
         add(doc);
       }
       return this;
+    }
+
+    /**
+     * Add all the doc ids of the provided {@link DocIdStream}. Sparse streams are added doc by doc;
+     * once a stream proves to be dense, its doc ids are loaded into a bit set window and added a
+     * word at a time.
+     */
+    public Builder add(DocIdStream stream) throws IOException {
+      if (streamDocs == null) {
+        streamDocs = new int[STREAM_ARRAY_SIZE];
+      }
+      while (true) {
+        final int count = stream.intoArray(streamDocs);
+        final int base = count == 0 ? 0 : streamDocs[0] & ~63;
+        if (count < streamDocs.length || streamDocs[count - 1] - base >= STREAM_WINDOW_SIZE) {
+          // Sparse: either the stream ran out, or the docs are too spread out for a window
+          for (int i = 0; i < count; i++) {
+            add(streamDocs[i]);
+          }
+          if (count < streamDocs.length) {
+            return this;
+          }
+          continue;
+        }
+        // A full array within one window means the stream is dense: the docs already taken only
+        // seed the window
+        if (streamWindow == null) {
+          streamWindow = new FixedBitSet(STREAM_WINDOW_SIZE);
+        }
+        for (int i = 0; i < count; i++) {
+          streamWindow.set(streamDocs[i] - base);
+        }
+        stream.intoBitSet(base + STREAM_WINDOW_SIZE, streamWindow, base);
+        add(streamWindow, base);
+        streamWindow.clear();
+      }
+    }
+
+    /**
+     * Add all the doc ids set in {@code bits}, where bit {@code i} stands for doc {@code base + i}.
+     * Equivalent to calling {@link #add(int)} for each set bit, but works one word at a time.
+     *
+     * @param base must be a multiple of 64
+     */
+    Builder add(FixedBitSet bits, int base) {
+      assert (base & 63) == 0;
+      final long[] words = bits.getBits();
+      final int numWords = (bits.length() + 63) >>> 6;
+      for (int i = 0; i < numWords; i++) {
+        final long word = words[i];
+        if (word == 0) {
+          continue;
+        }
+        final int wordBase = base + (i << 6);
+        final int first = wordBase + Long.numberOfTrailingZeros(word);
+        if (first <= lastDocId) {
+          throw new IllegalArgumentException(
+              "Doc ids must be added in-order, got "
+                  + first
+                  + " which is <= lastDocID="
+                  + lastDocId);
+        }
+        assert wordBase + 63 - Long.numberOfLeadingZeros(word) < maxDoc;
+        final int block = first >>> 16;
+        if (block != currentBlock) {
+          flush();
+          currentBlock = block;
+          firstDocId = first;
+        }
+        appendWordInCurrentBlock(word, wordBase, block);
+      }
+      return this;
+    }
+
+    private void appendWordInCurrentBlock(long word, int wordBase, int block) {
+      final int bitCount = Long.bitCount(word);
+      trackWordRuns(word, wordBase);
+      if (denseBuffer == null && currentBlockCardinality + bitCount <= maxArrayLength) {
+        int cardinality = currentBlockCardinality;
+        for (long remaining = word; remaining != 0; remaining &= remaining - 1) {
+          buffer[cardinality++] = (short) (wordBase + Long.numberOfTrailingZeros(remaining));
+        }
+      } else {
+        final int offset = block << 16;
+        if (denseBuffer == null) {
+          denseBuffer = new FixedBitSet(Math.min(1 << 16, maxDoc - offset));
+          for (int i = 0; i < currentBlockCardinality; i++) {
+            denseBuffer.set(buffer[i] & 0xFFFF);
+          }
+        }
+        denseBuffer.getBits()[(wordBase - offset) >>> 6] |= word;
+      }
+      lastDocId = wordBase + 63 - Long.numberOfLeadingZeros(word);
+      currentBlockCardinality += bitCount;
+    }
+
+    // Once the runs overflow maxRuns they are not used, so they stop being tracked
+    private void trackWordRuns(long word, int wordBase) {
+      long remaining = word;
+      while (remaining != 0 && currentBlockRuns <= maxRuns) {
+        final int start = Long.numberOfTrailingZeros(remaining);
+        final int length = Long.numberOfTrailingZeros(~(remaining >>> start));
+        trackRun(wordBase + start, wordBase + start + length - 1);
+        remaining = start + length >= 64 ? 0 : remaining & (-1L << (start + length));
+      }
     }
 
     /** Build an instance. */
@@ -273,6 +439,102 @@ public class RoaringDocIdSet extends DocIdSet {
     @Override
     public long ramBytesUsed() {
       return BASE_RAM_BYTES_USED;
+    }
+  }
+
+  /** Several maximal runs of consecutive doc ids, stored as (first, last) pairs. */
+  private static class RunDocIdSet extends DocIdSet {
+
+    private static final long BASE_RAM_BYTES_USED =
+        RamUsageEstimator.shallowSizeOfInstance(RunDocIdSet.class);
+
+    private final short[] runs;
+    private final int cardinality;
+
+    private RunDocIdSet(short[] runs, int cardinality) {
+      this.runs = runs;
+      this.cardinality = cardinality;
+    }
+
+    @Override
+    public long ramBytesUsed() {
+      return BASE_RAM_BYTES_USED + RamUsageEstimator.sizeOf(runs);
+    }
+
+    @Override
+    public DocIdSetIterator iterator() {
+      final int numRuns = runs.length / 2;
+      return new AbstractDocIdSetIterator() {
+
+        int run = -1;
+
+        private int first(int run) {
+          return runs[2 * run] & 0xFFFF;
+        }
+
+        private int last(int run) {
+          return runs[2 * run + 1] & 0xFFFF;
+        }
+
+        private int moveToRun(int newRun) {
+          run = newRun;
+          return doc = run < numRuns ? first(run) : NO_MORE_DOCS;
+        }
+
+        @Override
+        public int nextDoc() {
+          if (run >= 0 && doc < last(run)) {
+            return ++doc;
+          }
+          return moveToRun(run + 1);
+        }
+
+        @Override
+        public int advance(int target) {
+          if (run >= 0 && target <= last(run)) {
+            return doc = target;
+          }
+          int lo = Math.max(run, 0);
+          int hi = numRuns - 1;
+          while (lo <= hi) {
+            final int mid = (lo + hi) >>> 1;
+            if (last(mid) < target) {
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          if (lo == numRuns) {
+            run = numRuns;
+            return doc = NO_MORE_DOCS;
+          }
+          run = lo;
+          return doc = Math.max(target, first(lo));
+        }
+
+        @Override
+        public long cost() {
+          return cardinality;
+        }
+
+        @Override
+        public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) {
+          while (doc < upTo) {
+            final int end = Math.min(last(run) + 1, upTo);
+            bitSet.set(doc - offset, end - offset);
+            if (end > last(run)) {
+              moveToRun(run + 1);
+            } else {
+              doc = end;
+            }
+          }
+        }
+
+        @Override
+        public int docIDRunEnd() {
+          return last(run) + 1;
+        }
+      };
     }
   }
 

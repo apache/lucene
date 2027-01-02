@@ -660,7 +660,7 @@ public class LRUQueryCache implements QueryCache, Accountable, Closeable {
 
           @Override
           public void collect(DocIdStream stream) throws IOException {
-            stream.forEach(builder::add);
+            builder.add(stream);
           }
         },
         null,

@@ -78,6 +78,57 @@ public final class NotDocIdSet extends DocIdSet {
       }
 
       @Override
+      public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+        assert offset <= doc : "offset=" + offset + " docID()=" + doc + " upTo=" + upTo;
+        final int to = Math.min(upTo, maxDoc);
+        if (doc >= to) {
+          return;
+        }
+        // Build the matches one 64-bit word at a time: all bits, minus the skipped docs of the
+        // word.
+        // Words are only OR-ed into the bit set since it may have bits set by other iterators.
+        final long[] bits = bitSet.getBits();
+        final int numBits = bitSet.length();
+        final int start = doc - offset;
+        final int end = to - offset;
+        final int lastWord = (end - 1) >> 6;
+        int word = start >> 6;
+        long mask = -1L << start;
+        int skipped = nextSkippedDoc;
+        while (skipped < to) {
+          final int skippedIndex = skipped - offset;
+          final int skippedWord = skippedIndex >> 6;
+          if (skippedWord != word) {
+            orWord(bits, word, mask, numBits);
+            for (word++; word < skippedWord; word++) {
+              orWord(bits, word, -1L, numBits);
+            }
+            mask = -1L;
+          }
+          mask &= ~(1L << skippedIndex);
+          skipped = inIterator.nextDoc();
+        }
+        nextSkippedDoc = skipped;
+        if (word < lastWord) {
+          orWord(bits, word, mask, numBits);
+          for (word++; word < lastWord; word++) {
+            orWord(bits, word, -1L, numBits);
+          }
+          mask = -1L;
+        }
+        orWord(bits, lastWord, mask & (-1L >>> -end), numBits);
+        advance(to);
+      }
+
+      private static void orWord(long[] bits, int word, long mask, int numBits) {
+        if (mask != 0) {
+          assert ((long) word << 6) + 64 - Long.numberOfLeadingZeros(mask) <= numBits
+              : "doc beyond the end of the bit set, word=" + word + " numBits=" + numBits;
+          bits[word] |= mask;
+        }
+      }
+
+      @Override
       public int docIDRunEnd() {
         assert doc != NO_MORE_DOCS;
         assert nextSkippedDoc > doc;
