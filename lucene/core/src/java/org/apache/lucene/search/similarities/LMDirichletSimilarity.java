@@ -34,6 +34,18 @@ import org.apache.lucene.search.Explanation;
  * @lucene.experimental
  */
 public class LMDirichletSimilarity extends LMSimilarity {
+  private static final float DEFAULT_MU = 2000;
+
+  // Share the document-length term across scorers for short fields with the default mu.
+  // The keys here are decoded lengths, not encoded norm bytes.
+  private static final double[] DEFAULT_NORMS = new double[256];
+
+  static {
+    for (int i = 0; i < DEFAULT_NORMS.length; i++) {
+      DEFAULT_NORMS[i] = Math.log(DEFAULT_MU / (i + (double) DEFAULT_MU));
+    }
+  }
+
   /** The &mu; parameter. */
   private final float mu;
 
@@ -64,12 +76,20 @@ public class LMDirichletSimilarity extends LMSimilarity {
 
   /** Instantiates the similarity with the default &mu; value of 2000. */
   public LMDirichletSimilarity(CollectionModel collectionModel) {
-    this(collectionModel, 2000);
+    this(collectionModel, DEFAULT_MU);
   }
 
   /** Instantiates the similarity with the default &mu; value of 2000. */
   public LMDirichletSimilarity() {
-    this(2000);
+    this(DEFAULT_MU);
+  }
+
+  private double documentNorm(double docLen) {
+    int length = (int) docLen;
+    if (mu == DEFAULT_MU && length >= 0 && length < DEFAULT_NORMS.length && length == docLen) {
+      return DEFAULT_NORMS[length];
+    }
+    return Math.log(mu / (docLen + mu));
   }
 
   @Override
@@ -77,7 +97,7 @@ public class LMDirichletSimilarity extends LMSimilarity {
     double score =
         stats.getBoost()
             * (Math.log(1 + freq / (mu * ((LMStats) stats).getCollectionProbability()))
-                + Math.log(mu / (docLen + mu)));
+                + documentNorm(docLen));
     return score > 0.0d ? score : 0.0d;
   }
 
@@ -103,8 +123,7 @@ public class LMDirichletSimilarity extends LMSimilarity {
     subs.add(weightExpl);
     subs.add(
         Explanation.match(
-            (float) Math.log(mu / (docLen + mu)),
-            "document norm, computed as log(mu / (dl + mu))"));
+            (float) documentNorm(docLen), "document norm, computed as log(mu / (dl + mu))"));
     subs.add(Explanation.match((float) docLen, "dl, length of field"));
     super.explain(subs, stats, freq, docLen);
   }
