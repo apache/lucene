@@ -18,6 +18,7 @@ package org.apache.lucene.benchmark.jmh;
 
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import org.apache.lucene.util.ArrayUtil;
 import org.apache.lucene.util.VectorUtil;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -44,20 +45,27 @@ import org.openjdk.jmh.annotations.Warmup;
     value = 3,
     jvmArgsAppend = {"-Xmx2g", "-Xms2g", "-XX:+AlwaysPreTouch"})
 public class VectorUtilBenchmark {
-  static void compressBytes(byte[] raw, byte[] compressed) {
+  private static byte[] padToEvenLength(byte[] values) {
+    return values.length % 2 == 0 ? values : ArrayUtil.growExact(values, values.length + 1);
+  }
+
+  private static byte[] compressBytes(byte[] raw) {
+    byte[] compressed = new byte[raw.length / 2];
     for (int i = 0; i < compressed.length; ++i) {
       int v = (raw[i] << 4) | raw[compressed.length + i];
       compressed[i] = (byte) v;
     }
+    return compressed;
   }
 
   private byte[] bytesA;
   private byte[] bytesB;
-  private byte[] halfBytesA;
+  byte[] halfBytesA;
+  private byte[] halfBytesAPadded;
   private byte[] halfBytesAPacked;
-  private byte[] halfBytesB;
+  byte[] halfBytesB;
   private byte[] halfBytesBPacked;
-  private byte[] halfBytesUnpackDest;
+  byte[] halfBytesUnpackDest;
   private byte[] int4QuantizedBit;
   private byte[] binaryQuantized;
   private byte[] int4QuantizedDibit;
@@ -95,17 +103,13 @@ public class VectorUtilBenchmark {
       int diff = halfBytesA[i] - halfBytesB[i];
       expectedHalfByteSquareDistance += diff * diff;
     }
-    // pack the half byte arrays
-    if (size % 2 == 0) {
-      halfBytesAPacked = new byte[(size + 1) >> 1];
-      compressBytes(halfBytesA, halfBytesAPacked);
 
-      halfBytesBPacked = new byte[(size + 1) >> 1];
-      compressBytes(halfBytesB, halfBytesBPacked);
-
-      // destination for the unpack benchmarks
-      halfBytesUnpackDest = new byte[halfBytesAPacked.length * 2];
-    }
+    // Packed operations need pairs of dimensions. Padding both inputs with zero preserves
+    // the dot product and square distance without changing the unpacked benchmarks.
+    halfBytesAPadded = padToEvenLength(halfBytesA);
+    halfBytesAPacked = compressBytes(halfBytesAPadded);
+    halfBytesBPacked = compressBytes(padToEvenLength(halfBytesB));
+    halfBytesUnpackDest = new byte[halfBytesAPadded.length];
 
     // random float arrays for float methods
     floatsA = new float[size];
@@ -181,7 +185,7 @@ public class VectorUtilBenchmark {
 
   @Benchmark
   public int binaryHalfByteSquareSinglePackedScalar() {
-    int v = VectorUtil.int4SquareDistanceSinglePacked(halfBytesA, halfBytesBPacked);
+    int v = VectorUtil.int4SquareDistanceSinglePacked(halfBytesAPadded, halfBytesBPacked);
     if (v != expectedHalfByteSquareDistance) {
       throw new RuntimeException("Expected " + expectedHalfByteDotProduct + " but got " + v);
     }
@@ -191,7 +195,7 @@ public class VectorUtilBenchmark {
   @Benchmark
   @Fork(jvmArgsPrepend = {"--add-modules=jdk.incubator.vector"})
   public int binaryHalfByteSquareSinglePackedVector() {
-    int v = VectorUtil.int4SquareDistanceSinglePacked(halfBytesA, halfBytesBPacked);
+    int v = VectorUtil.int4SquareDistanceSinglePacked(halfBytesAPadded, halfBytesBPacked);
     if (v != expectedHalfByteSquareDistance) {
       throw new RuntimeException("Expected " + expectedHalfByteDotProduct + " but got " + v);
     }
@@ -306,7 +310,7 @@ public class VectorUtilBenchmark {
 
   @Benchmark
   public int binaryHalfByteDotProductSinglePackedScalar() {
-    int v = VectorUtil.int4DotProductSinglePacked(halfBytesA, halfBytesBPacked);
+    int v = VectorUtil.int4DotProductSinglePacked(halfBytesAPadded, halfBytesBPacked);
     if (v != expectedHalfByteDotProduct) {
       throw new RuntimeException("Expected " + expectedHalfByteDotProduct + " but got " + v);
     }
@@ -316,7 +320,7 @@ public class VectorUtilBenchmark {
   @Benchmark
   @Fork(jvmArgsPrepend = {"--add-modules=jdk.incubator.vector"})
   public int binaryHalfByteDotProductSinglePackedVector() {
-    int v = VectorUtil.int4DotProductSinglePacked(halfBytesA, halfBytesBPacked);
+    int v = VectorUtil.int4DotProductSinglePacked(halfBytesAPadded, halfBytesBPacked);
     if (v != expectedHalfByteDotProduct) {
       throw new RuntimeException("Expected " + expectedHalfByteDotProduct + " but got " + v);
     }
