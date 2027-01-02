@@ -72,13 +72,20 @@ public final class FixedBitSet extends BitSet {
       int numWords = bits2words(desiredBit);
       long[] arr = bits.getBits();
       if (numWords >= arr.length) {
+        int maxWords = bits2words(Integer.MAX_VALUE);
+        int newLength = Math.min(ArrayUtil.oversize(numWords + 1, Long.BYTES), maxWords);
         if (preserveData) {
-          arr = ArrayUtil.grow(arr, numWords + 1);
+          if (newLength > arr.length) {
+            arr = ArrayUtil.growExact(arr, newLength);
+          }
         } else {
-          arr = new long[ArrayUtil.oversize(numWords + 1, Long.BYTES)];
+          arr = new long[newLength];
         }
+      } else if (!preserveData) {
+        Arrays.fill(arr, 0, bits.numWords, 0L);
       }
-      return new FixedBitSet(arr, arr.length << 6);
+      int newNumBits = (int) Math.min((long) arr.length << 6, Integer.MAX_VALUE);
+      return new FixedBitSet(arr, newNumBits);
     }
   }
 
@@ -277,8 +284,8 @@ public final class FixedBitSet extends BitSet {
       }
     }
 
-    popCount *= (interval / rangeLength) * numWords / maxWord;
-    return (int) popCount;
+    popCount *= (long) (interval / rangeLength) * numWords / maxWord;
+    return (int) Math.min(popCount, Integer.MAX_VALUE);
   }
 
   @Override

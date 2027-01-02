@@ -405,6 +405,63 @@ public class TestFixedBitSet extends BaseBitSetTestCase<FixedBitSet> {
     assertFalse(newBits.get(1));
   }
 
+  public void testEnsureCapacityAndClear() {
+    FixedBitSet bits = new FixedBitSet(5);
+    bits.set(1);
+    bits.set(4);
+
+    // Growing within existing numBits clears in place
+    FixedBitSet cleared = FixedBitSet.ensureCapacityAndClear(bits, 3);
+    assertSame(bits, cleared);
+    assertEquals(0, cleared.cardinality());
+
+    // Growing past numBits when the backing array already has enough words must still clear
+    FixedBitSet spare = new FixedBitSet(new long[4], 10);
+    spare.set(3);
+    FixedBitSet reused = FixedBitSet.ensureCapacityAndClear(spare, 70);
+    assertFalse(reused.get(3));
+    assertEquals(0, reused.cardinality());
+    reused.set(70);
+    assertTrue(reused.get(70));
+
+    // Growing past backing array capacity clears without modifying the original
+    spare.set(3);
+    FixedBitSet grown = FixedBitSet.ensureCapacityAndClear(spare, 256);
+    assertTrue(spare.get(3));
+    assertFalse(grown.get(3));
+    assertEquals(0, grown.cardinality());
+  }
+
+  @Monster("needs hundreds of MB of heap")
+  public void testEnsureCapacityAndApproximateCardinalityNearMaxInt() {
+    FixedBitSet bits = new FixedBitSet(5);
+    bits.set(1);
+
+    // ArrayUtil.oversize pushes array length >= 1 << 25 (2^31 bits), which overflows int << 6
+    FixedBitSet grown = FixedBitSet.ensureCapacity(bits, 1_908_874_368);
+    assertEquals(Integer.MAX_VALUE, grown.length());
+    assertTrue(grown.get(1));
+    grown.set(1_908_874_368);
+    grown.set(Integer.MAX_VALUE - 1);
+    assertTrue(grown.get(1_908_874_368));
+    assertTrue(grown.get(Integer.MAX_VALUE - 1));
+
+    // When numWords == 1 << 25, (interval / rangeLength) * numWords overflows int in
+    // approximateCardinality()
+    assertTrue(
+        "expected non-negative approximateCardinality, got " + grown.approximateCardinality(),
+        grown.approximateCardinality() > 0);
+
+    // Release large array before allocating again for the exact 1 << 25 word boundary
+    grown = null;
+    bits = new FixedBitSet(5);
+    bits.set(2);
+    FixedBitSet clearedBoundary = FixedBitSet.ensureCapacityAndClear(bits, 1_908_874_304);
+    assertEquals(Integer.MAX_VALUE, clearedBoundary.length());
+    assertFalse(clearedBoundary.get(2));
+    assertEquals(0, clearedBoundary.cardinality());
+  }
+
   public void testBits2Words() {
     assertEquals(0, FixedBitSet.bits2words(0));
     assertEquals(1, FixedBitSet.bits2words(1));
