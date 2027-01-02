@@ -23,6 +23,7 @@ import org.apache.lucene.index.PointValues;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.search.DocIdSet;
 import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.DocIdStream;
 import org.apache.lucene.util.packed.PackedInts;
 
 /**
@@ -49,6 +50,27 @@ public final class DocIdSetBuilder {
     void add(DocIdSetIterator iterator) throws IOException;
 
     void add(IntsRef docs, int docLowerBoundInclusive);
+
+    /**
+     * Bulk add all remaining docs of the given stream.
+     *
+     * <p>This method is logically equivalent to calling {@link #add(int)} for every doc of the
+     * stream, but may be better optimized for dense streams. Note: the builder must have been
+     * {@link DocIdSetBuilder#grow grown} by at least the number of docs of the stream.
+     */
+    void add(DocIdStream stream) throws IOException;
+
+    /**
+     * Adds a contiguous range of doc IDs from {@code min} to {@code max}.
+     *
+     * <p>This method is logically equivalent to calling {@link #add(int)} in a loop, but may be
+     * better optimized for contiguous runs of docIDs. Note: the builder must have been {@link
+     * DocIdSetBuilder#grow grown} by at least {@code max - min}.
+     *
+     * @param min the smallest docID of the range to add (inclusive)
+     * @param max the upper bound of the docID range to add (exclusive)
+     */
+    void addRange(int min, int max);
   }
 
   private record FixedBitSetAdder(FixedBitSet bitSet) implements BulkAdder {
@@ -79,6 +101,16 @@ public final class DocIdSetBuilder {
           bitSet.set(doc);
         }
       }
+    }
+
+    @Override
+    public void add(DocIdStream stream) throws IOException {
+      stream.intoBitSet(DocIdSetIterator.NO_MORE_DOCS, bitSet, 0);
+    }
+
+    @Override
+    public void addRange(int minInclusive, int maxExclusive) {
+      bitSet.set(minInclusive, maxExclusive);
     }
   }
 
@@ -128,6 +160,21 @@ public final class DocIdSetBuilder {
         }
       }
       buffer.length = index;
+    }
+
+    @Override
+    public void add(DocIdStream stream) throws IOException {
+      stream.forEach(this::add);
+    }
+
+    @Override
+    public void addRange(int minInclusive, int maxExclusive) {
+      final int[] array = buffer.array;
+      int length = buffer.length;
+      for (int doc = minInclusive; doc < maxExclusive; ++doc) {
+        array[length++] = doc;
+      }
+      buffer.length = length;
     }
   }
 

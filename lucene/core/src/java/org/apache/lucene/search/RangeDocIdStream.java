@@ -17,6 +17,7 @@
 package org.apache.lucene.search;
 
 import java.io.IOException;
+import org.apache.lucene.util.FixedBitSet;
 import org.apache.lucene.util.IOIntConsumer;
 import org.apache.lucene.util.MathUtil;
 
@@ -86,5 +87,16 @@ final class RangeDocIdStream extends DocIdStream {
       return upTo - start;
     }
     return 0;
+  }
+
+  @Override
+  public void intoBitSet(int upTo, FixedBitSet bitSet, int offset) throws IOException {
+    int start = this.upTo;
+    upTo = Math.min(upTo, max);
+
+    if (upTo > start) {
+      bitSet.set(start - offset, upTo - offset);
+      this.upTo = upTo;
+    }
   }
 }

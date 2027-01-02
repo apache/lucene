@@ -17,7 +17,10 @@
 package org.apache.lucene.search;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.lucene.tests.util.LuceneTestCase;
+import org.apache.lucene.util.IOIntConsumer;
 
 public class TestCachingCollector extends LuceneTestCase {
 
@@ -126,5 +129,172 @@ public class TestCachingCollector extends LuceneTestCase {
       acc.finish();
       cc.replay(new NoOpCollector());
     }
+  }
+
+  private static class DocListCollector extends SimpleCollector {
+    final List<Integer> docs = new ArrayList<>();
+
+    @Override
+    public void collect(int doc) {
+      docs.add(doc);
+    }
+
+    @Override
+    public ScoreMode scoreMode() {
+      return ScoreMode.COMPLETE_NO_SCORES;
+    }
+  }
+
+  public void testCollectDocIdStreamForwardsAllDocsToWrappedCollector() throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new RangeDocIdStream(0, 10));
+    acc.finish();
+
+    assertEquals(10, wrapped.getTotalHits());
+  }
+
+  public void testCollectDocIdStreamCachesAllDocs() throws Exception {
+    CachingCollector cc = CachingCollector.create(new NoOpCollector(), false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new RangeDocIdStream(5, 10));
+    acc.finish();
+
+    assertTrue(cc.isCached());
+    DocListCollector replayed = new DocListCollector();
+    cc.replay(replayed);
+    assertEquals(List.of(5, 6, 7, 8, 9), replayed.docs);
+  }
+
+  public void testCollectDocIdStreamAfterCollectingSingleDocs() throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(0);
+    acc.collect(new RangeDocIdStream(1, 4));
+    acc.collect(4);
+    acc.finish();
+
+    assertEquals(5, wrapped.getTotalHits());
+    DocListCollector replayed = new DocListCollector();
+    cc.replay(replayed);
+    assertEquals(List.of(0, 1, 2, 3, 4), replayed.docs);
+  }
+
+  public void testCollectDocIdStreamExceedingCacheStillForwardsAllDocs() throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 4 * ONE_BYTE * 5);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new RangeDocIdStream(0, 10));
+    acc.finish();
+
+    assertFalse(cc.isCached());
+    assertEquals(10, wrapped.getTotalHits());
+  }
+
+  public void testCollectRangeForwardsAllDocsToWrappedCollector() throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collectRange(0, 10);
+    acc.finish();
+
+    assertEquals(10, wrapped.getTotalHits());
+    DocListCollector replayed = new DocListCollector();
+    cc.replay(replayed);
+    assertEquals(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), replayed.docs);
+  }
+
+  public void testCollectRangeExceedingCacheStillForwardsAllDocs() throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 4 * ONE_BYTE * 5);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collectRange(0, 10);
+    acc.finish();
+
+    assertFalse(cc.isCached());
+    assertEquals(10, wrapped.getTotalHits());
+  }
+
+  private static class NotForkableDocIdStream extends DocIdStream {
+    private final DocIdStream in;
+
+    NotForkableDocIdStream(DocIdStream in) {
+      this.in = in;
+    }
+
+    @Override
+    public void forEach(int upTo, IOIntConsumer consumer) throws IOException {
+      in.forEach(upTo, consumer);
+    }
+
+    @Override
+    public int count(int upTo) throws IOException {
+      return in.count(upTo);
+    }
+
+    @Override
+    public int intoArray(int upTo, int[] array) {
+      return in.intoArray(upTo, array);
+    }
+
+    @Override
+    public boolean mayHaveRemaining() {
+      return in.mayHaveRemaining();
+    }
+  }
+
+  public void testCollectNotForkableDocIdStreamForwardsAllDocsToWrappedCollector()
+      throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new NotForkableDocIdStream(new RangeDocIdStream(0, 10)));
+    acc.finish();
+
+    assertEquals(10, wrapped.getTotalHits());
+  }
+
+  public void testCollectNotForkableDocIdStreamCachesAllDocs() throws Exception {
+    CachingCollector cc = CachingCollector.create(new NoOpCollector(), false, 1.0);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new NotForkableDocIdStream(new RangeDocIdStream(5, 10)));
+    acc.finish();
+
+    assertTrue(cc.isCached());
+    DocListCollector replayed = new DocListCollector();
+    cc.replay(replayed);
+    assertEquals(List.of(5, 6, 7, 8, 9), replayed.docs);
+  }
+
+  public void testCollectNotForkableDocIdStreamExceedingCacheStillForwardsAllDocs()
+      throws Exception {
+    TotalHitCountCollector wrapped = new TotalHitCountCollector();
+    CachingCollector cc = CachingCollector.create(wrapped, false, 4 * ONE_BYTE * 5);
+    LeafCollector acc = cc.getLeafCollector(null);
+    acc.setScorer(new MockScorable());
+
+    acc.collect(new NotForkableDocIdStream(new RangeDocIdStream(0, 10)));
+    acc.finish();
+
+    assertFalse(cc.isCached());
+    assertEquals(10, wrapped.getTotalHits());
   }
 }

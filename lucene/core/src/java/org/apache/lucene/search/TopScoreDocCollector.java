@@ -91,6 +91,13 @@ public class TopScoreDocCollector extends TopDocsCollector<ScoreDoc> {
       }
 
       @Override
+      public void collectRange(int min, int max) throws IOException {
+        for (int i = min; i < max; ++i) {
+          collect(i);
+        }
+      }
+
+      @Override
       public void collect(int doc) throws IOException {
         float score = scorer.score();
 

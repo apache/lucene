@@ -70,6 +70,22 @@ public final class ScoreCachingWrappingScorer extends Scorable {
     }
 
     @Override
+    public void collect(DocIdStream stream) throws IOException {
+      if (scorer != null) {
+        scorer.scoreIsCached = false;
+      }
+      in.collect(stream);
+    }
+
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      if (scorer != null) {
+        scorer.scoreIsCached = false;
+      }
+      in.collectRange(min, max);
+    }
+
+    @Override
     public DocIdSetIterator competitiveIterator() throws IOException {
       return in.competitiveIterator();
     }

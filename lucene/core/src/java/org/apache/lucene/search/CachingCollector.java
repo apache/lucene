@@ -185,24 +185,72 @@ public abstract class CachingCollector extends FilterCollector {
       docs[docCount] = doc;
     }
 
+    /**
+     * Attempts to reserve room to add `count` docIDs to `docs`
+     *
+     * <p>It is illegal to call this method if {@code docs} is null.
+     *
+     * @return true if the reservation was a success and docIDs can be buffered, else clears the
+     *     cache and returns false.
+     */
+    private boolean reserve(int count) {
+      int targetCount = docCount + count;
+      if (targetCount < 0) {
+        invalidate();
+        return false;
+      }
+
+      if (targetCount > docs.length) {
+        if (targetCount > maxDocsToCache) {
+          invalidate();
+          return false;
+        }
+        grow(Math.min(ArrayUtil.oversize(targetCount, Integer.BYTES), maxDocsToCache));
+      }
+      return true;
+    }
+
+    private void bufferNext(int doc) throws IOException {
+      buffer(doc);
+      ++docCount;
+    }
+
     @Override
     public void collect(int doc) throws IOException {
-      if (docs != null) {
-        if (docCount >= docs.length) {
-          if (docCount >= maxDocsToCache) {
-            invalidate();
-          } else {
-            final int newLen =
-                Math.min(ArrayUtil.oversize(docCount + 1, Integer.BYTES), maxDocsToCache);
-            grow(newLen);
-          }
-        }
-        if (docs != null) {
-          buffer(doc);
-          ++docCount;
-        }
+      if (docs != null && reserve(1)) {
+        bufferNext(doc);
       }
       super.collect(doc);
+    }
+
+    @Override
+    public void collect(DocIdStream stream) throws IOException {
+      // If the cache is alive, we will try to append the whole stream or bail out fast.
+      if (docs != null) {
+        // count() is a terminal operation, so we must fork the stream
+        final DocIdStream counting = stream.fork();
+        if (counting != null) {
+          DocIdStream bufferFork = stream.fork();
+          if (reserve(counting.count())) {
+            bufferFork.forEach(this::bufferNext);
+          }
+        } else {
+          // Not forkable, therefore no count. We must call collect one doc at a time
+          stream.forEach(this::collect);
+          return;
+        }
+      }
+      in.collect(stream);
+    }
+
+    @Override
+    public void collectRange(int min, int max) throws IOException {
+      if (docs != null && reserve(max - min)) {
+        for (int doc = min; doc < max; ++doc) {
+          bufferNext(doc);
+        }
+      }
+      in.collectRange(min, max);
     }
 
     protected void postCollect() {
