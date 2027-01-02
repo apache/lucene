@@ -358,6 +358,32 @@ public class TestLucene104ScalarQuantizedVectorsFormat extends BaseKnnVectorsFor
     }
   }
 
+  public void testCorrectiveTermsAfterReadingAnotherOrdinal() throws IOException {
+    int dims = random().nextInt(4, 65);
+    try (Directory dir = newDirectory()) {
+      try (IndexWriter w = new IndexWriter(dir, newIndexWriterConfig())) {
+        for (int i = 0; i < 2; i++) {
+          Document doc = new Document();
+          doc.add(
+              new KnnFloatVectorField(
+                  "field", randomVector(dims), VectorSimilarityFunction.EUCLIDEAN));
+          w.addDocument(doc);
+        }
+        try (IndexReader reader = DirectoryReader.open(w)) {
+          QuantizedByteVectorValues values =
+              ((Lucene104ScalarQuantizedVectorsReader.ScalarQuantizedVectorValues)
+                      getOnlyLeafReader(reader).getFloatVectorValues("field"))
+                  .getQuantizedVectorValues();
+          OptimizedScalarQuantizer.QuantizationResult expected = values.getCorrectiveTerms(0);
+          // cache vector 0, then read only the corrective terms of vector 1
+          values.vectorValue(0);
+          values.getCorrectiveTerms(1);
+          assertEquals(expected, values.getCorrectiveTerms(0));
+        }
+      }
+    }
+  }
+
   /**
    * fp16 counterpart of {@link #testQuantizedVectorsWriteAndRead()}: indexes float16 vectors and
    * verifies the persisted quantized bytes and corrective terms match a reference re-quantization.

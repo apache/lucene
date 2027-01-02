@@ -155,6 +155,8 @@ public abstract class OffHeapScalarQuantizedVectorValues extends QuantizedByteVe
     slice.seek(((long) targetOrd * byteSize) + vectorValue.length);
     slice.readFloats(correctiveValues, 0, 3);
     quantizedComponentSum = slice.readInt();
+    // the cached terms now belong to targetOrd, not to the cached vector
+    lastOrd = -1;
     return new OptimizedScalarQuantizer.QuantizationResult(
         correctiveValues[0], correctiveValues[1], correctiveValues[2], quantizedComponentSum);
   }
